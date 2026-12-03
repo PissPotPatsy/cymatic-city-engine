@@ -189,7 +189,8 @@ export function run(argv, io = {}) {
   if (year !== undefined && typeof horizon !== 'number') throw new Error(`The profile's horizon must be a number of years (got ${JSON.stringify(horizon)})`);
   let when = null;
   const build = () => {
-    const plan = cityOf(generateCity(a.profile));
+    const { year: _y, horizon: _h, ...planProfile } = a.profile; // the year is applied below, where the flag can win
+    const plan = cityOf(generateCity(planProfile));
     if (year === undefined) return plan;
     const frame = cityAt(plan.layout, { year, horizon });
     when = { year: frame.year, horizon };

@@ -1,7 +1,7 @@
 // Simulation layer: a time axis (growth, ageing, densification, keyframes), an hourly flow model
 // (water pressure, feeder voltage, sewer fullness, metro loads) and failure analysis (what breaks
 // when an asset fails; N-1 resilience). Constants and formulas are in docs/research-notes/simulation_standards.md.
-import { mulberry32, CORE_FLOORS, MIN_CORE_SIDE, checksFor, wardReport } from './cymatic-engine.js';
+import { generateCity, mulberry32, CORE_FLOORS, MIN_CORE_SIDE, checksFor, wardReport } from './cymatic-engine.js';
 import { buildInfrastructure, wardGravity, SEWER, TRANSIT } from './infrastructure.js';
 import { DM } from './detmath.js';
 
@@ -273,11 +273,34 @@ export function cityAt(layout, opts = {}) {
   const horizon = opts.horizon === undefined ? 100 : opts.horizon, y = opts.year;
   if (typeof horizon !== 'number' || !Number.isFinite(horizon) || horizon < 5) throw new Error(`cityAt: horizon must be a number of years, 5 or more (got ${show(horizon)})`);
   if (typeof y !== 'number' || !Number.isFinite(y)) throw new Error(`cityAt: year must be a number (got ${show(y)}; horizon ${horizon})`);
-  const year = Math.round(10 * y) / 10;
-  if (!(year > 0 && year <= horizon)) throw new Error(`cityAt: year ${y} is outside the growth: it must be above 0 and at most the horizon, ${horizon}`);
+  // to a tenth, but never past the horizon: simulate's last keyframe is the horizon itself, which need not be a tenth
+  const year = Math.min(Math.round(10 * y) / 10, horizon);
+  if (!(year > 0 && year <= horizon && y <= horizon + 0.05)) throw new Error(`cityAt: year ${y} is outside the growth: it must be above 0 and at most the horizon, ${horizon}`);
   const sched = schedule(layout, { years: horizon });
   try { return frameAt(layout, sched, year); }
   catch (e) { throw new Error(`cityAt: the city at year ${year} of ${horizon} could not be built: ${e.message}`); }
+}
+
+// A profile as a city: the plan, or with `year` the city at that year of a growth finished at `horizon` (default
+// 100). This is the one function that turns any saved profile into its city; generateCity builds plans only.
+export function buildCity(profile = {}) {
+  const { year, horizon, ...plan } = profile ?? {};
+  const L = generateCity(plan);
+  if (year === undefined) return L;
+  if (typeof year !== 'number' || !Number.isFinite(year)) throw new Error(`The profile's year must be a number (got ${JSON.stringify(year)})`);
+  return cityAt(L, { year, horizon: horizon === undefined ? 100 : horizon }).layout;
+}
+
+// Add the city at `year` to a simulation's keyframes (in order) unless one is already there; returns its index.
+// The frame is cityAt's, which equals simulate's keyframe at the same year.
+export function addYear(sim, layout, year) {
+  const y = Math.round(10 * year) / 10;
+  let k = sim.keyframes.findIndex((f) => f.year === y);
+  if (k < 0) {
+    const f = cityAt(layout, { year, horizon: sim.years });
+    sim.keyframes.push(f); sim.keyframes.sort((a, b) => a.year - b.year); k = sim.keyframes.indexOf(f);
+  }
+  return k;
 }
 
 // keyframes: complete cities at K years, networks rebuilt for what exists

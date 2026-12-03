@@ -11,7 +11,7 @@
 // - agentTools(): the engine as JSON-schema tools an agent can call.
 import { generateCity, enumerateModes, drivenResponse, frequencyRange, modeLabel, PLATES, PRESETS, mulberry32, toJSON, ENGINE_VERSION } from './cymatic-engine.js';
 import { buildInfrastructure, TRANSIT, dijkstra } from './infrastructure.js';
-import { impact as failImpact } from './simulation.js';
+import { impact as failImpact, buildCity } from './simulation.js';
 import { people as runPeople } from './people.js';
 import { DM } from './detmath.js';
 
@@ -23,7 +23,7 @@ const round = (x, k = 3) => (Number.isFinite(x) ? Math.round(x * DM.pow(10, k)) 
 // kept, so a run of questions pays for each model once.
 export function cityOf(x) {
   if (x && x.__city) return x;
-  const layout = x && x.meta && x.roads ? x : generateCity(x ?? {});
+  const layout = x && x.meta && x.roads ? x : buildCity(x ?? {}); // a profile: its plan, or its year
   let infra = layout.infra ?? null, ppl = null;
   return {
     __city: true, layout,
@@ -396,7 +396,7 @@ export function metricsOf(profile, names, opts = {}) {
   const out = {};
   if (stages.has('physics')) Object.assign(out, physicsOf(resolvedProfile(profile)));
   if (stages.has('plan') || stages.has('infra') || stages.has('people')) {
-    const city = opts.city ?? cityOf(generateCity(profile));
+    const city = opts.city ?? cityOf(profile);
     Object.assign(out, planOf(city.layout));
     if (stages.has('infra') || stages.has('people')) Object.assign(out, infraOf(city.infra));
     if (stages.has('people')) Object.assign(out, peopleOf(city.people));
@@ -426,7 +426,9 @@ export const satisfies = (v, c) => violation(v, c) === 0;
 // The inverse problem. spec = { base: profile, vary: { frequency: [lo, hi] | true, Q: [lo, hi], driveOffset: [lo, hi], plate: [..] },
 // constraints: [{ metric, op, value, value2? }], objective?: { metric, dir: 'min' | 'max' }, budget = 24 cities, top = 5, seed = 1, scan = 600 }.
 export function search(spec, onProgress = () => {}) {
+  if (spec.base?.year !== undefined) throw new Error('search compares plans: remove the base profile\'s year (measure a year of one result with buildCity or cymatic generate --year)');
   const base = { plate: 'circle', preset: 'city', ...(spec.base ?? {}) };
+  delete base.horizon; // a horizon without a year changes nothing
   delete base.frequency; delete base.chord; // the search sets the frequency; chords are not searched
   const vary = spec.vary ?? { frequency: true };
   const plates0 = Array.isArray(spec.vary?.plate) ? spec.vary.plate : [base.plate];
@@ -542,12 +544,12 @@ const summaryText = (n, evaluated, scanned, patterns = n) => `${n} plan${n === 1
 // ---------------------------------------------------------------- the engine as agent tools
 // JSON-schema tools with run(input, state): state.city holds the current city between calls.
 export function agentTools() {
-  const profileSchema = { type: 'object', description: 'generateCity input: frequency or chord, plate, preset, seed, Q, gravity, material, terrain, enforce …', additionalProperties: true };
+  const profileSchema = { type: 'object', description: 'a city profile: frequency or chord, plate, preset, seed, Q, gravity, material, terrain, enforce …; with year (and horizon, default 100) the city at that year of its growth', properties: { year: { type: 'number', description: 'a year of the growth (above 0, at most the horizon); omit for the plan' }, horizon: { type: 'number', description: 'years the growth takes to complete the plan (5 or more; default 100)' } }, additionalProperties: true };
   const constraint = { type: 'object', properties: { metric: { type: 'string', enum: Object.keys(METRICS) }, op: { type: 'string', enum: ['=', '!=', '>', '>=', '<', '<=', 'between'] }, value: { type: ['number', 'boolean'] }, value2: { type: 'number', description: 'upper bound for between' } }, required: ['metric', 'op', 'value'] };
   return [
     { name: 'generate_city', description: `Generate a city (Cymatic City Engine ${ENGINE_VERSION}) from a profile and make it the current city. Returns its headline stats and failing checks.`,
       input_schema: { type: 'object', properties: { profile: profileSchema }, required: ['profile'] },
-      run: ({ profile }, state) => { state.city = cityOf(generateCity(profile)); const L = state.city.layout; return { meta: { frequency: L.meta.frequency, chord: L.meta.chord?.map((v) => v.hz) ?? null, plate: L.meta.plate, preset: L.meta.preset, dominant: L.meta.dominant }, stats: planOf(L), failingChecks: L.checks.filter((c) => c.status === 'fail').map((c) => c.id) }; } },
+      run: ({ profile }, state) => { state.city = cityOf(profile); const L = state.city.layout; return { meta: { frequency: L.meta.frequency, chord: L.meta.chord?.map((v) => v.hz) ?? null, plate: L.meta.plate, preset: L.meta.preset, dominant: L.meta.dominant, year: L.meta.year ?? null, horizon: L.meta.year === undefined ? null : L.meta.horizon }, stats: planOf(L), failingChecks: L.checks.filter((c) => c.status === 'fail').map((c) => c.id) }; } },
     { name: 'query_city', description: `Structured query over the current city. Collections and fields: ${COLLECTIONS.map((c) => `${c}(${Object.keys(FIELDS[c]).join(',')})`).join('; ')}. Operators: ${QUERY_OPS.join(' ')}. Aggregates: count, sum:f, mean:f, min:f, max:f. \`fail: {kind, index}\` (0-based) adds per-building status and per-district losses.`,
       input_schema: { type: 'object', properties: { from: { type: 'string', enum: COLLECTIONS }, where: { type: 'array', items: { type: 'object', properties: { field: { type: 'string' }, op: { type: 'string', enum: QUERY_OPS }, value: {} }, required: ['field', 'op', 'value'] } }, fail: { type: 'object', properties: { kind: { type: 'string', enum: ['tower', 'waterplant', 'water', 'treatment', 'lift', 'sewer', 'plant', 'substation', 'power', 'transmission', 'transit', 'station', 'ward'] }, index: { type: 'integer', minimum: 0, description: '0-based' } }, required: ['kind', 'index'] }, groupBy: { type: 'string' }, aggregate: { type: 'object', additionalProperties: { type: 'string' } }, orderBy: { type: 'array', items: { type: 'object', properties: { field: { type: 'string' }, dir: { type: 'string', enum: ['asc', 'desc'] } } } }, limit: { type: 'integer' }, fields: { type: 'array', items: { type: 'string' } } }, required: ['from'] },
       run: (q, state) => { if (!state.city) throw new Error('Generate a city first'); const r = query(state.city, q); return { rows: r.rows.slice(0, 200), count: r.count, total: r.total, failure: r.failure ?? null }; } },

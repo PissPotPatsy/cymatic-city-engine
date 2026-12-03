@@ -7,7 +7,7 @@
 import { DM } from './detmath.js';
 import { resolveLey, findNexuses } from './ley.js';
 
-export const ENGINE_VERSION = '1.7.1';
+export const ENGINE_VERSION = '1.7.2';
 const TAU = Math.PI * 2;
 const G0 = 9.80665;
 
@@ -1165,6 +1165,9 @@ export function makeTerrain(p, field, dom, nodalSpacing, grid = null) {
 
 // ---------------------------------------------------------------- city
 export function generateCity(input = {}) {
+  // generateCity builds plans. A profile that names a year is a year of the plan's growth, which buildCity()
+  // (src/simulation.js) builds; quietly building the whole plan instead would answer a different question.
+  if (input && input.year !== undefined) throw new Error(`This profile names year ${JSON.stringify(input.year)} of its growth: generateCity builds the plan, so build it with buildCity(profile) (src/simulation.js), cityOf(profile), or cymatic generate`);
   const t0 = Date.now();
   const p = resolveParams(input);
   const pr = p.preset;

@@ -45,7 +45,8 @@ in CHANGELOG.md; what is next in ROADMAP.md and `docs/PHASE7-SPEC.md` (Phase 6's
 - **A year needs its horizon.** Growth is paced to finish at the horizon, so `(profile, year)` names a city
   only with `horizon` (profile key, default 100). `simulate()` is `schedule()` + `frameAt()`; the golden
   hashes in `test/time.test.mjs` pin its output, and a deliberate change to growth re-records them. Year
-  frames carry `meta.year` and `meta.horizon`; a profile with `year` is built at that year.
+  frames carry `meta.year` and `meta.horizon`; a profile with `year` is built at that year by `buildCity()`
+  (and everything that builds profiles goes through it); `generateCity()` builds plans and refuses a `year`.
 - **Exports are deterministic and validated.** `src/export.js` writes the same bytes for the same layout;
   glTF must pass `gltf-validator` (a devDependency: `npm install`) with 0 errors and 0 warnings.
 - **Contract changes bump `ENGINE_VERSION`** (src/cymatic-engine.js) and get a CHANGELOG entry.
