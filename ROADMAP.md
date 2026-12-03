@@ -11,10 +11,11 @@ Each phase lists what ships, what proves it, and the seam it opens for other eng
 | 2 | Terrain and water | ✅ 1.2.0 |
 | 3 | People, traffic, land value | ✅ 1.3.0 |
 | 4 | Multi-frequency chords | ✅ 1.4.0 |
-| 5 | Query layer and the inverse problem | ⏳ |
-| 6 | Export and headless CLI | ⏳ |
-| 7 | Fantasy as mechanics | ⏳ |
+| 5 | Query layer and the inverse problem | ✅ 1.5.0 |
+| 6 | Export and headless CLI | ✅ 1.6.0 (a Godot import still to run) |
+| 7 | Fantasy as mechanics | 🔨 7a wards 1.7.0 · 7b ley 1.7.1 · 7c–7e planned |
 | 8 | Master-engine integration | ⏳ (seams kept open throughout) |
+| 9 | Optional extensions: terrain, traffic, chords, queries | ⏳ (each off by default) |
 
 ---
 
@@ -71,7 +72,7 @@ Each phase lists what ships, what proves it, and the seam it opens for other eng
 
 ## Phase 6 — Export and headless CLI ✅ (1.6.0)
 
-Shipped: `src/export.js` (glTF 2.0 with shared meshes and optional `EXT_mesh_gpu_instancing`, GeoJSON with an exact tangent-plane projection, CityJSON 2.0), `cityAt()` for any year of a growth, and `cymatic generate <profile> --year 80 --out city.glb`. Decisions and proofs: `docs/PHASE6-SPEC.md`. Checked beyond the tests: the official CityJSON 2.0.2 schema and a Blender 5.3 import. Still open from the proof list: `cjval`, a Godot import, and the independent review.
+Shipped: `src/export.js` (glTF 2.0 with shared meshes and optional `EXT_mesh_gpu_instancing`, GeoJSON with an exact tangent-plane projection, CityJSON 2.0), `cityAt()` for any year of a growth, and `cymatic generate <profile> --year 80 --out city.glb`. Decisions and proofs: `docs/PHASE6-SPEC.md`. Checked beyond the tests: the official CityJSON 2.0.2 schema and a Blender 5.3 import. The independent review (2026-11-19) and its fixes, including deterministic math so the page and the CLI write the same bytes, and `cjval` 0.10.0 on eleven cities, are recorded in CHANGELOG 1.6.0. Still open: a Godot import (`scripts/godot/check_import.gd` does it in one command where Godot 4.3+ can run; the cloud sessions could not run it) and Unreal, which is unconfirmed.
 
 The original brief: glTF with instancing (Blender, Unreal, Godot), GeoJSON with a chosen origin for GIS, CityJSON, and `cymatic generate profile.json --year 80 --out city.gltf` so other engines call it without the page.
 
@@ -97,3 +98,34 @@ Kept open from the start rather than done at the end:
 - **Events out.** The simulation emits a plain event log (built, replaced, lift station added, substation split, failure impact) that a narrative or RPG engine can consume.
 
 When the other engines are known, this phase adds adapters in both directions and a shared profile schema.
+
+**How many adapters.** There is no fixed number: an adapter is a thin translator over one contract (a profile plus a year in; a layout, its networks and its events out), so each engine that wants cities gets one, and they do not interfere. Seven doors are already open without any adapter:
+
+| Door | Who can use it today |
+|---|---|
+| glTF 2.0 | Godot, Blender, Unreal, Unity, three.js, Babylon: the 3D city with its networks |
+| GeoJSON | QGIS, Mapbox, Leaflet, deck.gl, a globe: footprints, streets, networks and facilities in longitude and latitude |
+| CityJSON 2.0 | city-model tools (cjio, 3DCityDB, ninja): buildings as solids with semantics |
+| OBJ and layout JSON | anything that reads a mesh, or wants every record |
+| `cymatic` CLI | any engine that can run a command: `generate`, `ask`, `query`, `search` |
+| MCP server (`cymatic`) | any agent: `generate_city`, `query_city`, `ask_city`, `suggest_metro_station`, `search_plans` |
+| ES modules | any JavaScript engine, in a page, a Worker or Node |
+
+What an adapter adds on top is the target's own vocabulary, in both directions: for a game engine, scenes and prefabs per building kind, navigation meshes from the street graph, spawn and quest points from the event log; for an RPG, towns as places with districts, factions from wards, and the failure model as story hooks; for a map or tabletop tool, printable plans at a chosen scale; and back into this engine, terrain, climate or magic fields from the other engine as scalar fields.
+
+## Phase 9 — Optional extensions
+
+The gaps each phase recorded, built as additions you turn on. **Rule for every item: off by default, one profile key (and a page toggle and CLI flag) turns it on, and with it off every existing profile gives the same bytes as before** (the golden hashes and `test/page.test.mjs` prove it). Each is its own stage with a spec and an independent review, built only when asked for.
+
+| Stage | Turned on by | What it adds | Proof |
+|---|---|---|---|
+| 9a Rivers | `terrain.rivers: true` | Water that drains: flow accumulation on the ground, rivers from the basins to the plate's rim, bridges where streets cross them, sewers kept clear | Every river cell flows downhill to the rim; every crossing is a bridge; off = same bytes |
+| 9b Earthworks | `terrain.earthworks: true` | Retaining walls, cut and fill, and approach ramps for embanked shore streets and bridges | No street over the grade limit; every bridge has ramps; walls stand by the structural check; off = same bytes |
+| 9c All trips | `people({ trips: 'all' })` | School, shopping and leisure trips by time of day, beside the commute | Trips conserve per origin; the commute alone reproduces today's numbers |
+| 9d Signals and turns | `traffic.signals: true` | Intersection delay (Webster's formula) and turning penalties in the assignment | On a known test grid the delay matches Webster's formula; off = same bytes |
+| 9e Parking | `traffic.parking: true` | Parking supply per lot against demand; search time added to car trips | Spaces counted per zone; car share falls where supply is short |
+| 9f Value feeds growth | `growth.valueFeedback: true` | Land value from the commute model steers where the city densifies (today the wave's amplitude does) | Growth differs only when on; the densest districts move toward the most accessible |
+| 9g More voices | `chord` with 4–6 voices | Larger chords; each voice still lays its streets in its own territory | 1–3 voice profiles give the same bytes; every voice has streets |
+| 9h Shell and interior | `shellChord` (megastructures) | The outer shell follows one chord, the interior another | Shell and interior networks connect; off = same bytes |
+| 9i Looser English | `ask(…, { paraphrase: true })` | Synonyms and word order around the same templates (still no language model; it shows the query it understood) | A paraphrase suite maps to the same queries; unknown questions still refused |
+| 9j Chord search and joins | `search({ vary: { chord: true } })`, `or` and joins in `query` | The inverse search over chords; queries that combine collections | Every result regenerated and re-checked, as for single frequencies |
