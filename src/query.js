@@ -426,7 +426,9 @@ export const satisfies = (v, c) => violation(v, c) === 0;
 // The inverse problem. spec = { base: profile, vary: { frequency: [lo, hi] | true, Q: [lo, hi], driveOffset: [lo, hi], plate: [..] },
 // constraints: [{ metric, op, value, value2? }], objective?: { metric, dir: 'min' | 'max' }, budget = 24 cities, top = 5, seed = 1, scan = 600 }.
 export function search(spec, onProgress = () => {}) {
+  if (spec.base?.year !== undefined) throw new Error('search compares plans: remove the base profile\'s year (measure a year of one result with buildCity or cymatic generate --year)');
   const base = { plate: 'circle', preset: 'city', ...(spec.base ?? {}) };
+  delete base.horizon; // a horizon without a year changes nothing
   delete base.frequency; delete base.chord; // the search sets the frequency; chords are not searched
   const vary = spec.vary ?? { frequency: true };
   const plates0 = Array.isArray(spec.vary?.plate) ? spec.vary.plate : [base.plate];

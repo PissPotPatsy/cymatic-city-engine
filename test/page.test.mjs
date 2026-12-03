@@ -172,6 +172,13 @@ test('a year of growth saved from the page names its year and horizon, and the c
   const pasted = await save(page), pastedProfile = JSON.parse(new TextDecoder().decode(pasted['profile.json']));
   assert.equal(pastedProfile.year, 33.3); assert.equal(pastedProfile.horizon, 80);
   assert.deepEqual(regenerate(pasted), [], 'the pasted year is the year the command line builds');
+  // a year or horizon the command line would refuse is refused here too, before anything on screen changes
+  for (const [bad, why] of [[{ year: 120 }, /outside its growth/], [{ year: 0 }, /outside its growth/], [{ year: 2, horizon: 3 }, /5 or more/], [{ year: 500, horizon: 2000 }, /at most 1000 years/], [{ year: '40' }, /must be a number/], [{ year: null }, /must be a number/]]) {
+    const msg = await page.evaluate((q) => { try { window.cymatic.applyProfile({ frequency: 432, preset: 'town', ...q }); return 'applied'; } catch (e) { return e.message; } }, bad);
+    assert.match(msg, why, JSON.stringify(bad));
+  }
+  assert.equal(await page.evaluate(() => document.getElementById('sim-years').value), '80', 'a refused paste leaves the horizon as it was');
+  assert.equal(await page.evaluate(() => window.cymatic.layout.meta.year), 33.3, 'and the city on screen');
   assert.deepEqual(errors, []);
   await page.close();
   assert.ok(existsSync(out));

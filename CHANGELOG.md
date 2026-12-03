@@ -19,6 +19,28 @@
   city (a 6 km plate, the default grid's 384 cells a side) and measures the exported ground mesh under every
   building. Every floor is within 25 cm of the ground (14.4 cm measured), and no foundation corner ends above the
   ground. With the old fixed 128-cell grid the test fails at 59.3 cm.
+- **Independent review of the above (2026-12-03): pass with fixes, nothing blocking.** The year reaches every path,
+  and the page and the CLI wrote the same bytes for years between and on keyframes (four cases). Fixed from it:
+  - `addYear` has its own test: a year on a keyframe returns that keyframe and adds nothing; any other year is
+    inserted in order and equals `cityAt`. (Unsorted insertion and duplicated years had survived every suite.)
+  - The viewer checks a pasted year and horizon as `buildCity` does, before anything on screen changes: a year
+    that is not a number or is outside (0, horizon], a horizon under 5 or over the viewer's 1000 years, are
+    refused in the status line. It used to clamp the horizon silently (a different city from the one pasted), or
+    report the bad year only after running the whole growth.
+  - The large-city ground test now measures the foundations in the exported file (one per building, every foot
+    below the exported ground; least margin measured, not computed). Skipping foundations on large cities had
+    survived.
+  - `search()` refuses a base profile with a year at once (it used to spend its budget, or return candidates that
+    still carried the year).
+  - README: `generateCity` refuses a year; `cityOf` builds profiles with `buildCity`; the CLI applies the year
+    with `cityAt`. `package-lock.json` at 1.7.2.
+- **A horizon that is not a whole number of tenths** (found by the review): `simulate`'s last keyframe is the
+  horizon itself (77.77), but `cityAt` rounded the year to 77.8 and refused it, so the last year of such a growth
+  could not be rebuilt from its saved profile. `cityAt` now rounds to the tenth but never past the horizon.
+  Plans, keyframes and every golden hash are unchanged.
+- **Known, not changed:** long horizons barely grow. Year 250 of 500, 500 of 1000 and 500 of 2000 each give one
+  building, against 145 at year 50 of 100 (growth pacing does not scale to long horizons). A design question for
+  the growth model, recorded in ROADMAP.
 
 ## 1.7.1 — Phase 7b: ley (2026-11-23)
 

@@ -8,8 +8,8 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generateCity, toJSON, ENGINE_VERSION } from '../src/cymatic-engine.js';
-import { simulate, schedule, frameAt, cityAt, buildCity } from '../src/simulation.js';
-import { cityOf, metricsOf, agentTools } from '../src/query.js';
+import { simulate, schedule, frameAt, cityAt, buildCity, addYear } from '../src/simulation.js';
+import { cityOf, metricsOf, agentTools, search } from '../src/query.js';
 import { run } from '../bin/cymatic.mjs';
 
 const TOWN = { frequency: 432, preset: 'town' };
@@ -203,4 +203,29 @@ test('a profile\'s year is honoured wherever a profile becomes a city, and refus
   assert.equal(state.city.layout.buildings.length, frame80.buildings.length);
   assert.ok(tool.input_schema.properties.profile.properties.year && tool.input_schema.properties.profile.properties.horizon, 'the tool says it takes a year');
   assert.equal(tool.run({ profile: TOWN }, {}).meta.year, null, 'a plan names no year');
+  // the inverse search compares plans, and says so before spending its budget
+  assert.throws(() => search({ base: { ...TOWN, year: 40 }, constraints: [{ metric: 'buildings', op: '>', value: 0 }], budget: 2 }), /search compares plans/);
+});
+
+test('addYear reuses a keyframe at that year, inserts any other year in order, and equals cityAt', () => {
+  const L = town(), sim = simulate(L, { years: 80, keyframes: 6 }), n = sim.keyframes.length, on = sim.keyframes[2].year;
+  assert.equal(addYear(sim, L, on), 2, 'a year that is already a keyframe is that keyframe');
+  assert.equal(sim.keyframes.length, n, 'and nothing is added');
+  const k = addYear(sim, L, 33.3);
+  assert.equal(sim.keyframes.length, n + 1);
+  assert.equal(sim.keyframes[k].year, 33.3);
+  const years = sim.keyframes.map((f) => f.year);
+  for (let i = 1; i < years.length; i++) assert.ok(years[i] > years[i - 1], `keyframes in order (${years.join(', ')})`);
+  assert.equal(toJSON(sim.keyframes[k].layout), toJSON(cityAt(L, { year: 33.3, horizon: 80 }).layout));
+  assert.equal(addYear(sim, L, 33.34), k, 'to the tenth, as cityAt rounds');
+  assert.equal(sim.keyframes.length, n + 1);
+});
+
+test('a horizon that is not a whole number of tenths: its last year is rebuilt from the profile', () => {
+  // simulate's last keyframe is the horizon itself; cityAt used to round 77.77 to 77.8 and refuse it
+  const L = town(), last = simulate(L, { years: 77.77, keyframes: 3 }).keyframes.at(-1);
+  assert.equal(last.year, 77.77);
+  assert.equal(toJSON(cityAt(L, { year: 77.77, horizon: 77.77 }).layout), toJSON(last.layout));
+  assert.equal(toJSON(buildCity({ ...TOWN, year: 77.77, horizon: 77.77 })), toJSON(last.layout));
+  assert.throws(() => cityAt(L, { year: 77.9, horizon: 77.77 }), /outside the growth/);
 });

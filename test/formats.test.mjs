@@ -229,21 +229,35 @@ test('glTF ground on a large relief city: the default grid keeps every floor wit
   // the reviewer measured 14.4 cm here, and 59 cm with the old fixed 128-cell grid
   const p = { chord: [432, 540, 648], preset: 'city', terrain: 'relief' }, L = city(p), el = sampler(p), E = L.meta.world.extent;
   const D = parseGLB(toGLB(L, { elevation: el })), G = groundMeshOf(D.doc, D.bin, E);
-  assert.ok(G.vertices > 384 * 300, `the grid is the fine one (${G.vertices} vertices)`);
-  let worst = 0, uncovered = 0;
+  // 384 cells a side on this circle is about 117,000 vertices; the next coarser grids (320, 256, 128) give at most
+  // 81,000, 52,000 and 13,000
+  assert.ok(G.vertices > 100000, `the grid is the fine one (${G.vertices} vertices)`);
+  let worst = 0;
   for (const b of L.buildings) {
     const y = G.height(b.pos[0], b.pos[2]);
     assert.notEqual(y, null, 'every building stands over the ground mesh');
     worst = Math.max(worst, Math.abs(y - b.pos[1]));
-    // the building's footprint corners, its floor level minus its foundation depth, against the mesh under each corner
-    const depth = foundationDepth(b);
-    for (const v of buildingMesh(b).verts.slice(0, b.shape === 'pod' || b.shape === 'dome' || b.shape === 'spire' ? 8 : 4)) {
-      const g = G.height(v[0], v[2]);
-      if (g !== null && v[1] - depth > g) uncovered++;
-    }
   }
   assert.ok(worst <= 0.25, `floors within 25 cm of the exported ground (worst ${(worst * 100).toFixed(1)} cm)`);
-  assert.equal(uncovered, 0, 'no foundation corner ends above the ground');
+  // the foundations as exported: one per building, and every corner of its foot below the exported ground
+  const F = child(D.doc, 'foundations');
+  assert.ok(F, 'a relief city exports foundations');
+  const nodes = F.children.map((i) => D.doc.nodes[i]), unitOf = new Map();
+  assert.equal(nodes.length, L.buildings.length, 'one foundation per building');
+  let uncovered = 0, deepest = Infinity;
+  for (const n of nodes) {
+    if (!unitOf.has(n.mesh)) unitOf.set(n.mesh, triples(read(D.doc, D.bin, D.doc.meshes[n.mesh].primitives[0].attributes.POSITION)));
+    const pts = unitOf.get(n.mesh).map((p) => placed(n, p)), low = Math.min(...pts.map((p) => p[1]));
+    for (const p of pts) {
+      if (p[1] > low + 1e-6) continue; // the foot: the lowest ring
+      const g = G.height(p[0], p[2]);
+      if (g === null) continue;
+      deepest = Math.min(deepest, g - p[1]);
+      if (p[1] >= g) uncovered++;
+    }
+  }
+  assert.equal(uncovered, 0, 'no exported foundation corner ends above the exported ground');
+  assert.ok(deepest > 0.5, `every foot is well below the ground (least margin ${deepest.toFixed(2)} m)`);
 });
 
 test('glTF ground: follows the sampler inside the plate, buildings stand on it down to their foundations, water lies at the water level', () => {

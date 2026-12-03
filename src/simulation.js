@@ -273,8 +273,9 @@ export function cityAt(layout, opts = {}) {
   const horizon = opts.horizon === undefined ? 100 : opts.horizon, y = opts.year;
   if (typeof horizon !== 'number' || !Number.isFinite(horizon) || horizon < 5) throw new Error(`cityAt: horizon must be a number of years, 5 or more (got ${show(horizon)})`);
   if (typeof y !== 'number' || !Number.isFinite(y)) throw new Error(`cityAt: year must be a number (got ${show(y)}; horizon ${horizon})`);
-  const year = Math.round(10 * y) / 10;
-  if (!(year > 0 && year <= horizon)) throw new Error(`cityAt: year ${y} is outside the growth: it must be above 0 and at most the horizon, ${horizon}`);
+  // to a tenth, but never past the horizon: simulate's last keyframe is the horizon itself, which need not be a tenth
+  const year = Math.min(Math.round(10 * y) / 10, horizon);
+  if (!(year > 0 && year <= horizon && y <= horizon + 0.05)) throw new Error(`cityAt: year ${y} is outside the growth: it must be above 0 and at most the horizon, ${horizon}`);
   const sched = schedule(layout, { years: horizon });
   try { return frameAt(layout, sched, year); }
   catch (e) { throw new Error(`cityAt: the city at year ${year} of ${horizon} could not be built: ${e.message}`); }
