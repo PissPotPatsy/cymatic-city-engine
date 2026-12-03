@@ -8,7 +8,8 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generateCity, toJSON, ENGINE_VERSION } from '../src/cymatic-engine.js';
-import { simulate, schedule, frameAt, cityAt } from '../src/simulation.js';
+import { simulate, schedule, frameAt, cityAt, buildCity } from '../src/simulation.js';
+import { cityOf, metricsOf, agentTools } from '../src/query.js';
 import { run } from '../bin/cymatic.mjs';
 
 const TOWN = { frequency: 432, preset: 'town' };
@@ -171,11 +172,35 @@ test('--year reaches every city command, metrics included', () => {
 test('a profile without a year builds the plan, and a horizon alone changes nothing', () => {
   assert.equal(sha(toJSON(generateCity(TOWN))), GOLDEN_TOWN_JSON);
   assert.equal(toJSON(generateCity({ ...TOWN, horizon: 80 })), toJSON(generateCity(TOWN)), 'the generator ignores the horizon');
-  assert.equal(toJSON(generateCity({ ...TOWN, year: 40 })), toJSON(generateCity(TOWN)), 'and the year: only growth reads them');
+  assert.throws(() => generateCity({ ...TOWN, year: 40 }), /buildCity/, 'a year is not silently dropped: buildCity builds it (1.7.2)');
   const a = tmp('a.json'), b = tmp('b.json'), p = tmp('profile.json');
   writeFileSync(p, JSON.stringify({ engine: '1.5.0', ...TOWN, theme: 'realistic' })); // as the page saved it on 1.5.0
   cli('generate', p, '--out', a);
   cli('generate', JSON.stringify({ ...TOWN, horizon: 80 }), '--out', b);
   assert.equal(sha(readFileSync(a, 'utf8')), GOLDEN_TOWN_JSON);
   assert.equal(readFileSync(b, 'utf8'), readFileSync(a, 'utf8'));
+});
+
+test('a profile\'s year is honoured wherever a profile becomes a city, and refused where it would be ignored', () => {
+  const frame = cityAt(town(), { year: 40 }).layout, frame80 = cityAt(town(), { year: 40, horizon: 80 }).layout;
+  // generateCity builds plans: it says so instead of quietly building the plan for a profile that names a year
+  assert.throws(() => generateCity({ ...TOWN, year: 40 }), /year 40[\s\S]*buildCity/);
+  // buildCity is the plan, or the plan at its year (horizon 100 unless the profile says otherwise)
+  assert.equal(toJSON(buildCity(TOWN)), toJSON(town()));
+  assert.equal(toJSON(buildCity({ ...TOWN, horizon: 80 })), toJSON(town()), 'a horizon alone changes nothing');
+  assert.equal(toJSON(buildCity({ ...TOWN, year: 40 })), toJSON(frame));
+  assert.equal(toJSON(buildCity({ ...TOWN, year: 40, horizon: 80 })), toJSON(frame80));
+  assert.ok(frame.buildings.length < town().buildings.length, 'year 40 is not the plan');
+  assert.throws(() => buildCity({ ...TOWN, year: 'soon' }), /year/);
+  // the query layer, the metrics and the agent tool all build the year
+  assert.equal(cityOf({ ...TOWN, year: 40 }).layout.meta.year, 40);
+  assert.equal(cityOf({ ...TOWN, year: 40 }).layout.buildings.length, frame.buildings.length);
+  assert.equal(metricsOf({ ...TOWN, year: 40 }, ['buildings']).buildings, frame.buildings.length);
+  assert.equal(metricsOf({ ...TOWN, year: 40, horizon: 80 }, ['buildings']).buildings, frame80.buildings.length);
+  const tool = agentTools().find((x) => x.name === 'generate_city'), state = {};
+  const r = tool.run({ profile: { ...TOWN, year: 40, horizon: 80 } }, state);
+  assert.equal(r.meta.year, 40); assert.equal(r.meta.horizon, 80);
+  assert.equal(state.city.layout.buildings.length, frame80.buildings.length);
+  assert.ok(tool.input_schema.properties.profile.properties.year && tool.input_schema.properties.profile.properties.horizon, 'the tool says it takes a year');
+  assert.equal(tool.run({ profile: TOWN }, {}).meta.year, null, 'a plan names no year');
 });

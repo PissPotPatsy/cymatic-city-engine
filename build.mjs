@@ -20,7 +20,7 @@ const combined = `const { DM } = (() => {\n${detmath.replace(/^export /gm, '')}\
   infra.replace(/^import .*$/gm, '').replace(/^export /gm, '') +
   `\nreturn { ${INFRA_EXPORTS.join(', ')} };\n})();\n`;
 const sim = readFileSync(new URL('./src/simulation.js', import.meta.url), 'utf8');
-const SIM_EXPORTS = ['simulate', 'schedule', 'frameAt', 'cityAt', 'flows', 'impact', 'resilience', 'cityStats', 'PROFILES', 'PEAK_HOUR', 'GROWTH', 'LIFETIMES', 'hazenWilliams', 'voltageDrop', 'partialFlowDepth', 'cableFor'];
+const SIM_EXPORTS = ['simulate', 'schedule', 'frameAt', 'cityAt', 'buildCity', 'addYear', 'flows', 'impact', 'resilience', 'cityStats', 'PROFILES', 'PEAK_HOUR', 'GROWTH', 'LIFETIMES', 'hazenWilliams', 'voltageDrop', 'partialFlowDepth', 'cableFor'];
 const combinedAll = combined + '\n' +
   `const { ${SIM_EXPORTS.join(', ')} } = (() => {\n` +
   sim.replace(/^import .*$/gm, '').replace(/^export /gm, '') +

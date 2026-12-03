@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.7.2 — the second Phase 6 review's open items (2026-12-03)
+
+- **A profile's year is honoured everywhere.** It was ignored without a word by `generateCity()`, the query layer
+  (`cityOf`, `metricsOf`), the agent tool `generate_city` and the viewer's **Apply pasted profile**.
+  - New `buildCity(profile)` in `src/simulation.js`: the plan, or with `year` (and `horizon`, default 100) the
+    city `cityAt` gives at that year. `cityOf`, `metricsOf` and `generate_city` build profiles through it.
+  - `generate_city` reports `meta.year` and `meta.horizon` and its schema names both keys.
+  - `generateCity()` builds plans only, and now **refuses a profile that names a year** with a message pointing to
+    `buildCity`, instead of quietly building the plan. Plans are unchanged: no golden hash moves.
+  - The viewer's **Apply pasted profile** grows the city to the profile's horizon and opens it at the profile's
+    year, even one between the timeline's keyframes (new `addYear(sim, layout, year)`). The zip's README.txt
+    points to `buildCity()` and `cymatic generate`.
+  - Tests: `test/time.test.mjs` (every path builds the year; generateCity refuses it) and `test/page.test.mjs` (a
+    pasted year 33.3 of 80 opens at that year and its save is rebuilt byte for byte by the CLI). Both go red
+    without the fix.
+- **The ground grid on large relief cities is under test.** `test/formats.test.mjs` exports a three-voice relief
+  city (a 6 km plate, the default grid's 384 cells a side) and measures the exported ground mesh under every
+  building. Every floor is within 25 cm of the ground (14.4 cm measured), and no foundation corner ends above the
+  ground. With the old fixed 128-cell grid the test fails at 59.3 cm.
+
 ## 1.7.1 — Phase 7b: ley (2026-11-23)
 
 Stage 7b adds `magic.ley` (`docs/PHASE7-SPEC.md` decisions 8–13). New module `src/ley.js`. A profile without

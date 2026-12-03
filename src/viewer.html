@@ -532,6 +532,8 @@ function applyProfile(p) {
     n.terrain = { mode: TERRAIN_MODES.includes(t.mode) ? t.mode : "flat", relief: Number.isFinite(+t.relief) && t.relief !== "auto" && t.relief != null ? +t.relief : null, waterLevel: Number.isFinite(+t.waterLevel) && t.waterLevel !== "auto" && t.waterLevel != null ? +t.waterLevel : null, canals: !!t.canals };
   }
   $("sim-years").value = Number.isFinite(+p.horizon) && p.horizon != null ? Math.max(5, Math.min(1000, +p.horizon)) : DEFAULT_HORIZON;
+  if (p.year != null && !Number.isFinite(+p.year)) throw new Error(`The profile's year must be a number (got ${JSON.stringify(p.year)})`);
+  pendingYear = p.year != null ? +p.year : null; // a saved year of growth: opened once its plan is built
   params = n; applyTheme(); regenerate(0);
 }
 
@@ -574,7 +576,7 @@ function applyTheme() {
 // The worker keeps the generated city and its simulation; the page asks for one keyframe at a time.
 let WORKER_URL = null; // the engine worker's source, reused for a search worker that can be stopped
 let worker = null, jobId = 0, pendingTimer = 0, layout = null, baseLayout = null, lastFrameKey = "";
-let sim = null, simJob = 0, currentKeyframe = -1;
+let sim = null, simJob = 0, currentKeyframe = -1, pendingYear = null;
 let groundSampler = null; // (x, z) → ground height of the city on screen, for the glTF export
 const resilienceOf = new WeakMap(); // layout → its N-1 scores, kept beside the layout so layout.json stays the layout
 const pending = new Map(); // id → { resolve, reject, onProgress }
@@ -584,13 +586,14 @@ let CITY = null, SIM = null;
 const BUNDLES = new WeakMap(), bundleOf = (L) => { let b = BUNDLES.get(L); if (!b) { b = cityOf(L); BUNDLES.set(L, b); } return b; };
 const strip = (L) => { const o = { ...L }; delete o.field; delete o.infraToOBJ; return o; };
 self.onmessage = (e) => {
-  const { id, type, p, years, keyframes, k } = e.data;
+  const { id, type, p, years, keyframes, k, at } = e.data;
   try {
     const gen = e.data.gen;
     if (type === "generate") { CITY = generateCity(p); CITY.infra = buildInfrastructure(CITY); SIM = null; self.postMessage({ id, gen, ok: true, L: strip(CITY), R: resilience(CITY, CITY.infra) }); }
     else if (type === "simulate") {
       if (!CITY) throw new Error("No city to simulate yet");
       SIM = simulate(CITY, { years, keyframes, onKeyframe: (i, K) => self.postMessage({ id, gen, progress: i + 1, of: K }) });
+      if (at != null) addYear(SIM, CITY, at); // a pasted profile's year, which may fall between keyframes
       self.postMessage({ id, gen, ok: true, sim: { years: SIM.years, founding: SIM.founding, events: SIM.events, eraStarts: SIM.eraStarts, keyframes: SIM.keyframes.map((x) => ({ year: x.year, stats: x.stats, infraStats: x.infra.stats })) } });
     }
     else if (type === "keyframe") { if (!SIM) throw new Error("The simulation belongs to an earlier city"); const K = SIM.keyframes[k]; self.postMessage({ id, gen, ok: true, L: strip(K.layout), R: resilience(K.layout, K.infra), k }); }
@@ -637,7 +640,7 @@ function ask(type, payload, onProgress) {
     try {
       const strip = (L) => { const o = { ...L }; delete o.field; return o; };
       if (type === "generate") { LOCAL.city = generateCity(payload.p); LOCAL.city.infra = buildInfrastructure(LOCAL.city); LOCAL.sim = null; resolve({ id, gen, L: strip(LOCAL.city), R: resilience(LOCAL.city, LOCAL.city.infra) }); }
-      else if (type === "simulate") { if (!LOCAL.city) throw new Error("No city to simulate yet"); LOCAL.sim = simulate(LOCAL.city, { years: payload.years, keyframes: payload.keyframes, onKeyframe: (i, K) => onProgress?.(i + 1, K) }); resolve({ id, gen, sim: { years: LOCAL.sim.years, founding: LOCAL.sim.founding, events: LOCAL.sim.events, eraStarts: LOCAL.sim.eraStarts, keyframes: LOCAL.sim.keyframes.map((x) => ({ year: x.year, stats: x.stats, infraStats: x.infra.stats })) } }); }
+      else if (type === "simulate") { if (!LOCAL.city) throw new Error("No city to simulate yet"); LOCAL.sim = simulate(LOCAL.city, { years: payload.years, keyframes: payload.keyframes, onKeyframe: (i, K) => onProgress?.(i + 1, K) }); if (payload.at != null) addYear(LOCAL.sim, LOCAL.city, payload.at); resolve({ id, gen, sim: { years: LOCAL.sim.years, founding: LOCAL.sim.founding, events: LOCAL.sim.events, eraStarts: LOCAL.sim.eraStarts, keyframes: LOCAL.sim.keyframes.map((x) => ({ year: x.year, stats: x.stats, infraStats: x.infra.stats })) } }); }
       else if (type === "keyframe") { if (!LOCAL.sim) throw new Error("The simulation belongs to an earlier city"); const K = LOCAL.sim.keyframes[payload.k]; resolve({ id, gen, L: strip(K.layout), R: resilience(K.layout, K.infra), k: payload.k }); }
       else if (type === "people") { const target = payload.k != null && LOCAL.sim ? LOCAL.sim.keyframes[payload.k].layout : LOCAL.city; if (!target) throw new Error("No city yet"); const P = people(target, target.infra, { onProgress: (it, i, n) => onProgress?.(i, n, it) }); localBundle(target).adoptPeople(P); resolve({ id, gen, P }); }
       else if (type === "ask" || type === "query") { const target = payload.k != null && LOCAL.sim ? LOCAL.sim.keyframes[payload.k].layout : LOCAL.city; if (!target) throw new Error("No city yet"); const B = localBundle(target), r = type === "ask" ? askCity(B, payload.text) : query(B, payload.q); resolve({ id, gen, A: { answer: r.answer ?? null, understood: r.understood ?? r.query, rows: (r.rows ?? []).slice(0, 200), count: r.count ?? (r.rows ?? []).length } }); }
@@ -654,9 +657,10 @@ function regenerate(delay = 220) {
     $("busy").hidden = false;
     remember();
     clearSimulation();
-    const gen = ++genSeq;
+    const gen = ++genSeq, atYear = pendingYear;
+    pendingYear = null;
     $("sim-run").disabled = true;
-    try { const r = await ask("generate", { p: engineParams() }); if (r.gen === genSeq) { baseLayout = r.L; resilienceOf.set(r.L, r.R); show(r.L); $("sim-run").disabled = false; } }
+    try { const r = await ask("generate", { p: engineParams() }); if (r.gen === genSeq) { baseLayout = r.L; resilienceOf.set(r.L, r.R); show(r.L); $("sim-run").disabled = false; if (atYear != null) runSimulation(atYear); } }
     catch (err) { if (gen === genSeq) { fail(err.message); $("sim-run").disabled = !baseLayout; } }
   }, delay);
 }
@@ -1475,13 +1479,15 @@ function clearSimulation() {
   sim = null; currentKeyframe = -1; $("timeline").hidden = true; $("sim-progress").hidden = true; $("hud-year").hidden = true;
   $("sim-run").disabled = false; $("sim-events").replaceChildren();
 }
-$("sim-run").addEventListener("click", async () => {
+$("sim-run").addEventListener("click", () => runSimulation());
+// Grow the city on screen; with `at`, also build that year (a pasted profile's) and show it
+async function runSimulation(at = null) {
   if (!baseLayout) return;
   const years = horizonYears();
   const keyframes = 6;
   $("sim-run").disabled = true; $("sim-progress").hidden = false; $("sim-progress").textContent = "Founding the city…";
   try {
-    const r = await ask("simulate", { years, keyframes }, (done, K) => { if (K?.stats) $("sim-progress").textContent = `Year ${K.year}: ${K.stats.buildings.toLocaleString("en-US")} buildings, ${K.stats.population.toLocaleString("en-US")} people (${done} of ${keyframes})`; });
+    const r = await ask("simulate", { years, keyframes, ...(at != null ? { at } : {}) }, (done, K) => { if (K?.stats) $("sim-progress").textContent = `Year ${K.year}: ${K.stats.buildings.toLocaleString("en-US")} buildings, ${K.stats.population.toLocaleString("en-US")} people (${done} of ${keyframes})`; });
     if (r.gen !== genSeq) return; // the city changed while this ran
     sim = r.sim;
     const yr = $("year"); yr.max = sim.keyframes.length - 1; yr.value = sim.keyframes.length - 1;
@@ -1494,9 +1500,11 @@ $("sim-run").addEventListener("click", async () => {
       const basis = document.createElement("span"); basis.className = "basis"; basis.textContent = e.note;
       li.append(pill, label, val, basis); return li;
     }));
-    showKeyframe(sim.keyframes.length - 1);
+    const wanted = at != null ? sim.keyframes.findIndex((x) => x.year === Math.round(10 * at) / 10) : -1;
+    yr.value = wanted >= 0 ? wanted : sim.keyframes.length - 1;
+    showKeyframe(wanted >= 0 ? wanted : sim.keyframes.length - 1);
   } catch (err) { $("sim-progress").textContent = `Simulation failed: ${err.message}`; $("sim-run").disabled = false; }
-});
+}
 async function showKeyframe(k) {
   if (!sim) return;
   currentKeyframe = k;
@@ -1871,7 +1879,7 @@ $("save-model").addEventListener("click", () => {
     `city.geojson (when a map origin was entered): RFC 7946 GeoJSON with building footprints, streets, trees and the networks, placed on the Earth at that origin.`,
     `city.obj: Wavefront OBJ in metres, y up. One object per building (prisms) and per road segment (flat strips); the networks follow as line objects (sewer_pipes, water_mains, power_feeders, power_transmission, transit_tunnels, utility_tunnels) at their true depths.`,
     `layout.json: every road segment, building (position, up, forward, width, depth, height, floors, zone, phase) and tree, plus stats and checks, and "infra": the street graph (nodes, edges), service laterals, sewer pipes (diameter, slope, depths, flow), lift stations, treatment plants, water mains and tanks, power plant, substations, feeders and transmission, metro stations and tunnels, utility tunnels.`,
-    `profile.json: the exact settings (and theme) that made this city; paste it into the engine's "Apply pasted profile" box or pass it to generateCity().`,
+    `profile.json: the exact settings (and theme) that made this city, with its year and horizon when it is a year of growth; paste it into the engine's "Apply pasted profile" box, pass it to buildCity(), or run cymatic generate profile.json.`,
     `simulation.json (when simulated): growth events and per-keyframe stats; flows-HHMM.json (when flows are on): pressures, voltages, fullness and metro loads for that hour; people.json (when run): peak-hour flow, v/c, speed and lanes per street-graph edge, accessibility per node, land value and market zoning per building, trip statistics.`,
     `Same settings + same seed reproduce this layout exactly.`].join("\n");
   const flatPlate = layout.meta.plate !== "sphere", withNets = !!layout.infra;

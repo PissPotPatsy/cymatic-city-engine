@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generateCity, buildingMesh, fieldPreview, ENGINE_VERSION } from '../src/cymatic-engine.js';
-import { buildInfrastructure } from '../src/infrastructure.js';
+import { buildInfrastructure, foundationDepth } from '../src/infrastructure.js';
 import { cityAt } from '../src/simulation.js';
 import { toGLB, toGLTF, toGeoJSON, toCityJSON, geoProjector, unitBuildingMesh, EXPORT_COLORS } from '../src/export.js';
 import { run, formatOf } from '../bin/cymatic.mjs';
@@ -203,6 +203,47 @@ test('glTF --instanced: EXT_mesh_gpu_instancing with three equal-length instance
   const trees = child(doc, 'trees').children.map((i) => doc.nodes[i]);
   assert.equal(trees.length, 1);
   assert.equal(doc.accessors[trees[0].extensions.EXT_mesh_gpu_instancing.attributes.TRANSLATION].count, L.trees.length);
+});
+
+// the exported ground mesh's height under (x, z), by barycentric interpolation of the triangle that holds it
+function groundMeshOf(doc, bin, E) {
+  const prim = doc.meshes[child(doc, 'ground').mesh].primitives[0], P = triples(read(doc, bin, prim.attributes.POSITION)), I = read(doc, bin, prim.indices);
+  const cell = (2 * E) / 64, bucket = new Map(), key = (i, j) => `${i},${j}`;
+  for (let t = 0; t < I.length; t += 3) {
+    const tri = [P[I[t]], P[I[t + 1]], P[I[t + 2]]], xs = tri.map((p) => p[0]), zs = tri.map((p) => p[2]);
+    for (let i = Math.floor((Math.min(...xs) + E) / cell); i <= Math.floor((Math.max(...xs) + E) / cell); i++)
+      for (let j = Math.floor((Math.min(...zs) + E) / cell); j <= Math.floor((Math.max(...zs) + E) / cell); j++) (bucket.get(key(i, j)) ?? bucket.set(key(i, j), []).get(key(i, j))).push(tri);
+  }
+  return { vertices: P.length, height(x, z) {
+    for (const [a, b, c] of bucket.get(key(Math.floor((x + E) / cell), Math.floor((z + E) / cell))) ?? []) {
+      const d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+      const u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / d, v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / d, w = 1 - u - v;
+      if (u >= -1e-9 && v >= -1e-9 && w >= -1e-9) return u * a[1] + v * b[1] + w * c[1];
+    }
+    return null;
+  } };
+}
+
+test('glTF ground on a large relief city: the default grid keeps every floor within 25 cm of the exported ground, and foundations reach below it at every corner', () => {
+  // a three-voice chord on relief: a 6 km plate, the largest the default grid serves (384 cells a side, 16 m cells);
+  // the reviewer measured 14.4 cm here, and 59 cm with the old fixed 128-cell grid
+  const p = { chord: [432, 540, 648], preset: 'city', terrain: 'relief' }, L = city(p), el = sampler(p), E = L.meta.world.extent;
+  const D = parseGLB(toGLB(L, { elevation: el })), G = groundMeshOf(D.doc, D.bin, E);
+  assert.ok(G.vertices > 384 * 300, `the grid is the fine one (${G.vertices} vertices)`);
+  let worst = 0, uncovered = 0;
+  for (const b of L.buildings) {
+    const y = G.height(b.pos[0], b.pos[2]);
+    assert.notEqual(y, null, 'every building stands over the ground mesh');
+    worst = Math.max(worst, Math.abs(y - b.pos[1]));
+    // the building's footprint corners, its floor level minus its foundation depth, against the mesh under each corner
+    const depth = foundationDepth(b);
+    for (const v of buildingMesh(b).verts.slice(0, b.shape === 'pod' || b.shape === 'dome' || b.shape === 'spire' ? 8 : 4)) {
+      const g = G.height(v[0], v[2]);
+      if (g !== null && v[1] - depth > g) uncovered++;
+    }
+  }
+  assert.ok(worst <= 0.25, `floors within 25 cm of the exported ground (worst ${(worst * 100).toFixed(1)} cm)`);
+  assert.equal(uncovered, 0, 'no foundation corner ends above the ground');
 });
 
 test('glTF ground: follows the sampler inside the plate, buildings stand on it down to their foundations, water lies at the water level', () => {

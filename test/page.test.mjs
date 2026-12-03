@@ -165,6 +165,13 @@ test('a year of growth saved from the page names its year and horizon, and the c
   const glb = plan['city.glb'], root = JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + new DataView(glb.buffer, glb.byteOffset).getUint32(12, true)))).nodes[0];
   assert.equal(root.extras.year, undefined); assert.equal(root.extras.horizon, undefined);
   assert.deepEqual(regenerate(plan), []);
+  // a pasted profile with a year opens at that year, even one between the timeline's keyframes
+  await page.evaluate(() => window.cymatic.applyProfile({ frequency: 432, preset: 'town', year: 33.3, horizon: 80 }));
+  await page.waitForFunction(() => window.cymatic.layout?.meta?.year === 33.3, null, { timeout: 180000 });
+  assert.equal(await page.evaluate(() => window.cymatic.layout.meta.horizon), 80);
+  const pasted = await save(page), pastedProfile = JSON.parse(new TextDecoder().decode(pasted['profile.json']));
+  assert.equal(pastedProfile.year, 33.3); assert.equal(pastedProfile.horizon, 80);
+  assert.deepEqual(regenerate(pasted), [], 'the pasted year is the year the command line builds');
   assert.deepEqual(errors, []);
   await page.close();
   assert.ok(existsSync(out));

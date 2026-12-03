@@ -240,9 +240,9 @@ The engine is one set of equations with two switches:
 
 ## Profiles
 
-A profile is the complete recipe for a city: every engine parameter plus the theme. **Copy profile** in the viewer puts it on the clipboard; **Apply pasted profile** restores it; the zip export includes `profile.json`. A profile passed to `generateCity()` reproduces the same city anywhere.
+A profile is the complete recipe for a city: every engine parameter plus the theme. **Copy profile** in the viewer puts it on the clipboard; **Apply pasted profile** restores it; the zip export includes `profile.json`. A profile passed to `buildCity()` (src/simulation.js) reproduces the same city anywhere: the plan, or, when the profile has a `"year"`, the city at that year of its growth.
 
-A year of growth shown in the viewer saves as a profile with `"year"` in it, and `cymatic generate profile.json` rebuilds exactly that year.
+A year of growth shown in the viewer saves as a profile with `"year"` in it. `buildCity(profile)`, `cymatic generate profile.json`, the query layer, the agent tools and the viewer's **Apply pasted profile** all rebuild exactly that year (the viewer grows the city and opens it there, even between the timeline's keyframes). `generateCity()` builds plans only and refuses a profile that names a year rather than quietly building the plan.
 
 A city in time needs one more number. Growth is paced to finish the plan at the **horizon** (100 years unless set), so "year 80" of a 100-year growth and of a 150-year growth are different towns. The profile carries `"horizon"` whenever it is not 100, and `(profile, year)` then names one city exactly: `cityAt(layout, { year, horizon })` in code, `--year` on the command line.
 
@@ -294,6 +294,8 @@ A city in time needs one more number. Growth is paced to finish the plan at the 
 |---|---|
 | `simulate(layout, { years, keyframes, onKeyframe })` | `{ years, founding, history[{building, built, distance, generations[{year, floors, h}]}], keyframes[{year, layout, infra, stats}], events[], eraStarts }` (`eraStarts` for chords: when each voice broke ground). |
 | `flows(layout, infra, hour, { hazenC, modeShare, metroTrips })` | `{ hour, water{nodePressure[], minPressure, lowNodes, criticalNodes, totalFlow, mains[], staticKPa}, power{nodeVoltage[], minPu, underVoltage, feeders[], substations[], totalMVA, blend}, sewer{pipes[{fullness, surcharged}], surcharged, maxFullness}, transit{links[{loadAB, loadBA, capacity, loadFactor}], stations[], dailyTrips, hourTrips, maxLoadFactor}, flags[] }`. |
+| `buildCity(profile)` | Any profile as its city: `generateCity(profile)` for a plan; with `year` (and `horizon`, default 100) the layout `cityAt` gives at that year. The query layer, the agent tools and the CLI build profiles through it. |
+| `addYear(sim, layout, year)` | Adds the city at `year` to a `simulate()` result's keyframes, in order, unless one is already at that year; returns its index. The viewer uses it to open a pasted profile's year. |
 | `cityAt(layout, { year, horizon = 100 })` | The complete city `{ year, layout, infra, stats }` as it stood at any year (to a tenth) of a growth that builds the plan out at `horizon`: equal to the keyframe `simulate(layout, { years: horizon })` gives at that year. Years outside (0, horizon] are refused. |
 | `schedule(layout, { years })`, `frameAt(layout, schedule, year)` | The two halves of `simulate()`: when everything is built (all the random draws), and the city at one year of that schedule. |
 | `impact(layout, infra, { kind, index })` | `{ affected[], degraded[], people, degradedPeople, jobs, share, summary, … }` for tower, waterplant, water, treatment, lift, sewer, plant, substation, power, transmission, transit, station, ward (what stands only while that ward holds). |
