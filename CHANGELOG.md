@@ -132,6 +132,41 @@ A fresh session reviewed the phase and failed it on one blocking finding: **the 
 - Mutation pass on these fixes: 26 mutants, 25 killed. The survivor changes the smallest coefficient of `exp` by one unit in its last place, which is below the rounding of every result (the same change to the largest coefficient is caught by the fingerprint). Two flag mutants were first "caught" only because comparing megabyte byte arrays with `deepEqual` ran the test process out of memory; the format tests now compare bytes directly and fail with the name of the file and the first differing byte.
 - Still open: a Godot import and Unreal; the review's N7 (an importer without the instancing extension shows one unit mesh per node) is documented in the README. These fixes have their own mutation pass (below) but not a second independent review.
 
+### Second independent review of these fixes (2026-12-03)
+
+A fresh session reviewed bdc46f5, 5b152b2 and ddab6cc at main 6bcad70 (engine 1.7.1). **Verdict: pass with fixes; nothing blocking.**
+
+**Fixed and tested.** B1, `meta.horizon` on frames, S2, S4, S5, S6 and S7. The full suite passes: 184 passed, 0 failed, 0 skipped.
+
+**Byte identity.** Every file is identical between the page in Chromium 157 and `cymatic generate` in Node 22.23.5, across 13 cases:
+
+- the default city, the town and the 432 Hz city
+- a 2-voice chord on the square plate and a 3-voice relief city
+- relief and valleys towns, and a sphere town
+- three timeline years, including year 48.3 of horizon 72.5
+- a warded town, a ley city and a ley sphere
+
+The math functions agree bit for bit between the two runtimes on 604,000 inputs. The platform's own `Math.*` disagrees on up to 10.8 % of the same inputs.
+
+**Validators.**
+
+- `gltf-validator` 2.0.0-dev.3.10: 35 files, 0 errors and 0 warnings.
+- `cjval` 0.10.0: 9 cities valid, no warnings.
+- GeoJSON: 24 files at 4 origins. GDAL 3.12.4 reads every feature, shapely finds 0 invalid geometries, and positions are within 0.76 cm of pyproj.
+
+**Mutation testing.** 22 mutants: 16 killed, 6 survived. One survivor makes no difference to the output (M20). Another (M2, an `exp` coefficient) changes 1 result in 2 million.
+
+**Still open.**
+
+- `profile.year` is honoured by the CLI but ignored without warning by `generateCity`, the query layer and the MCP `generate_city` tool. The page's "Apply pasted profile" also ignores it.
+- The ground-grid fix for large relief cities is untested. Mutant M14 brings back a 59 cm gap on a 3-voice relief city. Today that city's worst gap is 14.4 cm, and foundations cover every corner.
+- The scan for platform math misses indirect forms such as `Math['cos']`. Mutant M6 survived.
+- Two survivors are untested nit fixes: M16 (quaternion precision) and M19 (the page's horizon field).
+- Era paint is recorded in the glb but not in `profile.json`.
+- `pow` and `hypot` are less exact than their comments say at extreme arguments (for example, `pow(2, 1024)` is not Infinity). No engine call reaches those arguments.
+- `--out - | head` ends in an EPIPE stack trace.
+- A UTF-8 byte-order mark on stdin is refused.
+
 ### As first built (2026-11-11)
 
 - **Time.** `simulate()` is now `schedule()` (when everything is built; all the random draws) plus `frameAt()` (the complete city at one year). Its output is unchanged: hashes of every keyframe, the events and the history, recorded on 1.5.0 before the split for a plain, a chord and a valleys town, still hold. New `cityAt(layout, { year, horizon = 100 })` gives the city at any year, equal to the keyframe there. A year means something only with its horizon (town 432 Hz at year 80: 1,063 buildings under horizon 80, 494 under horizon 100), so `horizon` is a profile key, written by the page only when it is not 100; the page's horizon field now defaults to 100, as `simulate()` always did.
