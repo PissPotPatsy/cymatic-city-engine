@@ -12,7 +12,7 @@ const read = (p) => readFileSync(new URL(p, root), 'utf8');
 test('every name a module imports from a scoped module is in that module\'s bundle export list', () => {
   const build = read('build.mjs');
   const list = (name) => { const m = build.match(new RegExp(`const ${name} = \\[([^\\]]*)\\]`)); assert.ok(m, name); return new Set([...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1])); };
-  const scoped = { 'infrastructure.js': list('INFRA_EXPORTS'), 'simulation.js': list('SIM_EXPORTS'), 'people.js': list('PEOPLE_EXPORTS'), 'query.js': list('QUERY_EXPORTS'), 'export.js': list('EXPORT_EXPORTS'), 'ley.js': list('LEY_EXPORTS') };
+  const scoped = { 'infrastructure.js': list('INFRA_EXPORTS'), 'simulation.js': list('SIM_EXPORTS'), 'people.js': list('PEOPLE_EXPORTS'), 'query.js': list('QUERY_EXPORTS'), 'export.js': list('EXPORT_EXPORTS'), 'ley.js': list('LEY_EXPORTS'), 'layers.js': list('LAYERS_EXPORTS'), 'underworld.js': list('UNDERWORLD_EXPORTS') };
   const missing = [];
   for (const file of readdirSync(new URL('src/', root)).filter((f) => f.endsWith('.js'))) {
     for (const [, names, from] of read(`src/${file}`).matchAll(/^import \{([^}]*)\} from '\.\/([^']+)';$/gm)) {
@@ -21,6 +21,32 @@ test('every name a module imports from a scoped module is in that module\'s bund
     }
   }
   assert.deepEqual(missing, []);
+});
+
+// The bundle and the viewer's own script share one top-level scope on the page: a name both declare is a
+// SyntaxError there, and the page never starts (1.7.4: the viewer's layer chips and the engine's layer rules were
+// both LAYERS; only the browser tests saw it, as a timeout).
+test('no name the bundle declares at the top level is declared again by the viewer', () => {
+  execFileSync(process.execPath, ['build.mjs'], { cwd: new URL('.', root) });
+  const html = read('dist/cymatic-city.html');
+  const i = html.indexOf('const { DM } = (() =>'), j = html.indexOf('</script>', i);
+  const bundle = html.slice(i, j), viewer = read('src/viewer.html');
+  const names = new Set();
+  for (const [, list] of bundle.matchAll(/^const \{ ([^}]*) \} = \(\(\) =>/gm)) for (const n of list.split(',')) names.add(n.trim().split(/\s*:\s*/).pop());
+  // declarations at the bundle's top level: outside the scoped modules' `const { … } = (() => { … })();` wrappers
+  let inScope = false;
+  for (const line of bundle.split('\n')) {
+    if (/^const \{ [^}]*\} = \(\(\) => \{/.test(line)) { inScope = !/\}\)\(\);\s*$/.test(line); continue; }
+    if (inScope) { if (/^\}\)\(\);\s*$/.test(line)) inScope = false; continue; }
+    const m = line.match(/^(?:async )?(?:function\*?|const|let|class) ([A-Za-z_$][\w$]*)/);
+    if (m) names.add(m[1]);
+  }
+  const own = new Set();
+  for (const [, n] of viewer.matchAll(/^(?:async )?(?:function\*?|const|let|class) ([A-Za-z_$][\w$]*)/gm)) own.add(n);
+  for (const [, list] of viewer.matchAll(/^(?:const|let) \{ ([^}]*) \} =/gm)) for (const n of list.split(',')) own.add(n.trim().split(/\s*:\s*/).pop());
+  const clash = [...own].filter((n) => names.has(n)).sort();
+  assert.ok(names.size > 100 && own.size > 50, `${names.size} bundle names, ${own.size} viewer names`);
+  assert.deepEqual(clash, []);
 });
 
 test('the built page code runs every stage on a warded city', () => {
