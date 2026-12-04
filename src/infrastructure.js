@@ -5,6 +5,7 @@
 import { mulberry32 } from './cymatic-engine.js';
 import { DM } from './detmath.js';
 import { buildLey, LEY } from './ley.js';
+import { LAYERS, foundationDepth, segBox, streetElement, networkLayers, crownNeeds } from './layers.js';
 
 const G0 = 9.80665;
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -45,7 +46,8 @@ const harmon = (pop) => 1 + 14 / (4 + Math.sqrt(Math.max(pop, 1) / 1000));
 
 export const WATER = {
   perCapitaLpd: 300, perJobLpd: 60, peakHour: 3.0, maxDay: 1.8,
-  minMain: 0.15, designVelocity: 1.5, maxVelocity: 2.5, cover: 1.5,
+  minMain: 0.15, designVelocity: 1.5, maxVelocity: 2.5,
+  cover: 2.1,             // m to the crown: below frost (1.5 m) and 0.3 m under the 110 kV cable bank (1.5 m + 0.3 m), which crosses it at junctions
   headM: 35,              // ≈ 3.4 bar static at the tap on Earth
   maxTowerHeight: 80,     // taller than this and the zone is pumped instead
   minHeadM: 20,           // ≈ 2.0 bar static: below this a node needs its own (higher) tank
@@ -68,10 +70,8 @@ export const TRANSIT = {
 };
 export const UTILIDOR = { width: 3, height: 3, depth: 6 };
 
-// Piles roughly a tenth of the height plus a basement; capped near the deepest built piles.
-export function foundationDepth(b) {
-  return Math.min(60, 2 + 0.1 * b.h);
-}
+// Foundations are a layer like any other: their depth rule lives with the layers.
+export { foundationDepth };
 
 // ---------------------------------------------------------------- helpers
 class Heap {
@@ -331,6 +331,8 @@ export function buildInfrastructure(layout) {
   const upAt = (P) => (sphere ? norm3(P) : [0, 1, 0]);
   const graph = buildStreetGraph(layout);
   const N = graph.nodes.length;
+  // an arcology's boulevards and corridors carry their utilities in utility tunnels
+  const carriedEdge = (e) => arcology && (e.kind === 'boulevard' || e.kind === 'corridor');
   const rng = mulberry32((meta.seed ^ 0x5bd1e995) >>> 0);
 
   // ---- service connections and loads
@@ -375,7 +377,7 @@ export function buildInfrastructure(layout) {
 
   // ---- sewer: multi-source shortest-path forest toward treatment plants, then size and deepen leaves-first
   // on terrain the pipes follow true inverts: ground elevation minus depth, falling at least the self-cleansing slope
-  const sewer = (() => {
+  const sewerRoute = (() => {
     const k = Math.max(1, Math.ceil(population / SEWER.plantPopulation));
     let sites = siteCandidates, start = cornerStart;
     if (terrainOn) {
@@ -391,55 +393,9 @@ export function buildInfrastructure(layout) {
       : trenchWeight;
     const { d, parent, pedge, src } = dijkstra(graph, plantNodes, sewerWeight);
     const order = leavesFirst(d);
-    const avgFlow = new Float64Array(N), popUp = new Float64Array(N), nodeDepth = new Float64Array(N);
-    const pipes = [], liftStations = [], byUp = new Int32Array(N).fill(-1);
-    const maxUpD = new Float64Array(N);
-    for (const u of order) {
-      avgFlow[u] += (resAt[u] * SEWER.perCapitaLpd + jobsAt[u] * SEWER.perJobLpd) / 86400 / 1000; // m³/s
-      popUp[u] += resAt[u] + jobsAt[u] * 0.3;
-      if (parent[u] < 0) continue; // plant
-      if (avgFlow[u] <= 0) continue; // nothing upstream: no sewer here
-      const p = parent[u], e = graph.edges[pedge[u]];
-      const peak = avgFlow[u] * harmon(popUp[u]);
-      let D = maxUpD[u] || SEWER.diameters[0];
-      const gu = gOf(u); // the pipe answers to gravity where it starts
-      for (const cand of SEWER.diameters) { if (cand < D) continue; D = cand; if (sewerCapacity(cand, sewerMinSlope(cand, gu), gu) >= peak) break; }
-      const slope = sewerMinSlope(D, gu);
-      const rise = elev[p] - elev[u]; // ground rises (+) or falls (−) toward the plant
-      let upDepth = Math.max(SEWER.minCover, nodeDepth[u]);
-      let lift = false, forceMain = false, pipeSlope = slope;
-      // depth at the downstream end for a gravity run at the minimum slope, never shallower than the cover
-      const downFor = (ud) => Math.max(SEWER.minCover, ud + slope * e.len + rise);
-      if (downFor(upDepth) > SEWER.maxDepth) {
-        lift = true; liftStations.push({ node: u, pos: graph.nodes[u].pos, fromDepth: upDepth, flow: peak });
-        upDepth = SEWER.minCover;
-        // a run too long (or too uphill) to stay above the limit even from minimum cover is pumped: a force main at constant cover
-        if (downFor(upDepth) > SEWER.maxDepth) { forceMain = true; pipeSlope = 0; }
-      }
-      let downDepth;
-      if (forceMain) { downDepth = SEWER.minCover; }
-      else {
-        downDepth = downFor(upDepth);
-        // the actual fall of the invert, steeper than the minimum where the ground drops
-        const fall = ((elev[u] - upDepth) - (elev[p] - downDepth)) / e.len;
-        pipeSlope = Math.abs(fall - slope) < 1e-9 ? slope : fall;
-      }
-      nodeDepth[u] = upDepth;
-      nodeDepth[p] = Math.max(nodeDepth[p], downDepth);
-      avgFlow[p] += avgFlow[u]; popUp[p] += popUp[u];
-      maxUpD[p] = Math.max(maxUpD[p], D);
-      byUp[u] = pipes.length;
-      const pipe = { up: u, down: p, edge: pedge[u], length: e.len, diameter: D, slope: pipeSlope, upDepth, downDepth, flow: peak, avgFlow: avgFlow[u], lift, forceMain, plant: src[u] };
-      if (e.bridge) pipe.bridge = true;
-      pipes.push(pipe);
-    }
-    const plants = plantNodes.map((n, i) => ({ node: n, pos: graph.nodes[n].pos, flowM3Day: avgFlow[n] * 86400, depth: nodeDepth[n], served: Math.round(popUp[n]) }));
-    // manholes at junctions and ends of runs
-    const inDeg = new Int32Array(N); for (const p of pipes) inDeg[p.down]++;
-    const manholes = [];
-    for (const p of pipes) if (inDeg[p.up] !== 1 || graph.nodes[p.up].deg !== 2) manholes.push({ node: p.up, pos: graph.nodes[p.up].pos, depth: p.upDepth });
-    return { plants, pipes, liftStations, manholes, nodeDepth, byUp };
+    return { plantNodes, d, parent, pedge, src, order };
   })();
+  const sewerPlantPos = sewerRoute.plantNodes.map((n) => graph.nodes[n].pos);
 
   // ---- water: elevated tanks per pressure zone, treatment plant at the perimeter, looped mains
   const water = (() => {
@@ -572,7 +528,7 @@ export function buildInfrastructure(layout) {
     graph.edges.forEach((e, i) => { if (!mains.has(i) && e.kind !== 'service') mains.set(i, { edge: i, a: e.a, b: e.b, length: e.len, diameter: WATER.minMain, flow: 0, velocity: 0, depth: WATER.cover, kind: 'loop', zone: -1 }); });
     // treatment plant: perimeter site farthest from the sewer plants, trunk mains to every tower
     const plantNode = siteCandidates.reduce((m, i) => {
-      const dm = Math.min(...sewer.plants.map((p) => dist(graph.nodes[i].pos, p.pos))), db = Math.min(...sewer.plants.map((p) => dist(graph.nodes[m].pos, p.pos)));
+      const dm = Math.min(...sewerPlantPos.map((P) => dist(graph.nodes[i].pos, P))), db = Math.min(...sewerPlantPos.map((P) => dist(graph.nodes[m].pos, P)));
       return dm > db ? i : m;
     }, siteCandidates[0]);
     const trunk = dijkstra(graph, [plantNode]);
@@ -644,7 +600,7 @@ export function buildInfrastructure(layout) {
     const plantNode = arcology || base === 'alien'
       ? nearestNode(centre)
       : siteCandidates.reduce((m, i) => {
-        const score = (n) => Math.min(dist(graph.nodes[n].pos, water.plant.pos), ...sewer.plants.map((p) => dist(graph.nodes[n].pos, p.pos)));
+        const score = (n) => Math.min(dist(graph.nodes[n].pos, water.plant.pos), ...sewerPlantPos.map((P) => dist(graph.nodes[n].pos, P)));
         return score(i) > score(m) ? i : m;
       }, siteCandidates[0]);
     const peakMW = peakMVA * POWER.powerFactor;
@@ -756,6 +712,103 @@ export function buildInfrastructure(layout) {
   const ley = power.ley;
   delete power.ley;
 
+  // ---- sewer depths, once the water mains and power cables are laid: a sewer passes under every one it crosses,
+  // where streets meet and wherever their slots in the street cross it (Ten States Standards 8.6.2: 18 in between a
+  // sewer and a water main), so its crown there is at least their bottom + the larger clearance.
+  const crossCrown = new Float64Array(N);
+  {
+    const route = [];
+    for (let u = 0; u < N; u++) {
+      const p = sewerRoute.parent[u];
+      if (p < 0 || carriedEdge(graph.edges[sewerRoute.pedge[u]])) continue;
+      route.push(streetElement(graph, 'sewer', sewerRoute.pedge[u], u, p, 0, [0, 0], [0, 0]));
+    }
+    const layers = [{ name: 'sewer', kind: 'street', clearance: LAYERS.clearance.sewer, elements: route },
+      ...networkLayers(graph, { mains: water.mains.filter((m) => !carriedEdge(graph.edges[m.edge])), feeders: power.feeders.filter((f) => !carriedEdge(graph.edges[f.edge])), transmission: power.transmission.filter((f) => !carriedEdge(graph.edges[f.edge])) })];
+    crownNeeds(layout, graph, layers, 0).forEach(([na, nb], k) => {
+      const el = route[k];
+      if (na > crossCrown[el.a]) crossCrown[el.a] = na;
+      if (nb > crossCrown[el.b]) crossCrown[el.b] = nb;
+    });
+  }
+  const coverAt = (n) => Math.max(SEWER.minCover, crossCrown[n]);
+  const sewer = (() => {
+    const { plantNodes, d, parent, pedge, src, order } = sewerRoute;
+    const avgFlow = new Float64Array(N), popUp = new Float64Array(N), nodeDepth = new Float64Array(N);
+    const pipes = [], liftStations = [], byUp = new Int32Array(N).fill(-1);
+    const maxUpD = new Float64Array(N);
+    for (const u of order) {
+      avgFlow[u] += (resAt[u] * SEWER.perCapitaLpd + jobsAt[u] * SEWER.perJobLpd) / 86400 / 1000; // m³/s
+      popUp[u] += resAt[u] + jobsAt[u] * 0.3;
+      if (parent[u] < 0) continue; // plant
+      if (avgFlow[u] <= 0) continue; // nothing upstream: no sewer here
+      const p = parent[u], e = graph.edges[pedge[u]];
+      const peak = avgFlow[u] * harmon(popUp[u]);
+      let D = maxUpD[u] || SEWER.diameters[0];
+      const gu = gOf(u); // the pipe answers to gravity where it starts
+      for (const cand of SEWER.diameters) { if (cand < D) continue; D = cand; if (sewerCapacity(cand, sewerMinSlope(cand, gu), gu) >= peak) break; }
+      const slope = sewerMinSlope(D, gu);
+      const rise = elev[p] - elev[u]; // ground rises (+) or falls (−) toward the plant
+      let upDepth = Math.max(coverAt(u), nodeDepth[u]);
+      let lift = false, forceMain = false, pipeSlope = slope;
+      // depth at the downstream end for a gravity run at the minimum slope, never shallower than the cover
+      const downFor = (ud) => Math.max(coverAt(p), ud + slope * e.len + rise);
+      if (downFor(upDepth) > SEWER.maxDepth) {
+        lift = true; liftStations.push({ node: u, pos: graph.nodes[u].pos, fromDepth: upDepth, flow: peak });
+        upDepth = coverAt(u);
+        // a run too long (or too uphill) to stay above the limit even from minimum cover is pumped: a force main at constant cover
+        if (downFor(upDepth) > SEWER.maxDepth) { forceMain = true; pipeSlope = 0; }
+      }
+      let downDepth;
+      if (forceMain) { upDepth = Math.max(coverAt(u), coverAt(p)); downDepth = upDepth; }
+      else {
+        downDepth = downFor(upDepth);
+        // the actual fall of the invert, steeper than the minimum where the ground drops
+        const fall = ((elev[u] - upDepth) - (elev[p] - downDepth)) / e.len;
+        pipeSlope = Math.abs(fall - slope) < 1e-9 ? slope : fall;
+      }
+      nodeDepth[u] = upDepth;
+      nodeDepth[p] = Math.max(nodeDepth[p], downDepth);
+      avgFlow[p] += avgFlow[u]; popUp[p] += popUp[u];
+      maxUpD[p] = Math.max(maxUpD[p], D);
+      byUp[u] = pipes.length;
+      const pipe = { up: u, down: p, edge: pedge[u], length: e.len, diameter: D, slope: pipeSlope, upDepth, downDepth, flow: peak, avgFlow: avgFlow[u], lift, forceMain, plant: src[u] };
+      if (e.bridge) pipe.bridge = true;
+      pipes.push(pipe);
+    }
+    const plants = plantNodes.map((n, i) => ({ node: n, pos: graph.nodes[n].pos, flowM3Day: avgFlow[n] * 86400, depth: nodeDepth[n], served: Math.round(popUp[n]) }));
+    // manholes at junctions and ends of runs
+    const inDeg = new Int32Array(N); for (const p of pipes) inDeg[p.down]++;
+    const manholes = [];
+    for (const p of pipes) if (inDeg[p.up] !== 1 || graph.nodes[p.up].deg !== 2) manholes.push({ node: p.up, pos: graph.nodes[p.up].pos, depth: p.upDepth });
+    return { plants, pipes, liftStations, manholes, nodeDepth, byUp };
+  })();
+
+
+
+  // ---- utility tunnels under every boulevard of an arcology
+  // A tunnel that passes under a building (the long corridors that join the plan's pieces cross terraces) runs below
+  // its foundation by the foundation clearance, as the metro does.
+  const utilidors = (() => {
+    if (!arcology) return [];
+    const bHash = new PointHash(80);
+    let maxHalfDiag = 0;
+    layout.buildings.forEach((b, i) => { bHash.add(b.pos, i); maxHalfDiag = Math.max(maxHalfDiag, Math.sqrt(b.w * b.w + b.d * b.d) / 2); });
+    const reach = UTILIDOR.width / 2 + maxHalfDiag, rings = Math.ceil(reach / 80) + 1;
+    return graph.edges.map((e, i) => ({ e, i })).filter(({ e }) => carriedEdge(e)).map(({ e, i }) => {
+      const A = graph.nodes[e.a].pos, B = graph.nodes[e.b].pos;
+      let depth = UTILIDOR.depth;
+      const steps = Math.max(1, Math.ceil(e.len / 80)), seen = new Set();
+      for (let k = 0; k <= steps; k++) {
+        for (const [bi] of bHash.near(add(A, scale3(sub(B, A), k / steps)), 80 + reach, rings)) {
+          if (seen.has(bi)) continue; seen.add(bi);
+          if (footprintMeets(layout, A, B, layout.buildings[bi], UTILIDOR.width / 2)) depth = Math.max(depth, foundationDepth(layout.buildings[bi]) + LAYERS.clearance.foundation);
+        }
+      }
+      return { edge: i, a: e.a, b: e.b, length: e.len, width: UTILIDOR.width, height: UTILIDOR.height, depth, carries: ['water', 'power', 'sewer', 'data', 'heat'] };
+    });
+  })();
+
   // ---- transit: stations at the strongest building of each district, tunnels along an MST of street paths
   const transit = (() => {
     if (town) return { stations: [], tunnels: [], depth: null };
@@ -826,16 +879,17 @@ export function buildInfrastructure(layout) {
       depth = Math.max(depth, need);
       tunnels.push({ edge: ei, a: t.a, b: t.b, length: e.len, line: t.line, depth: need, diameter: TRANSIT.diameter, nearBuildings: near });
     }
+    // and below every utility tunnel it meets, by the metro's clearance
+    if (utilidors.length) {
+      const route = tunnels.map((t) => streetElement(graph, 'metro', t.edge, t.a, t.b, TRANSIT.diameter, [0, 0], [0, 0]));
+      const lay = [{ name: 'metro', kind: 'street', clearance: LAYERS.clearance.metro, elements: route }, ...networkLayers(graph, { utilidors })];
+      for (const [na, nb] of crownNeeds(layout, graph, lay, 0)) depth = Math.max(depth, na + TRANSIT.diameter / 2, nb + TRANSIT.diameter / 2);
+    }
     // one line depth per network keeps the profile continuous
     for (const t of tunnels) t.depth = depth;
     for (const s of stations) s.depth = depth;
     return { stations, tunnels, depth };
   })();
-
-  // ---- utility tunnels under every boulevard of an arcology
-  const utilidors = arcology
-    ? graph.edges.map((e, i) => ({ e, i })).filter(({ e }) => e.kind === 'boulevard' || e.kind === 'corridor').map(({ e, i }) => ({ edge: i, a: e.a, b: e.b, length: e.len, width: UTILIDOR.width, height: UTILIDOR.height, depth: UTILIDOR.depth, carries: ['water', 'power', 'sewer', 'data', 'heat'] }))
-    : [];
 
   // ---- stats and checks
   const km = (arr, f = (x) => x.length) => arr.reduce((s, x) => s + f(x), 0) / 1000;
@@ -930,6 +984,14 @@ export function buildInfrastructure(layout) {
 }
 
 // ---------------------------------------------------------------- export helpers
+// Does a band of half-width `half` along the street segment AB pass over a building's footprint (in plan)?
+function footprintMeets(layout, A, B, b, half) {
+  const sphere = layout.meta.plate === 'sphere', plan = (P) => (sphere ? P : [P[0], 0, P[2]]);
+  const up = sphere ? norm3(b.pos) : [0, 1, 0], f = norm3(sub(b.fwd, scale3(up, b.fwd[0] * up[0] + b.fwd[1] * up[1] + b.fwd[2] * up[2])));
+  const r = norm3([f[1] * up[2] - f[2] * up[1], f[2] * up[0] - f[0] * up[2], f[0] * up[1] - f[1] * up[0]]);
+  return segBox(plan(A), plan(B), { C: plan(b.pos), f, r, hf: b.w / 2, hr: b.d / 2 })[0] < half - 1e-9;
+}
+
 // Underground position of a node at a given depth (toward the centre on a sphere).
 export function underground(layout, P, depth) {
   const up = layout.meta.plate === 'sphere' ? norm3(P) : [0, 1, 0];

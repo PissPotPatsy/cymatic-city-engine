@@ -1,0 +1,253 @@
+// Underground layers (Phase 7c): a registry of everything under the plan, each element with a plan shape and a
+// depth band, and one rule over every pair of layers. Where two layers share plan position, the vertical gap
+// between them is at least the larger of their two clearances (`layer-clearance`).
+//
+// Street utilities sit in a standard street cross-section, not all on the centreline (see
+// docs/research-notes/street-section.md): the sewer on the centreline, the water main 3 m to one side, power
+// cables under the far verge. Where streets meet (a node of three or more edges) every utility crosses every
+// other, so their bands are compared at the junction. Along a street each keeps its slot, round bends too.
+// Utilities on a street with a utility tunnel are carried in it; where another street's utilities meet a
+// utility tunnel they enter it, which is a connection, not a crossing.
+//
+// Pure: plain data in, plain data out. Depths are metres below the local ground, positive down.
+export const LAYERS = {
+  // vertical clearance each layer asks of any other layer (m)
+  clearance: {
+    sewer: 0.45,       // Ten States Standards 8.6.2: 18 in between a sewer and a water main at a crossing
+    water: 0.3, power: 0.3, transmission: 0.3, // 12 in between other buried utilities (common practice)
+    utilidor: 0.5,
+    metro: 2,          // a gallery floor clears a tunnel crown by 2 m (Phase 7 decision 15)
+    foundation: 4.5,   // piles over a tunnel: TRANSIT.clearance (Singapore case histories 4.5–9 m)
+    catacomb: 1,       // a gallery's crown 1 m below the deepest utility above it (decision 15)
+  },
+  duct: { power: { width: 0.6, height: 0.3 }, transmission: { width: 0.6, height: 0.3 } }, // direct-buried cable bank
+  waterOffset: 3,       // m from the centreline sewer (Ten States 8.6.1: 10 ft horizontal separation)
+  powerVerge: 1.5,      // m in from the street's edge, on the side away from the water main
+  transmissionVerge: 0.75,
+  junctionDegree: 3,    // a node where three or more streets meet
+};
+
+// Piles roughly a tenth of the height plus a basement; capped near the deepest built piles.
+export function foundationDepth(b) {
+  return Math.min(60, 2 + 0.1 * b.h);
+}
+
+// Lateral position of a utility in a street of width w: metres to the right of the edge's own a → b.
+// `size` is the element's width.
+export function streetSlot(layer, w, size = 0) {
+  const h = w / 2;
+  if (layer === 'water') return Math.max(0, Math.min(LAYERS.waterOffset, h - size / 2));
+  if (layer === 'power') return -Math.max(1, h - LAYERS.powerVerge);
+  if (layer === 'transmission') return -Math.max(1.75, h - LAYERS.transmissionVerge);
+  return 0; // sewer, utility tunnel, metro, catacomb: under the centreline
+}
+
+const CARRIED = new Set(['sewer', 'water', 'power', 'transmission']);
+
+// The registry. Street elements: { edge, a, b, offset, width, top: [at a, at b], bottom: [at a, at b] } running
+// from node a to node b; footprints: { building, top, bottom }. `extra` appends layers built later (catacombs).
+export function layerRegistry(layout, infra, extra = []) {
+  const layers = networkLayers(infra.graph, {
+    pipes: infra.sewer.pipes, mains: infra.water.mains, feeders: infra.power.feeders, transmission: infra.power.transmission,
+    utilidors: infra.utilidors, tunnels: infra.transit.tunnels,
+  });
+  layers.push(foundationLayer(layout));
+  for (const x of extra) layers.push(x);
+  return layers;
+}
+
+// A street element of `layer` on an edge, from node a to node b, in its slot of the street's cross-section.
+export const streetElement = (graph, layer, edge, a, b, width, top, bottom) => ({ edge, a, b, offset: streetSlot(layer, graph.edges[edge].w, width), width, top, bottom });
+const layerOf = (name, elements, kind = 'street') => ({ name, kind, clearance: LAYERS.clearance[name], elements });
+
+// The network layers from whichever networks are given (the builder asks before all of them exist). Utilities on a
+// street with a utility tunnel are carried in it and are not listed.
+export function networkLayers(graph, { pipes, mains, feeders, transmission, utilidors, tunnels }) {
+  const tunnelEdge = new Set((utilidors ?? []).map((u) => u.edge));
+  const free = (list) => (list ?? []).filter((x) => !tunnelEdge.has(x.edge));
+  const level = (d, h) => [[d, d], [d + h, d + h]];
+  const out = [];
+  if (pipes) out.push(layerOf('sewer', free(pipes).map((p) => streetElement(graph, 'sewer', p.edge, p.up, p.down, p.diameter, [p.upDepth, p.downDepth], [p.upDepth + p.diameter, p.downDepth + p.diameter]))));
+  if (mains) out.push(layerOf('water', free(mains).map((m) => streetElement(graph, 'water', m.edge, m.a, m.b, (m.barrels ?? 1) * m.diameter, ...level(m.depth, m.diameter)))));
+  const duct = (name) => (f) => streetElement(graph, name, f.edge, f.a, f.b, LAYERS.duct[name].width, ...level(f.depth, LAYERS.duct[name].height));
+  if (feeders) out.push(layerOf('power', free(feeders).map(duct('power'))));
+  if (transmission) out.push(layerOf('transmission', free(transmission).map(duct('transmission'))));
+  if (utilidors) out.push(layerOf('utilidor', utilidors.map((u) => streetElement(graph, 'utilidor', u.edge, u.a, u.b, u.width, ...level(u.depth, u.height)))));
+  if (tunnels) out.push(layerOf('metro', tunnels.map((t) => streetElement(graph, 'metro', t.edge, t.a, t.b, t.diameter, ...level(t.depth - t.diameter / 2, t.diameter)))));
+  return out;
+}
+export const foundationLayer = (layout) => layerOf('foundation', layout.buildings.map((b, i) => ({ building: i, top: 0, bottom: foundationDepth(b) })), 'footprint');
+
+// ---------------------------------------------------------------- plan geometry
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add3 = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const scale = (a, k) => [a[0] * k, a[1] * k, a[2] * k], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit = (a) => { const l = Math.sqrt(dot(a, a)); return l > 0 ? scale(a, 1 / l) : [0, 1, 0]; };
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+
+// Closest points of segments PQ and RS: [distance, s along PQ, t along RS].
+export function segSeg(P, Q, R, S) {
+  const d1 = sub(Q, P), d2 = sub(S, R), r = sub(P, R), a = dot(d1, d1), e = dot(d2, d2), f = dot(d2, r);
+  let s, t;
+  if (a <= 1e-12 && e <= 1e-12) { s = 0; t = 0; }
+  else if (a <= 1e-12) { s = 0; t = clamp01(f / e); }
+  else {
+    const c = dot(d1, r);
+    if (e <= 1e-12) { t = 0; s = clamp01(-c / a); }
+    else {
+      const b = dot(d1, d2), den = a * e - b * b;
+      s = den > 1e-12 ? clamp01((b * f - c * e) / den) : 0;
+      t = (b * s + f) / e;
+      if (t < 0) { t = 0; s = clamp01(-c / a); } else if (t > 1) { t = 1; s = clamp01((b - c) / a); }
+    }
+  }
+  const D = sub(add3(P, scale(d1, s)), add3(R, scale(d2, t)));
+  return [Math.sqrt(dot(D, D)), s, t];
+}
+
+// Distance from segment PQ to a footprint (centre C, unit axes f and r, half-sizes hf along f and hr along r),
+// in the footprint's plane: [distance, u along PQ]. The distance to a box is convex along a segment.
+export function segBox(P, Q, B) {
+  const v0 = sub(P, B.C), v1 = sub(Q, B.C);
+  const x0 = dot(v0, B.f), y0 = dot(v0, B.r), dx = dot(v1, B.f) - x0, dy = dot(v1, B.r) - y0;
+  const at = (u) => { const ex = Math.max(0, Math.abs(x0 + dx * u) - B.hf), ey = Math.max(0, Math.abs(y0 + dy * u) - B.hr); return Math.sqrt(ex * ex + ey * ey); };
+  let lo = 0, hi = 1;
+  for (let k = 0; k < 48; k++) { const m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3; if (at(m1) <= at(m2)) hi = m2; else lo = m1; }
+  const u = (lo + hi) / 2;
+  return [at(u), u];
+}
+
+// Plan shapes of a registry's elements: street elements as offset segments, footprints as boxes.
+export function planShapes(layout, graph, layers) {
+  const G = graph, sphere = layout.meta.plate === 'sphere';
+  const plan = (P) => (sphere ? P : [P[0], 0, P[2]]);
+  const upAt = (P) => (sphere ? unit(P) : [0, 1, 0]);
+  return layers.map((L) => L.elements.map((el) => {
+    if (L.kind === 'footprint') {
+      const b = layout.buildings[el.building], up = upAt(b.pos), f = unit(sub(b.fwd, scale(up, dot(b.fwd, up))));
+      return { box: { C: plan(b.pos), f, r: unit(cross(f, up)), hf: b.w / 2, hr: b.d / 2 } }; // w along fwd, d along its right
+    }
+    if (L.kind === 'segment') return { P: plan(el.from), Q: plan(el.to), half: el.width / 2 };
+    const E = G.edges[el.edge], A = plan(G.nodes[el.a].pos), B = plan(G.nodes[el.b].pos);
+    if (!el.offset) return { P: A, Q: B, half: el.width / 2 };
+    // the slot is measured to the right of the edge's own a → b, whichever way the element runs
+    const ea = plan(G.nodes[E.a].pos), eb = plan(G.nodes[E.b].pos), right = unit(cross(sub(eb, ea), upAt(ea)));
+    const o = scale(right, el.offset);
+    return { P: add3(A, o), Q: add3(B, o), half: el.width / 2 };
+  }));
+}
+
+// The depth band of an element at a fraction u of its length (footprints are level).
+const bandAt = (el, u) => (Array.isArray(el.top) ? [el.top[0] + (el.top[1] - el.top[0]) * u, el.bottom[0] + (el.bottom[1] - el.bottom[0]) * u] : [el.top, el.bottom]);
+// vertical gap between two bands (negative: they overlap by that much)
+export const bandGap = ([t1, b1], [t2, b2]) => Math.max(t2 - b1, t1 - b2);
+
+// Every place two layers share plan position, once each: visit(li, ei, lj, ej, [[uA, uB], …], where), with the
+// fractions along each element at which their bands are compared. Along one street the comparison is at both
+// ends (bands are linear between); at a junction, at the junction; elsewhere, at the closest approach.
+// A utility that meets a utility tunnel enters it there (the tunnel carries it): that is not visited.
+export function overlaps(layout, graph, layers, visit) {
+  const shapes = planShapes(layout, graph, layers);
+  const cell = 60, grid = new Map(), K = 4194304;
+  const boundsOf = (s) => {
+    if (s.box) { const r = Math.sqrt(s.box.hf * s.box.hf + s.box.hr * s.box.hr); return [sub(s.box.C, [r, r, r]), add3(s.box.C, [r, r, r])]; }
+    const h = s.half;
+    return [[Math.min(s.P[0], s.Q[0]) - h, Math.min(s.P[1], s.Q[1]) - h, Math.min(s.P[2], s.Q[2]) - h], [Math.max(s.P[0], s.Q[0]) + h, Math.max(s.P[1], s.Q[1]) + h, Math.max(s.P[2], s.Q[2]) + h]];
+  };
+  shapes.forEach((list, li) => list.forEach((s, ei) => {
+    const [lo, hi] = boundsOf(s);
+    for (let x = Math.floor(lo[0] / cell); x <= Math.floor(hi[0] / cell); x++) for (let y = Math.floor(lo[1] / cell); y <= Math.floor(hi[1] / cell); y++) for (let z = Math.floor(lo[2] / cell); z <= Math.floor(hi[2] / cell); z++) {
+      const k = `${x},${y},${z}`; (grid.get(k) ?? grid.set(k, []).get(k)).push(li * K + ei);
+    }
+  }));
+  const seen = new Set();
+  const junction = (n) => graph.nodes[n].deg >= LAYERS.junctionDegree;
+  const enters = (a, b) => (a === 'utilidor' && CARRIED.has(b)) || (b === 'utilidor' && CARRIED.has(a));
+  for (const k of [...grid.keys()].sort()) { // order never depends on insertion
+    const list = grid.get(k);
+    for (let x = 0; x < list.length; x++) for (let y = x + 1; y < list.length; y++) {
+      const i = Math.min(list[x], list[y]), j = Math.max(list[x], list[y]);
+      const li = Math.floor(i / K), lj = Math.floor(j / K);
+      if (li === lj) continue; // a network meets itself at its own joints
+      const id = `${i}:${j}`;
+      if (seen.has(id)) continue; seen.add(id);
+      const LA = layers[li], LB = layers[lj];
+      if (enters(LA.name, LB.name)) continue;
+      const ei = i - li * K, ej = j - lj * K, A = LA.elements[ei], B = LB.elements[ej], sA = shapes[li][ei], sB = shapes[lj][ej];
+      if (sA.box && sB.box) continue;
+      if (!sA.box && !sB.box) {
+        const streets = LA.kind === 'street' && LB.kind === 'street';
+        const common = streets && A.edge !== B.edge ? [A.a, A.b].find((n) => n === B.a || n === B.b) : undefined;
+        if (common !== undefined) {
+          if (!junction(common)) continue; // round a bend each keeps its slot
+          visit(li, ei, lj, ej, [[common === A.a ? 0 : 1, common === B.a ? 0 : 1]], { node: common });
+          continue;
+        }
+        const [d, s, t] = segSeg(sA.P, sA.Q, sB.P, sB.Q);
+        if (d >= sA.half + sB.half - 1e-9) continue;
+        if (streets && A.edge === B.edge) { const same = A.a === B.a; visit(li, ei, lj, ej, [[0, same ? 0 : 1], [1, same ? 1 : 0]], { edge: A.edge }); }
+        else visit(li, ei, lj, ej, [[s, t]], { at: add3(sA.P, scale(sub(sA.Q, sA.P), s)).map((v) => Math.round(v * 100) / 100) });
+      } else {
+        const boxFirst = !!sA.box, S = boxFirst ? sB : sA, Bx = boxFirst ? sA : sB;
+        const [d, u] = segBox(S.P, S.Q, Bx.box);
+        if (d >= S.half - 1e-9) continue;
+        visit(li, ei, lj, ej, [boxFirst ? [0, u] : [u, 0]], { building: (boxFirst ? A : B).building });
+      }
+    }
+  }
+}
+
+// The least gap between two elements over their shared positions.
+const leastGap = (A, B, at) => Math.min(...at.map(([u, v]) => bandGap(bandAt(A, u), bandAt(B, v))));
+
+// The rule over every pair of layers. Returns { layers, pairs, conflicts (the worst `keep`), conflictCount, byPair, worst }.
+export function layerClearance(layout, graph, layers, { keep = 50 } = {}) {
+  const byPair = {}, found = [];
+  let pairs = 0;
+  overlaps(layout, graph, layers, (li, ei, lj, ej, at, where) => {
+    const LA = layers[li], LB = layers[lj], need = Math.max(LA.clearance, LB.clearance);
+    const gap = leastGap(LA.elements[ei], LB.elements[ej], at);
+    pairs++;
+    if (gap >= need - 1e-6) return;
+    const pk = [LA.name, LB.name].sort().join('/');
+    const rec = byPair[pk] ?? (byPair[pk] = { conflicts: 0, worstGap: Infinity, need });
+    rec.conflicts++; rec.worstGap = Math.min(rec.worstGap, gap);
+    found.push({ layers: [LA.name, LB.name], elements: [ei, ej], gap: Math.round(gap * 1000) / 1000, need, ...where });
+  });
+  found.sort((a, b) => (a.gap - a.need) - (b.gap - b.need) || a.layers.join().localeCompare(b.layers.join()) || a.elements[0] - b.elements[0] || a.elements[1] - b.elements[1]);
+  return {
+    layers: layers.map((L) => ({ name: L.name, kind: L.kind, clearance: L.clearance, elements: L.elements.length })),
+    pairs, conflicts: found.slice(0, keep), conflictCount: found.length, byPair, worst: found[0] ?? null,
+  };
+}
+
+// For each element of layer `target` (whose depth is still to be set), the depth its crown must reach at each end
+// to pass under every element of the other layers it shares plan position with: their bottom + the larger
+// clearance. Element ends: [[at a, at b], …]. Crossings away from a junction bind both ends.
+export function crownNeeds(layout, graph, layers, target) {
+  const need = layers[target].elements.map(() => [0, 0]);
+  overlaps(layout, graph, layers, (li, ei, lj, ej, at) => {
+    if (li !== target && lj !== target) return;
+    const [ti, oi, oL, flip] = li === target ? [ei, ej, layers[lj], false] : [ej, ei, layers[li], true];
+    const clear = Math.max(layers[target].clearance, oL.clearance), O = oL.elements[oi];
+    for (const pair of at) {
+      const [u, v] = flip ? [pair[1], pair[0]] : pair;
+      const req = bandAt(O, v)[1] + clear;
+      if (u <= 1e-9) need[ti][0] = Math.max(need[ti][0], req);
+      else if (u >= 1 - 1e-9) need[ti][1] = Math.max(need[ti][1], req);
+      else { need[ti][0] = Math.max(need[ti][0], req); need[ti][1] = Math.max(need[ti][1], req); }
+    }
+  });
+  return need;
+}
+
+// The `layer-clearance` check from a clearance result.
+export function layerCheck(r) {
+  const n = r.conflictCount, w = r.worst;
+  return {
+    id: 'layer-clearance', label: 'Clearance between underground layers',
+    value: n ? `${n.toLocaleString('en-US')} conflict${n === 1 ? '' : 's'} in ${r.pairs.toLocaleString('en-US')} shared positions; worst ${w.layers.join(' / ')}: ${w.gap.toFixed(2)} m where ${w.need} m is needed` : `${r.pairs.toLocaleString('en-US')} shared positions across ${r.layers.length} layers, every one clear`,
+    status: n ? 'fail' : 'pass',
+    basis: 'Every pair of layers, wherever they share plan position: the vertical gap is at least the larger of their two clearances (sewer 0.45 m, other utilities 0.3, utility tunnels 0.5, metro 2, foundations 4.5, catacombs 1)',
+  };
+}
