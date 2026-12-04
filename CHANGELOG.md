@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.7.3 — queries over wards and the ley (2026-12-03)
+
+Part of Phase 7e, brought forward on sleeves' ask. Plans, networks and every golden hash are unchanged.
+
+- **New query collections** in `src/query.js`, empty in a city without magic:
+  - `wards`: its districts, multipliers, effective gravity, limits, buildings, residents, and `dependent` /
+    `dependentResidents` (what stands only while it holds). Plan-level: no networks are built.
+  - `nexuses`: sign, strength, ley output and position from the plan; with the networks `demandMW`, `deliveredMW`,
+    `substations` and `lines`.
+  - `leyLines`: ends, length, capacity, load and `loading`.
+- **New fields:** a building's `ward` (plan-level), `substation` and `nexus` (with the networks); a substation's
+  `nexus`. A substation the ley delivers nothing to has no nexus (null).
+- **Plain English** (`ASK_MAGIC_EXAMPLES`): "What falls if ward 1 fails?" (the impact summary and the fallen
+  buildings by district); "Which nexus feeds the mixed zone?" or "… district 4?" (the nexus whose substations
+  carry the largest share of its peak load, by the substations' own kW per resident and job, with the next three);
+  "How many nexuses / ley lines / wards?"; "What is the busiest ley line?". A ward also works in "which districts
+  lose service if ward 1 fails". A zone the city does not have is answered as such, with the zones it has.
+- The MCP tool `query_city` lists the new collections (its schema is generated from the same table); three
+  questions on wards and the ley join `docs/mcp-evaluation.xml`, and a test checks their answers.
+- Tests: `test/magic-query.test.mjs` (6): every collection against `layout.wards` and `infra.ley`, building →
+  substation → nexus, the English answers against direct computation, and a city without magic.
+
 ## 1.7.2 — the second Phase 6 review's open items (2026-12-03)
 
 - **A profile's year is honoured everywhere.** It was ignored without a word by `generateCity()`, the query layer

@@ -10,7 +10,7 @@
 //   built; plan, network and commute constraints are evaluated only as far as needed. Deterministic for a seed.
 // - agentTools(): the engine as JSON-schema tools an agent can call.
 import { generateCity, enumerateModes, drivenResponse, frequencyRange, modeLabel, PLATES, PRESETS, mulberry32, toJSON, ENGINE_VERSION } from './cymatic-engine.js';
-import { buildInfrastructure, TRANSIT, dijkstra } from './infrastructure.js';
+import { buildInfrastructure, TRANSIT, POWER, dijkstra } from './infrastructure.js';
 import { impact as failImpact, buildCity } from './simulation.js';
 import { people as runPeople } from './people.js';
 import { DM } from './detmath.js';
@@ -40,8 +40,9 @@ const FIELDS = {
   buildings: {
     index: 'position in layout.buildings', district: 'district id', zone: 'core | mixed | residential | green', era: 'chord voice (0-based) or null',
     floors: 'floors', h: 'height (m)', w: 'width (m)', d: 'depth (m)', amp: 'plate amplitude under it (0–1)', landmark: 'district landmark',
-    x: 'east (m)', z: 'south (m)', elevation: 'ground elevation (m)',
+    x: 'east (m)', z: 'south (m)', elevation: 'ground elevation (m)', ward: 'ward holding it (0-based) or null',
     residents: { doc: 'residents', needs: 'infra' }, jobs: { doc: 'jobs', needs: 'infra' }, node: { doc: 'street node it connects to', needs: 'infra' },
+    substation: { doc: 'substation that feeds it, or null', needs: 'infra' }, nexus: { doc: 'ley nexus its substation taps, or null', needs: 'infra' },
     landValue: { doc: 'land-value index (0–1)', needs: 'people' }, access: { doc: 'accessibility to jobs (0–1)', needs: 'people' }, marketZone: { doc: 'zone the land market would produce', needs: 'people' },
     status: { doc: 'with `fail`: lost | degraded | ok', needs: 'fail' },
   },
@@ -57,24 +58,47 @@ const FIELDS = {
     degraded: { doc: 'with `fail`: buildings with degraded service', needs: 'fail' },
   },
   towers: { index: 'tank index (0-based; the page shows index + 1)', height: 'tank height (m)', served: 'people served', storageM3: 'storage (m³)', x: 'east (m)', z: 'south (m)' },
-  substations: { index: 'substation index', loadMVA: 'load (MVA)', ratingMVA: 'rating (MVA)', loading: 'load / rating', x: 'east (m)', z: 'south (m)' },
+  substations: { index: 'substation index', loadMVA: 'load (MVA)', ratingMVA: 'rating (MVA)', loading: 'load / rating', nexus: 'ley nexus it taps, or null', x: 'east (m)', z: 'south (m)' },
   stations: { index: 'metro station index', district: 'district (−1 for an extra stop)', name: 'name', x: 'east (m)', z: 'south (m)' },
   liftStations: { index: 'lift station index', flow: 'peak flow (m³/s)', fromDepth: 'depth it lifts from (m)', x: 'east (m)', z: 'south (m)' },
   treatment: { index: 'treatment plant index', flowM3Day: 'flow (m³/day)', served: 'population equivalent', x: 'east (m)', z: 'south (m)' },
   pipes: { index: 'sewer pipe index', diameter: 'diameter (m)', slope: 'slope (m/m)', upDepth: 'upstream depth (m)', downDepth: 'downstream depth (m)', length: 'length (m)', forceMain: 'pumped', flow: 'peak flow (m³/s)' },
+  // the fantasy layers (Phase 7): empty in a city without them
+  wards: {
+    index: 'ward index (0-based; the page and ask count from 1)', districts: 'districts it holds', gravity: 'gravity multiplier', strength: 'material strength multiplier',
+    pressure: 'water pressure multiplier', height: 'requested height multiplier', effectiveGravity: 'world gravity × its multiplier (g)', heightLimit: 'its height limit (m)',
+    slendernessLimit: 'its slenderness limit', buildings: 'buildings in it', residents: 'residents in it', dependent: 'buildings that stand only while it holds',
+    dependentResidents: 'residents of those buildings',
+  },
+  nexuses: {
+    index: 'nexus index (0-based)', sign: 'polarity of the field there (+1 | −1)', strength: '|S| there (1 = the plate\'s peak)', outputMW: 'ley output of its cell (MW)', x: 'east (m)', z: 'south (m)',
+    demandMW: { doc: 'demand of the substations that tap it (MW)', needs: 'infra' }, deliveredMW: { doc: 'what it delivers to them (MW)', needs: 'infra' },
+    substations: { doc: 'substations it feeds', needs: 'infra' }, lines: { doc: 'ley lines that end at it', needs: 'infra' },
+  },
+  leyLines: { index: 'ley line index (0-based)', a: 'nexus at one end', b: 'nexus at the other end', length: 'length (m)', capacityMW: 'capacity (MW)', loadMW: 'power it carries (MW)', loading: 'load / capacity' },
 };
 export const COLLECTIONS = Object.keys(FIELDS);
+// collections answered from the plan alone; the rest need the networks
+const PLAN_LEVEL = new Set(['buildings', 'districts', 'wards', 'nexuses']);
 const needOf = (coll, f) => { const d = FIELDS[coll]?.[f]; return d && typeof d === 'object' ? d.needs : null; };
+
+// substation → the nexus it taps (a substation the ley delivers nothing to has no tap)
+const tapsOf = (I) => new Map((I.ley?.taps ?? []).map((t) => [t.substation, t.nexus]));
 
 function rowsOf(city, coll, needs, failed) {
   const L = city.layout;
   if (coll === 'buildings') {
     const lat = needs.has('infra') || needs.has('people') ? new Map(city.infra.laterals.map((l) => [l.building, l])) : null; // access is read at the building's street node
     const P = needs.has('people') ? city.people : null;
+    const feeder = needs.has('infra') ? city.infra.power.nodeFeeder : null, tapOf = needs.has('infra') ? tapsOf(city.infra) : null;
     return L.buildings.map((b, i) => {
-      const r = { index: i, district: b.district, zone: b.zone, era: b.era ?? null, floors: b.floors, h: b.h, w: b.w, d: b.d, amp: b.amp, landmark: !!b.landmark, x: b.pos[0], z: b.pos[2], elevation: b.elevation ?? 0 };
+      const r = { index: i, district: b.district, zone: b.zone, era: b.era ?? null, floors: b.floors, h: b.h, w: b.w, d: b.d, amp: b.amp, landmark: !!b.landmark, x: b.pos[0], z: b.pos[2], elevation: b.elevation ?? 0, ward: b.ward ?? null };
       const l = lat?.get(i), node = l ? l.node : -1;
-      if (needs.has('infra')) { r.residents = l ? l.residents : 0; r.jobs = l ? l.jobs : 0; r.node = node; }
+      if (needs.has('infra')) {
+        r.residents = l ? l.residents : 0; r.jobs = l ? l.jobs : 0; r.node = node;
+        r.substation = node >= 0 && feeder[node] >= 0 ? feeder[node] : null;
+        r.nexus = r.substation == null ? null : tapOf.get(r.substation) ?? null;
+      }
       if (P) { r.landValue = P.landValue[i]; r.access = node >= 0 ? P.access[node] : null; r.marketZone = P.emergentZone[i]; }
       if (failed) r.status = failed.lost.has(i) ? 'lost' : failed.degraded.has(i) ? 'degraded' : 'ok';
       return r;
@@ -102,9 +126,26 @@ function rowsOf(city, coll, needs, failed) {
     });
     return [...by.values()].sort((a, b) => a.district - b.district).map((r) => ({ ...r, meanAmp: r.meanAmp / r.buildings, ...(lat ? { residents: r.residents, jobs: r.jobs } : {}), ...(failed ? { lostPeople: r.lostPeople } : {}) }));
   }
-  const I = city.infra, xz = (p) => ({ x: p[0], z: p[2] });
+  const xz = (p) => ({ x: p[0], z: p[2] });
+  if (coll === 'wards') return (L.wards ?? []).map((w, i) => ({
+    index: i, districts: w.districts.length, gravity: w.gravity, strength: w.strength, pressure: w.pressure, height: w.height, effectiveGravity: w.effectiveGravity,
+    heightLimit: w.heightLimit, slendernessLimit: w.slendernessLimit, buildings: w.buildings, residents: w.residents, dependent: w.dependent.buildings.length, dependentResidents: w.dependent.residents,
+  }));
+  if (coll === 'nexuses') {
+    const base = L.meta.magic?.ley?.nexuses ?? [], ley = needs.has('infra') ? city.infra.ley ?? null : null;
+    return base.map((x, i) => {
+      const r = { index: i, sign: x.sign, strength: x.strength, outputMW: x.outputMW, ...xz(x.pos) };
+      if (ley) {
+        const taps = ley.taps.filter((t) => t.nexus === i);
+        Object.assign(r, { demandMW: ley.nexuses[i].demandMW, deliveredMW: taps.reduce((s, t) => s + t.MW, 0), substations: taps.length, lines: ley.lines.filter((l) => l.a === i || l.b === i).length });
+      }
+      return r;
+    });
+  }
+  const I = city.infra;
+  if (coll === 'leyLines') return (I.ley?.lines ?? []).map((l, i) => ({ index: i, a: l.a, b: l.b, length: l.length, capacityMW: l.capacityMW, loadMW: l.loadMW, loading: l.capacityMW > 0 ? l.loadMW / l.capacityMW : null }));
   if (coll === 'towers') return I.water.towers.map((t, i) => ({ index: i, height: t.height, served: t.served, storageM3: t.storageM3, ...xz(t.pos) }));
-  if (coll === 'substations') return I.power.substations.map((s, i) => ({ index: i, loadMVA: s.loadMVA, ratingMVA: s.ratingMVA, loading: s.loadMVA / s.ratingMVA, ...xz(s.pos) }));
+  if (coll === 'substations') { const tapOf = tapsOf(I); return I.power.substations.map((s, i) => ({ index: i, loadMVA: s.loadMVA, ratingMVA: s.ratingMVA, loading: s.loadMVA / s.ratingMVA, nexus: tapOf.get(i) ?? null, ...xz(s.pos) })); }
   if (coll === 'stations') return I.transit.stations.map((s, i) => ({ index: i, district: s.district, name: s.name, ...xz(s.pos) }));
   if (coll === 'liftStations') return I.sewer.liftStations.map((s, i) => ({ index: i, flow: s.flow, fromDepth: s.fromDepth, ...xz(s.pos) }));
   if (coll === 'treatment') return I.sewer.plants.map((p, i) => ({ index: i, flowM3Day: p.flowM3Day, served: p.served, ...xz(p.pos) }));
@@ -160,7 +201,7 @@ export function query(cityLike, q) {
   for (const w of where) if (!OPS[w.op]) throw new Error(`Unknown operator "${w.op}" (${QUERY_OPS.join(' ')})`);
   const touched = new Set([...input, ...(grouped ? [] : output)]);
   const needs = new Set([...touched].map((f) => needOf(coll, f)).filter(Boolean));
-  if (coll !== 'buildings' && coll !== 'districts') needs.add('infra');
+  if (!PLAN_LEVEL.has(coll)) needs.add('infra');
   let failed = null;
   if (q.fail) {
     if (coll !== 'buildings' && coll !== 'districts') throw new Error('`fail` applies to buildings and districts');
@@ -236,9 +277,10 @@ export function suggest(cityLike, what = 'metro-station', opts = {}) {
 // An asset word, read with the service the question names: "plant" alone is the power plant in a question
 // about power, the water treatment plant in one about water, the sewage plant in one about sewers.
 const SERVICE_OF = (t) => (/\b(?:water)\b/.test(t) ? 'water' : /\b(?:power|electricity)\b/.test(t) ? 'power' : /\b(?:sewer|sewage|sewerage|wastewater)\b/.test(t) ? 'sewer' : /\b(?:metro|transit|subway|trains?)\b/.test(t) ? 'transit' : null);
-const ASSET_HELP = 'tank, water plant, water main, sewage treatment plant, lift station, sewer pipe, power plant, substation, feeder, transmission line, metro station, metro tunnel';
+const ASSET_HELP = 'ward, tank, water plant, water main, sewage treatment plant, lift station, sewer pipe, power plant, substation, feeder, transmission line, metro station, metro tunnel';
 function assetKind(word, service = null) {
   const w = word.trim().toLowerCase();
+  if (/^(?:the )?ward$/.test(w)) return 'ward';
   if (/metro|subway/.test(w)) return /tunnel|line|link/.test(w) ? 'transit' : 'station';
   if (/tunnel/.test(w)) return 'transit';
   if (/sub ?station/.test(w)) return 'substation';
@@ -274,6 +316,14 @@ export const ASK_EXAMPLES = [
   'What is the busiest street?',
   'Where would a new metro station pay off?',
 ];
+// Questions about the fantasy layers; they need a city with wards or the ley.
+export const ASK_MAGIC_EXAMPLES = [
+  'What falls if ward 1 fails?',
+  'Which nexus feeds the core?',
+  'Which nexus feeds district 4?',
+  'How many nexuses are there?',
+  'What is the busiest ley line?',
+];
 // Turn a question into a structured query (or a suggestion) and answer it. Returns { understood, answer, rows, ... }.
 export function ask(cityLike, text) {
   const t = String(text ?? '').trim().toLowerCase().replace(/\s*[?.!]+$/, '').replace(/\s+/g, ' ')
@@ -291,6 +341,45 @@ export function ask(cityLike, text) {
     const r = query(city, q);
     const list = r.rows.map((x) => `district ${x.district} (${fmtN(x.lost)} ${plural(x.lost, "building", "buildings")}, ${fmtN(x.lostPeople)} people)`);
     return { understood: q, rows: r.rows, failure: r.failure, answer: r.rows.length ? `${r.rows.length} district${r.rows.length === 1 ? '' : 's'} lose service: ${list.slice(0, 6).join(', ')}${list.length > 6 ? ', …' : ''}. ${r.failure.summary}` : `No district loses service outright. ${r.failure.summary}` };
+  }
+  // a ward fails: what stood only while it held, by district
+  if ((m = t.match(/^what (?:falls|would fall|happens|would happen|collapses|would collapse|comes down|would come down) (?:if|when) (?:the )?(?:(\d+)(?:st|nd|rd|th) ward|ward (?:no\.? |number |#)?(\d+)) (?:fails|failed|falls|breaks|is broken|lapses|is lost|goes down)$/))) {
+    const n = +(m[1] ?? m[2]);
+    if (!Number.isInteger(n) || n < 1) throw new Error('Wards are numbered from 1, as in the page: "ward 1" is the first');
+    const q = { from: 'districts', fail: { kind: 'ward', index: n - 1 }, where: [{ field: 'lost', op: '>', value: 0 }], orderBy: [{ field: 'lostPeople', dir: 'desc' }], fields: ['district', 'lost', 'lostPeople'] };
+    const r = query(city, q);
+    const list = r.rows.map((x) => `district ${x.district} (${fmtN(x.lost)} ${plural(x.lost, 'building', 'buildings')}, ${fmtN(x.lostPeople)} people)`);
+    return { understood: q, rows: r.rows, failure: r.failure, answer: `${r.failure.summary}${list.length ? ` By district: ${list.slice(0, 6).join(', ')}${list.length > 6 ? ', …' : ''}.` : ''}` };
+  }
+  // which nexus feeds a zone or a district: the nexus whose substations carry most of its peak load
+  if ((m = t.match(/^(?:which|what) (?:ley )?nexus(?:es)? (?:feeds|feed|powers|power|supplies|supply|serves|serve) (?:the )?(?:(core|mixed|residential|green)(?: zone| zones| district| districts| buildings| quarter)?|district (\d+))$/))) {
+    if (!city.layout.meta.magic?.ley) return { understood: null, rows: [], answer: 'This city has no ley: its power comes from the plant. Add "magic": { "ley": true } to the profile for nexuses.' };
+    const where = m[1] ? [{ field: 'zone', op: '=', value: m[1] }] : [{ field: 'district', op: '=', value: +m[2] }];
+    const what = m[1] ? `the ${m[1]} zone` : `district ${m[2]}`;
+    const q = { from: 'buildings', where, groupBy: 'nexus', aggregate: { buildings: 'count', residents: 'sum:residents', jobs: 'sum:jobs' } };
+    const r = query(city, q);
+    // peak load in proportion to kW per resident and per job (the substations' own rule)
+    const rows = r.rows.map((x) => ({ ...x, loadShare: POWER.kWPerResident * x.residents + POWER.kWPerJob * x.jobs }));
+    const total = rows.reduce((s, x) => s + x.loadShare, 0);
+    if (!r.rows.length) {
+      if (m[2]) throw new Error(`There is no district ${m[2]}`);
+      const zones = [...new Set(city.layout.buildings.map((b) => b.zone))].sort();
+      return { understood: q, rows: [], answer: `This city has no buildings in ${what} (its zones: ${zones.join(', ')}).` };
+    }
+    if (!(total > 0)) return { understood: q, rows, answer: `Nothing in ${what} draws power.` };
+    for (const x of rows) x.loadShare = +(x.loadShare / total).toPrecision(4);
+    rows.sort((a, b) => (a.nexus === null) - (b.nexus === null) || b.loadShare - a.loadShare || a.nexus - b.nexus);
+    const fed = rows.filter((x) => x.nexus !== null), plant = rows.find((x) => x.nexus === null);
+    const pc = (x) => `${(100 * x).toFixed(0)} %`;
+    if (!fed.length) return { understood: q, rows, answer: `No nexus feeds ${what}: the ley delivers nothing to its substations, so the plant does.` };
+    const top = fed[0], rest = fed.slice(1, 4).map((x) => `nexus ${x.nexus + 1} (${pc(x.loadShare)})`);
+    return { understood: q, rows, answer: `Nexus ${top.nexus + 1} feeds the largest share of ${what}: ${pc(top.loadShare)} of its peak load, ${fmtN(top.buildings)} ${plural(top.buildings, 'building', 'buildings')}.${rest.length ? ` Then ${rest.join(', ')}.` : ''}${plant && plant.loadShare > 0 ? ` ${pc(plant.loadShare)} hangs on substations the ley does not reach.` : ''}` };
+  }
+  if ((m = t.match(/^(?:what|which) is the (busiest|most loaded|most heavily loaded) ley line$|^(?:the )?(?:busiest|most loaded) ley line$/))) {
+    const q = { from: 'leyLines', orderBy: [{ field: 'loading', dir: 'desc' }, { field: 'index', dir: 'asc' }], limit: 1, fields: ['index', 'a', 'b', 'length', 'loadMW', 'capacityMW', 'loading'] };
+    const r = query(city, q), l = r.rows[0];
+    if (!l) return { understood: q, rows: [], answer: 'This city has no ley lines.' };
+    return { understood: q, rows: r.rows, answer: `Ley line ${l.index + 1} (nexus ${l.a + 1} to ${l.b + 1}): ${l.loadMW.toFixed(1)} MW of its ${l.capacityMW.toFixed(1)} MW, ${(100 * l.loading).toFixed(0)} % of capacity, over ${fmtN(l.length)} m.` };
   }
   // counts by height
   if ((m = t.match(/^how many buildings (?:are |have )?(over|above|more than|taller than|higher than|under|below|less than|shorter than|lower than|at least|at most|no more than|no less than) (\d+(?:\.\d+)?) ?(floors?|storeys?|stories|m|metres?|meters?)(?: tall| high)?(?: or (?:more|higher|taller|less|fewer|lower))?$/))) {
@@ -319,11 +408,12 @@ export function ask(cityLike, text) {
     if (!d.buildings) throw new Error(`There is no district ${m[1]} (districts ${Math.min(...city.layout.buildings.map((b) => b.district).filter((x) => x >= 0))}–${Math.max(...city.layout.buildings.map((b) => b.district))})`);
     return { understood: q, rows: r.rows, answer: `District ${m[1]}: ${fmtN(d.residents)} residents and ${fmtN(d.jobs)} jobs in ${fmtN(d.buildings)} buildings.` };
   }
-  if ((m = t.match(/^how many (lift stations|pumping stations|water tanks|tanks|towers|substations|metro stations|stations|treatment plants|sewer pipes|pipes)(?: are there)?$/))) {
-    const coll = /lift|pump/.test(m[1]) ? 'liftStations' : /tank|tower/.test(m[1]) ? 'towers' : /substation/.test(m[1]) ? 'substations' : /station/.test(m[1]) ? 'stations' : /treatment/.test(m[1]) ? 'treatment' : 'pipes';
+  if ((m = t.match(/^how many (lift stations|pumping stations|water tanks|tanks|towers|substations|metro stations|stations|treatment plants|sewer pipes|pipes|wards|nexuses|nexus|nexi|ley lines)(?: are there)?$/))) {
+    const coll = /lift|pump/.test(m[1]) ? 'liftStations' : /tank|tower/.test(m[1]) ? 'towers' : /substation/.test(m[1]) ? 'substations' : /station/.test(m[1]) ? 'stations' : /treatment/.test(m[1]) ? 'treatment'
+      : /ward/.test(m[1]) ? 'wards' : /nex/.test(m[1]) ? 'nexuses' : /ley/.test(m[1]) ? 'leyLines' : 'pipes';
     const q = { from: coll, aggregate: { count: 'count' } };
     const r = query(city, q);
-    const n = r.rows[0].count, noun = n === 1 ? m[1].replace(/s$/, '').replace(/ies$/, 'y') : m[1];
+    const n = r.rows[0].count, word = /nex/.test(m[1]) ? 'nexuses' : m[1], noun = n === 1 ? word.replace(/(x)es$/, '$1').replace(/s$/, '').replace(/ies$/, 'y') : word;
     return { understood: q, rows: r.rows, answer: `${fmtN(n)} ${noun}.` };
   }
   // busiest = most cars; most congested = highest volume over capacity
@@ -338,7 +428,7 @@ export function ask(cityLike, text) {
     const s = suggest(city, 'metro-station');
     return { understood: { suggest: 'metro-station' }, rows: s.candidates.map(({ pos, ...c }) => c), answer: s.text + (city.infra.transit.stations.length ? '' : ' (This city has no metro yet.)') };
   }
-  throw new Error(`I didn't understand that. Try one of: ${ASK_EXAMPLES.join(' · ')} — or send a structured query.`);
+  throw new Error(`I didn't understand that. Try one of: ${[...ASK_EXAMPLES, ...ASK_MAGIC_EXAMPLES].join(' · ')} — or send a structured query.`);
 }
 
 // ---------------------------------------------------------------- metrics for the inverse problem
@@ -553,7 +643,7 @@ export function agentTools() {
     { name: 'query_city', description: `Structured query over the current city. Collections and fields: ${COLLECTIONS.map((c) => `${c}(${Object.keys(FIELDS[c]).join(',')})`).join('; ')}. Operators: ${QUERY_OPS.join(' ')}. Aggregates: count, sum:f, mean:f, min:f, max:f. \`fail: {kind, index}\` (0-based) adds per-building status and per-district losses.`,
       input_schema: { type: 'object', properties: { from: { type: 'string', enum: COLLECTIONS }, where: { type: 'array', items: { type: 'object', properties: { field: { type: 'string' }, op: { type: 'string', enum: QUERY_OPS }, value: {} }, required: ['field', 'op', 'value'] } }, fail: { type: 'object', properties: { kind: { type: 'string', enum: ['tower', 'waterplant', 'water', 'treatment', 'lift', 'sewer', 'plant', 'substation', 'power', 'transmission', 'transit', 'station', 'ward'] }, index: { type: 'integer', minimum: 0, description: '0-based' } }, required: ['kind', 'index'] }, groupBy: { type: 'string' }, aggregate: { type: 'object', additionalProperties: { type: 'string' } }, orderBy: { type: 'array', items: { type: 'object', properties: { field: { type: 'string' }, dir: { type: 'string', enum: ['asc', 'desc'] } } } }, limit: { type: 'integer' }, fields: { type: 'array', items: { type: 'string' } } }, required: ['from'] },
       run: (q, state) => { if (!state.city) throw new Error('Generate a city first'); const r = query(state.city, q); return { rows: r.rows.slice(0, 200), count: r.count, total: r.total, failure: r.failure ?? null }; } },
-    { name: 'ask_city', description: `Ask the current city a question in plain English (template parser). Examples: ${ASK_EXAMPLES.join(' | ')}`,
+    { name: 'ask_city', description: `Ask the current city a question in plain English (template parser). Examples: ${ASK_EXAMPLES.join(' | ')}; with wards or the ley: ${ASK_MAGIC_EXAMPLES.join(' | ')}`,
       input_schema: { type: 'object', properties: { question: { type: 'string' } }, required: ['question'] },
       run: ({ question }, state) => { if (!state.city) throw new Error('Generate a city first'); const r = ask(state.city, question); return { answer: r.answer, understood: r.understood, rows: (r.rows ?? []).slice(0, 50) }; } },
     { name: 'suggest_metro_station', description: 'Where a new metro station would bring the most residents and jobs within 1.2 km of the metro, at the minimum spacing, with the street length to the nearest station.',
