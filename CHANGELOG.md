@@ -37,6 +37,9 @@ sleeves: "fix the gaps". Plans do not change. Networks and growth change only as
   fails; stations along their lines, slid, and failing when centred on the square city's node). The brute force
   covers station boxes. `test/time.test.mjs` +1 (built share at a quarter, half and three quarters of 250, 500
   and 1000 years within 10 % of 100 years). Each new test goes red with its rule removed.
+- **Repo fix:** 1.7.4 committed a `node_modules` symlink by mistake (from a worktree that linked to the main
+  checkout). On a fresh clone it pointed at itself, and `npm run` failed with exit 216. It is removed, and
+  `.gitignore` now says `node_modules` (the old `node_modules/` matched only a directory).
 - **Still not done:** the Godot import check (`scripts/godot/check_import.gd`) needs a machine that can run Godot.
 
 ## 1.7.4 — Phase 7c: layers and catacombs (2026-12-03)
