@@ -192,7 +192,7 @@ export function buildDeeps(layout, spec, octave, ctx) {
   const keys = [...adj.keys()].sort();
   for (const k of keys) if (adj.get(k).length !== 2) while (adj.get(k).some(([, i]) => !used[i])) lines.push(walk(k)); // open ends and branch points first
   for (const k of keys) while (adj.get(k).some(([, i]) => !used[i])) lines.push(walk(k)); // then the loops
-  const d3 = (A, B) => Math.sqrt((A[0] - B[0]) ** 2 + (A[1] - B[1]) ** 2 + (A[2] - B[2]) ** 2);
+  const d3 = (A, B) => { const x = A[0] - B[0], y = A[1] - B[1], z = A[2] - B[2]; return Math.sqrt(x * x + y * y + z * z); };
   const roads = [];
   for (const line of lines) {
     const P = line.map((k) => pts.get(k));
