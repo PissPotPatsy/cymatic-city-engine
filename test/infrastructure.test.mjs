@@ -48,7 +48,7 @@ test('gravity sewers: every pipe slopes down toward its outfall by at least the 
     assert.ok(S.pipes.length > 100, `${plate}/${preset}: has sewers`);
     for (const p of S.pipes) {
       const need = sewerMinSlope(p.diameter, g);
-      if (p.forceMain) { assert.ok(p.lift && p.slope === 0 && p.upDepth === SEWER.minCover, 'a force main leaves a lift station at constant depth'); }
+      if (p.forceMain) { assert.ok(p.lift && p.slope === 0 && p.upDepth === p.downDepth, 'a force main leaves a lift station at constant depth'); }
       else assert.ok(p.slope >= need - 1e-9, `${plate}/${preset}/${g}g: pipe slope ${p.slope} < ${need} for ${p.diameter} m`);
       close(p.downDepth - p.upDepth, p.slope * p.length, 1e-6, 'depth gain matches slope × length');
       assert.ok(p.upDepth >= SEWER.minCover - 1e-9, 'minimum cover');
@@ -68,7 +68,8 @@ test('gravity sewers: every pipe slopes down toward its outfall by at least the 
     for (const lift of S.liftStations) {
       const out = byUp.get(lift.node);
       assert.ok(out, 'lift station has an outgoing pipe');
-      close(out.upDepth, SEWER.minCover, 1e-9, 'force main leaves at minimum cover');
+      // it restarts shallow: at minimum cover, or at the cover that passes under the mains and cables it crosses (1.7.4)
+      assert.ok(out.upDepth >= SEWER.minCover - 1e-9 && out.upDepth < lift.fromDepth, `a lift raises the run: from ${lift.fromDepth} m to ${out.upDepth} m`);
     }
     assert.ok(S.plants.length >= 1);
   }
