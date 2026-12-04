@@ -6,6 +6,7 @@
 
 import { DM } from './detmath.js';
 import { resolveLey, findNexuses } from './ley.js';
+import { LAYERS } from './layers.js';
 
 export const ENGINE_VERSION = '1.7.3';
 const TAU = Math.PI * 2;
@@ -453,14 +454,12 @@ const WARD_MULTIPLIERS = ['gravity', 'strength', 'pressure', 'height'];
 function resolveMagic(m, gravity) {
   if (m == null || m === false) return null;
   if (typeof m !== 'object' || Array.isArray(m)) throw new Error('magic must be an object: { wards: [ … ] }');
-  let ley = null;
+  let ley = null, underworld = null;
   for (const k of Object.keys(m)) {
     if (k === 'wards') continue;
     if (k === 'ley') { if (m.ley != null && m.ley !== false) ley = resolveLey(m.ley); continue; }
-    // off is nothing: `ley: false`, and an `underworld` that is false or has every layer off (`{}` included)
-    const v = m[k], off = v == null || v === false || (k === 'underworld' && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((x) => x == null || x === false));
-    if (k === 'underworld' && off) continue;
-    throw new Error(k === 'underworld' ? `magic.underworld is not built in engine ${ENGINE_VERSION} (wards and ley so far; it comes with Phase 7 stage 7c)` : `Unknown magic key "${k}" (wards, ley, underworld)`);
+    if (k === 'underworld') { underworld = resolveUnderworld(m.underworld); continue; }
+    throw new Error(`Unknown magic key "${k}" (wards, ley, underworld)`);
   }
   const wards = [];
   if (m.wards != null) {
@@ -481,8 +480,29 @@ function resolveMagic(m, gravity) {
       wards.push(out);
     });
   }
-  if (!wards.length && !ley) return null;
-  return { ...(wards.length ? { wards } : null), ...(ley ? { ley } : null) };
+  if (!wards.length && !ley && !underworld) return null;
+  return { ...(wards.length ? { wards } : null), ...(ley ? { ley } : null), ...(underworld ? { underworld } : null) };
+}
+// The underworld's layers. Off is nothing: `false`, or every layer off (`{}` included). Catacombs: `true` or
+// { reach, egress } in metres. The deeps come with stage 7d.
+function resolveUnderworld(v) {
+  if (v == null || v === false) return null;
+  if (typeof v !== 'object' || Array.isArray(v)) throw new Error('magic.underworld names its layers: { catacombs: true }');
+  for (const k of Object.keys(v)) if (k !== 'catacombs' && k !== 'deeps') throw new Error(`magic.underworld: unknown layer "${k}" (catacombs, deeps)`);
+  if (v.deeps != null && v.deeps !== false) throw new Error(`magic.underworld.deeps is not built in engine ${ENGINE_VERSION} (catacombs so far; the deeps come with Phase 7 stage 7d)`);
+  const c = v.catacombs;
+  if (c == null || c === false) return null;
+  const D = LAYERS.catacomb, out = { reach: D.reach, egress: D.egress };
+  if (c !== true) {
+    if (typeof c !== 'object' || Array.isArray(c)) throw new Error('magic.underworld.catacombs is true or { reach, egress } (metres)');
+    for (const k of Object.keys(c)) if (k !== 'reach' && k !== 'egress') throw new Error(`magic.underworld.catacombs: unknown key "${k}" (reach, egress)`);
+    for (const k of ['reach', 'egress']) if (c[k] != null) {
+      const x = Number(c[k]);
+      if (!Number.isFinite(x) || x <= 0 || x > 5000) throw new Error(`magic.underworld.catacombs.${k} must be between 0 and 5000 m`);
+      out[k] = x;
+    }
+  }
+  return { catacombs: out };
 }
 function resolveWhere(where, at) {
   const bad = () => new Error(`${at}: unknown "where" ${JSON.stringify(where) ?? 'undefined'} (use "all", { "district": n }, { "at": [x, z] } or { "polarity": 1 | -1 })`);
@@ -1578,7 +1598,7 @@ export function generateCity(input = {}) {
       azimuthal: p.azimuthal, sharpness: resp.sharpness,
       chord: voices ? voices.map((v) => ({ hz: v.hz, weight: v.weight, note: noteName(v.hz), dominant: modeLabel(v.resp.active[0]), sharpness: v.resp.sharpness, modes: v.resp.active.map((m) => ({ label: modeLabel(m), f: m.f, weight: m.weight, detuneHz: m.detuneHz })) })) : null,
       terrain: { mode: terrain.mode, relief: terrain.relief, waterLevel: Number.isFinite(terrain.waterLevel) ? terrain.waterLevel : null, freeboard: terrain.shore, canals: p.terrain.canals, heightmap: p.terrain.heightmap ? { width: p.terrain.heightmap.width, height: p.terrain.heightmap.height } : null },
-      ...magicMeta(wardInfo, p.magic?.ley, leyFound),
+      ...magicMeta(wardInfo, p.magic?.ley, leyFound, p.magic?.underworld),
     },
     roads: rd.roads,
     buildings,
@@ -1599,10 +1619,11 @@ function symmetryNote(md) {
 }
 
 // meta.magic: what resolved, and nothing when nothing did
-function magicMeta(wardInfo, ley, found) {
+function magicMeta(wardInfo, ley, found, underworld) {
   const out = {};
   if (wardInfo) out.wards = wardInfo.wards.map((w) => ({ where: w.where, districts: w.districts, gravity: w.gravity, strength: w.strength, pressure: w.pressure, height: w.height }));
   if (ley) out.ley = { flux: ley.flux, nexusStrength: ley.nexusStrength, lineFactor: ley.lineFactor, field: ley.field ? 'grid' : 'plate', supplyMW: found.supplyMW, ...(found.found ? { found: found.found } : null), nexuses: found.nexuses };
+  if (underworld) out.underworld = { catacombs: { ...underworld.catacombs } };
   return Object.keys(out).length ? { magic: out } : null;
 }
 

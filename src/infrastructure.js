@@ -5,7 +5,8 @@
 import { mulberry32 } from './cymatic-engine.js';
 import { DM } from './detmath.js';
 import { buildLey, LEY } from './ley.js';
-import { LAYERS, foundationDepth, segBox, streetElement, networkLayers, crownNeeds } from './layers.js';
+import { LAYERS, foundationDepth, segBox, streetElement, networkLayers, crownNeeds, foundationLayer, layerClearance, layerCheck } from './layers.js';
+import { buildCatacombs, catacombLayer, egressCheck } from './underworld.js';
 
 const G0 = 9.80665;
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -715,24 +716,9 @@ export function buildInfrastructure(layout) {
   // ---- sewer depths, once the water mains and power cables are laid: a sewer passes under every one it crosses,
   // where streets meet and wherever their slots in the street cross it (Ten States Standards 8.6.2: 18 in between a
   // sewer and a water main), so its crown there is at least their bottom + the larger clearance.
-  const crossCrown = new Float64Array(N);
-  {
-    const route = [];
-    for (let u = 0; u < N; u++) {
-      const p = sewerRoute.parent[u];
-      if (p < 0 || carriedEdge(graph.edges[sewerRoute.pedge[u]])) continue;
-      route.push(streetElement(graph, 'sewer', sewerRoute.pedge[u], u, p, 0, [0, 0], [0, 0]));
-    }
-    const layers = [{ name: 'sewer', kind: 'street', clearance: LAYERS.clearance.sewer, elements: route },
-      ...networkLayers(graph, { mains: water.mains.filter((m) => !carriedEdge(graph.edges[m.edge])), feeders: power.feeders.filter((f) => !carriedEdge(graph.edges[f.edge])), transmission: power.transmission.filter((f) => !carriedEdge(graph.edges[f.edge])) })];
-    crownNeeds(layout, graph, layers, 0).forEach(([na, nb], k) => {
-      const el = route[k];
-      if (na > crossCrown[el.a]) crossCrown[el.a] = na;
-      if (nb > crossCrown[el.b]) crossCrown[el.b] = nb;
-    });
-  }
-  const coverAt = (n) => Math.max(SEWER.minCover, crossCrown[n]);
-  const sewer = (() => {
+  // Pipe sizes do not depend on depth, so a first pass sizes them; the crossings are then found with each pipe's
+  // own width, and the second pass deepens the runs to clear them.
+  const sizeSewers = (coverAt) => {
     const { plantNodes, d, parent, pedge, src, order } = sewerRoute;
     const avgFlow = new Float64Array(N), popUp = new Float64Array(N), nodeDepth = new Float64Array(N);
     const pipes = [], liftStations = [], byUp = new Int32Array(N).fill(-1);
@@ -782,7 +768,26 @@ export function buildInfrastructure(layout) {
     const manholes = [];
     for (const p of pipes) if (inDeg[p.up] !== 1 || graph.nodes[p.up].deg !== 2) manholes.push({ node: p.up, pos: graph.nodes[p.up].pos, depth: p.upDepth });
     return { plants, pipes, liftStations, manholes, nodeDepth, byUp };
-  })();
+  };
+  const draft = sizeSewers(() => SEWER.minCover);
+  const crossCrown = new Float64Array(N);
+  {
+    const route = [];
+    for (let u = 0; u < N; u++) {
+      const p = sewerRoute.parent[u];
+      if (p < 0 || carriedEdge(graph.edges[sewerRoute.pedge[u]])) continue;
+      const k = draft.byUp[u];
+      route.push(streetElement(graph, 'sewer', sewerRoute.pedge[u], u, p, k >= 0 ? draft.pipes[k].diameter : 0, [0, 0], [0, 0]));
+    }
+    const layers = [{ name: 'sewer', kind: 'street', clearance: LAYERS.clearance.sewer, elements: route },
+      ...networkLayers(graph, { mains: water.mains.filter((m) => !carriedEdge(graph.edges[m.edge])), feeders: power.feeders.filter((f) => !carriedEdge(graph.edges[f.edge])), transmission: power.transmission.filter((f) => !carriedEdge(graph.edges[f.edge])) })];
+    crownNeeds(layout, graph, layers, 0).forEach(([na, nb], k) => {
+      const el = route[k];
+      if (na > crossCrown[el.a]) crossCrown[el.a] = na;
+      if (nb > crossCrown[el.b]) crossCrown[el.b] = nb;
+    });
+  }
+  const sewer = sizeSewers((n) => Math.max(SEWER.minCover, crossCrown[n]));
 
 
 
@@ -891,6 +896,18 @@ export function buildInfrastructure(layout) {
     return { stations, tunnels, depth };
   })();
 
+  // ---- the underworld (Phase 7c): catacombs, and the clearance rule over every layer, old and new
+  const uw = meta.magic?.underworld ?? null;
+  let underworld = null, layerSummary = null;
+  if (uw) {
+    const above = [...networkLayers(graph, { pipes: sewer.pipes, mains: water.mains, feeders: power.feeders, transmission: power.transmission, utilidors }), foundationLayer(layout)];
+    const metro = networkLayers(graph, { tunnels: transit.tunnels })[0];
+    underworld = {};
+    if (uw.catacombs) underworld.catacombs = buildCatacombs(layout, uw.catacombs, { graph, nearestNode, dijkstra, above, metro });
+    const all = [...above, metro, ...(underworld.catacombs ? [catacombLayer(graph, underworld.catacombs.galleries)] : [])];
+    layerSummary = layerClearance(layout, graph, all);
+  }
+
   // ---- stats and checks
   const km = (arr, f = (x) => x.length) => arr.reduce((s, x) => s + f(x), 0) / 1000;
   const waterDemandM3Day = water.towers.reduce((s, t) => s + t.demandM3Day, 0);
@@ -978,9 +995,16 @@ export function buildInfrastructure(layout) {
   } else {
     check('tunnel-clearance', 'Metro', town ? 'none (town)' : 'none', 'info', 'Towns do not get a metro');
   }
+  if (layerSummary) {
+    checks.push(layerCheck(layerSummary));
+    if (underworld.catacombs) checks.push(egressCheck(underworld.catacombs));
+    const c = underworld.catacombs;
+    if (c) stats.catacombs = { km: c.km, galleries: c.galleries.length, entrances: c.entrances.length, seeds: c.seeds, skipped: c.skipped.metro + c.skipped.bridge };
+  }
   layout.infraToOBJ = infraToOBJ;
   if (ley) stats.ley = { nexuses: ley.nexuses.length, lines: ley.lines.length, supplyMW: ley.supplyMW, demandMW: ley.demandMW, undeliveredMW: ley.undeliveredMW, plantMW: ley.plantMW };
-  return { graph, laterals, sewer, water, power, transit, utilidors, stats, checks, ...(ley ? { ley } : null) };
+  return { graph, laterals, sewer, water, power, transit, utilidors, stats, checks, ...(ley ? { ley } : null),
+    ...(underworld ? { underworld, layers: layerSummary.layers, layerConflicts: { count: layerSummary.conflictCount, pairs: layerSummary.pairs, byPair: layerSummary.byPair, worst: layerSummary.conflicts } } : null) };
 }
 
 // ---------------------------------------------------------------- export helpers

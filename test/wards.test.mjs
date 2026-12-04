@@ -176,7 +176,7 @@ test('refusals: each names what is wrong', () => {
   refuse({ wards: [{ where: 'all', gravity: -1 }] }, /gravity must be a multiplier above 0/);
   refuse({ wards: [{ where: 'all', gravty: 0.5 }] }, /unknown key "gravty"/);
   refuse({ ley: { flux: -1 } }, /magic\.ley\.flux must be a flux/);
-  refuse({ underworld: { catacombs: true } }, /magic\.underworld is not built.*stage 7c/);
+  refuse({ underworld: { deeps: true } }, /magic\.underworld\.deeps is not built.*stage 7d/);
   refuse({ wardz: [] }, /Unknown magic key "wardz"/);
   refuse([1], /magic must be an object/);
 });

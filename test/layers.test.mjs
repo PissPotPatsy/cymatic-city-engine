@@ -1,0 +1,251 @@
+// Phase 7c: the layer registry, the clearance rule over every pair of layers, and the catacombs.
+// The proof table of docs/PHASE7-SPEC.md stage 7c: the rule holds for every pair (by a brute force that does not
+// use the builder's geometry), the rule can fail, the existing layers of every stock preset pass it, catacombs fit
+// under the utilities and over the metro, every gallery point is within reach of an entrance, and off is nothing.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { generateCity, toJSON } from '../src/cymatic-engine.js';
+import { buildInfrastructure, WATER, TRANSIT, UTILIDOR, dijkstra } from '../src/infrastructure.js';
+import { LAYERS, layerRegistry, layerClearance, foundationDepth, streetSlot, networkLayers, foundationLayer } from '../src/layers.js';
+import { buildCatacombs, catacombLayer, egressCheck } from '../src/underworld.js';
+
+const CAT = { underworld: { catacombs: true } };
+const cache = new Map();
+const built = (p) => { const k = JSON.stringify(p); if (!cache.has(k)) { const L = generateCity(p); cache.set(k, { L, I: buildInfrastructure(L) }); } return cache.get(k); };
+const check = (I, id) => I.checks.find((c) => c.id === id);
+
+// ---------------------------------------------------------------- an independent brute force
+// Every element becomes a plan rectangle (street elements: their slot's strip; footprints: their box), sampled on a
+// 0.25 m grid; two elements share plan position where a sample of one lies inside the other. The bands are read
+// at that sample by projecting it on the element's own axis. The street rules are the registry's own modelling:
+// where streets meet (3+ edges) every utility crosses every other and the bands are compared at the junction;
+// round a bend (2 edges) each keeps its slot; a utility meeting a utility tunnel enters it.
+function bruteForce(L, I, layers) {
+  const G = I.graph, sphere = L.meta.plate === 'sphere';
+  assert.ok(!sphere, 'the brute force works in the plane');
+  const rects = layers.map((Ly) => Ly.elements.map((el) => {
+    if (Ly.kind === 'footprint') {
+      const b = L.buildings[el.building], f = [b.fwd[0], b.fwd[2]], fl = Math.sqrt(f[0] * f[0] + f[1] * f[1]), u = [f[0] / fl, f[1] / fl];
+      return { c: [b.pos[0], b.pos[2]], u, v: [-u[1], u[0]], hu: b.w / 2, hv: b.d / 2, t0: 0, flat: [el.top, el.bottom] };
+    }
+    const E = G.edges[el.edge], ea = G.nodes[E.a].pos, eb = G.nodes[E.b].pos;
+    const dx = eb[0] - ea[0], dz = eb[2] - ea[2], len = Math.sqrt(dx * dx + dz * dz);
+    const right = [-dz / len, dx / len]; // (dx, 0, dz) × (0, 1, 0) = (−dz, 0, dx)
+    const A = G.nodes[el.a].pos, B = G.nodes[el.b].pos;
+    const a = [A[0] + right[0] * el.offset, A[2] + right[1] * el.offset], b = [B[0] + right[0] * el.offset, B[2] + right[1] * el.offset];
+    const ax = [b[0] - a[0], b[1] - a[1]], l = Math.sqrt(ax[0] * ax[0] + ax[1] * ax[1]), u = [ax[0] / l, ax[1] / l];
+    return { c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], u, v: [-u[1], u[0]], hu: l / 2, hv: el.width / 2, el };
+  }));
+  const inside = (R, p) => { const d = [p[0] - R.c[0], p[1] - R.c[1]], s = d[0] * R.u[0] + d[1] * R.u[1], t = d[0] * R.v[0] + d[1] * R.v[1]; return Math.abs(s) < R.hu - 1e-9 && Math.abs(t) < R.hv - 1e-9 ? s : null; };
+  const band = (R, s) => { if (R.flat) return R.flat; const f = (s + R.hu) / (2 * R.hu); return [R.el.top[0] + (R.el.top[1] - R.el.top[0]) * f, R.el.bottom[0] + (R.el.bottom[1] - R.el.bottom[0]) * f]; };
+  const gap = ([t1, b1], [t2, b2]) => Math.max(t2 - b1, t1 - b2);
+  const ext = (R) => Math.abs(R.u[0]) * R.hu + Math.abs(R.v[0]) * R.hv; // half-extent in x
+  const extZ = (R) => Math.abs(R.u[1]) * R.hu + Math.abs(R.v[1]) * R.hv;
+  const carried = new Set(['sewer', 'water', 'power', 'transmission']);
+  let worst = Infinity, shared = 0, at = null;
+  const flat = []; layers.forEach((Ly, li) => rects[li].forEach((R, ei) => flat.push([li, ei, R])));
+  flat.sort((x, y) => (x[2].c[0] - ext(x[2])) - (y[2].c[0] - ext(y[2])));
+  for (let x = 0; x < flat.length; x++) {
+    const [li, ei, R] = flat[x], xmax = R.c[0] + ext(R);
+    for (let y = x + 1; y < flat.length && flat[y][2].c[0] - ext(flat[y][2]) <= xmax; y++) {
+      const [lj, ej, S] = flat[y];
+      if (li === lj || Math.abs(R.c[1] - S.c[1]) > extZ(R) + extZ(S)) continue;
+      const LA = layers[li], LB = layers[lj];
+      if (LA.kind === 'footprint' && LB.kind === 'footprint') continue;
+      if ((LA.name === 'utilidor' && carried.has(LB.name)) || (LB.name === 'utilidor' && carried.has(LA.name))) continue;
+      const need = Math.max(LA.clearance, LB.clearance);
+      const A = LA.elements[ei], B = LB.elements[ej];
+      if (A.edge != null && B.edge != null && A.edge !== B.edge) {
+        const common = [A.a, A.b].find((n) => n === B.a || n === B.b);
+        if (common !== undefined) {
+          if (G.nodes[common].deg < 3) continue;
+          const g = gap(band(R, common === A.a ? -R.hu : R.hu), band(S, common === B.a ? -S.hu : S.hu));
+          shared++; if (g - need < worst) { worst = g - need; at = { layers: [LA.name, LB.name], elements: [ei, ej], node: common, gap: g }; } continue;
+        }
+      }
+      // sample the smaller rectangle and test against the other
+      const [P, Q, flip] = R.hu * R.hv <= S.hu * S.hv ? [R, S, false] : [S, R, true];
+      let hit = false;
+      for (let s = -P.hu + 0.125; s < P.hu; s += 0.25) for (let t = -P.hv + 0.125; t < P.hv; t += 0.25) {
+        const p = [P.c[0] + P.u[0] * s + P.v[0] * t, P.c[1] + P.u[1] * s + P.v[1] * t], q = inside(Q, p);
+        if (q === null) continue;
+        hit = true;
+        const g = flip ? gap(band(Q, q), band(P, s)) : gap(band(P, s), band(Q, q));
+        if (g - need < worst) { worst = g - need; at = { layers: [LA.name, LB.name], elements: [ei, ej], point: p.map((v) => +v.toFixed(2)), gap: g }; }
+      }
+      if (hit) shared++;
+    }
+  }
+  return { worst, shared, at };
+}
+
+test('the existing layers of every stock city clear each other (7c, run on the presets first)', () => {
+  for (const p of [{ frequency: 300, preset: 'town' }, { frequency: 432 }, { frequency: 432, preset: 'megastructure' }, { frequency: 432, preset: 'alien' }, { frequency: 540, plate: 'square' }, { frequency: 432, terrain: 'relief' }, { frequency: 432, plate: 'sphere' }, { chord: [432, 540] }]) {
+    const { L, I } = built(p), r = layerClearance(L, I.graph, layerRegistry(L, I));
+    assert.equal(r.conflictCount, 0, `${JSON.stringify(p)}: ${JSON.stringify(r.worst)}`);
+    assert.ok(r.pairs > 1000, `${JSON.stringify(p)} shares positions: ${r.pairs}`);
+  }
+});
+
+test('the rule holds for every pair, by a brute force that shares none of the builder\'s geometry', () => {
+  for (const p of [{ frequency: 300, preset: 'town', magic: CAT }, { frequency: 432, preset: 'megastructure', magic: CAT }]) {
+    const { L, I } = built(p), layers = [...layerRegistry(L, I), catacombLayer(I.graph, I.underworld.catacombs.galleries)];
+    const bf = bruteForce(L, I, layers);
+    assert.ok(bf.worst >= -1e-6, `${JSON.stringify(p)}: a pair is ${(-bf.worst).toFixed(3)} m short of its clearance: ${JSON.stringify(bf.at)}`);
+    assert.ok(bf.shared > 1000, `${JSON.stringify(p)}: ${bf.shared} shared positions`);
+    assert.equal(check(I, 'layer-clearance').status, 'pass');
+  }
+});
+
+test('the rule can fail: a raised gallery, galleries laid without the metro test, the old water cover, every utility on the centreline', () => {
+  // raise one gallery 2 m: it meets the utilities above it
+  const { L, I } = built({ frequency: 432, magic: { ley: true, ...CAT } }), cat = I.underworld.catacombs;
+  const raised = cat.galleries.map((g, i) => (i === 0 ? { ...g, crown: g.crown - 2, floor: g.floor - 2 } : g));
+  const base = layerRegistry(L, I);
+  assert.equal(layerClearance(L, I.graph, [...base, catacombLayer(I.graph, cat.galleries)]).conflictCount, 0);
+  const r = layerClearance(L, I.graph, [...base, catacombLayer(I.graph, raised)]);
+  assert.ok(r.conflictCount > 0 && r.worst.layers.includes('catacomb'), JSON.stringify(r.worst));
+  // the megastructure's metro meets a gallery; laid without the metro test, that gallery fails
+  const M = built({ frequency: 432, preset: 'megastructure', magic: CAT }), mc = M.I.underworld.catacombs;
+  assert.ok(mc.skipped.metro >= 1, 'a gallery is left out over the megastructure\'s metro');
+  const above = [...networkLayers(M.I.graph, { pipes: M.I.sewer.pipes, mains: M.I.water.mains, feeders: M.I.power.feeders, transmission: M.I.power.transmission, utilidors: M.I.utilidors }), foundationLayer(M.L)];
+  const metro = networkLayers(M.I.graph, { tunnels: M.I.transit.tunnels })[0];
+  const nearestNode = (P) => { let b = -1, bd = Infinity; M.I.graph.nodes.forEach((n, i) => { const d = (n.pos[0] - P[0]) ** 2 + (n.pos[2] - P[2]) ** 2; if (d < bd) { bd = d; b = i; } }); return b; };
+  const blind = buildCatacombs(M.L, mc, { graph: M.I.graph, nearestNode, dijkstra, above, metro: null });
+  assert.equal(blind.galleries.length, mc.galleries.length + mc.skipped.metro);
+  const rb = layerClearance(M.L, M.I.graph, [...above, metro, catacombLayer(M.I.graph, blind.galleries)]);
+  assert.ok(rb.conflictCount > 0 && rb.byPair['catacomb/metro'], JSON.stringify(rb.byPair));
+  // the old water cover (1.5 m) puts water mains level with the 110 kV cables where streets meet
+  const was = WATER.cover;
+  try {
+    WATER.cover = 1.5;
+    const L2 = generateCity({ frequency: 432 }), I2 = buildInfrastructure(L2), r2 = layerClearance(L2, I2.graph, layerRegistry(L2, I2));
+    assert.ok(r2.byPair['transmission/water']?.conflicts > 0, JSON.stringify(r2.byPair));
+  } finally { WATER.cover = was; }
+  // on the centreline (no street cross-section) every street with a sewer and a water main fails
+  const { L: T, I: TI } = built({ frequency: 300, preset: 'town' });
+  const centre = layerRegistry(T, TI).map((Ly) => (Ly.kind === 'street' ? { ...Ly, elements: Ly.elements.map((e) => ({ ...e, offset: 0 })) } : Ly));
+  const rc = layerClearance(T, TI.graph, centre);
+  assert.ok(rc.byPair['sewer/water']?.conflicts > 1000, JSON.stringify(rc.byPair));
+});
+
+test('sewers pass under the mains and cables they cross; the street section keeps them apart along a street', () => {
+  const { L, I } = built({ frequency: 432 }), G = I.graph;
+  // every water main sits at the new cover, every cable bank above it with the cable clearance
+  assert.ok(I.water.mains.every((m) => m.depth === WATER.cover));
+  assert.ok(WATER.cover >= 1.5 + LAYERS.duct.transmission.height + LAYERS.clearance.transmission - 1e-9);
+  // at every junction a sewer reaches, its crown is at least 0.45 m under the deepest main there
+  const deepestMain = new Map();
+  for (const m of I.water.mains) for (const n of [m.a, m.b]) deepestMain.set(n, Math.max(deepestMain.get(n) ?? 0, m.depth + m.diameter));
+  let junctions = 0;
+  for (const p of I.sewer.pipes) for (const [n, d] of [[p.up, p.upDepth], [p.down, p.downDepth]]) {
+    if (G.nodes[n].deg < 3) continue;
+    junctions++;
+    assert.ok(d >= deepestMain.get(n) + 0.45 - 1e-6, `pipe at node ${n}: crown ${d} under a main reaching ${deepestMain.get(n)}`);
+  }
+  assert.ok(junctions > 1000);
+  // slots: the water main is 3 m from the centreline sewer wherever the street is wide enough
+  for (const e of G.edges) if (e.w / 2 >= 3 + 0.75) assert.equal(streetSlot('water', e.w, 1.5), 3);
+  assert.ok(streetSlot('power', 14, 0.6) < 0 && streetSlot('transmission', 14, 0.6) < streetSlot('power', 14, 0.6));
+  // the old 26 lift stations become more, never fewer: deeper starts reach the 8 m limit sooner
+  assert.ok(I.stats.liftStations >= 26, `${I.stats.liftStations}`);
+});
+
+test('in the megastructure, utility tunnels run under the foundations they pass and the metro under the tunnels', () => {
+  const { L, I } = built({ frequency: 432, preset: 'megastructure' });
+  const deeper = I.utilidors.filter((u) => u.depth > UTILIDOR.depth);
+  assert.ok(deeper.length > 0, 'some tunnels are lowered');
+  assert.ok(deeper.every((u) => L.roads && I.graph.edges[u.edge].kind === 'corridor'), 'only the long corridors that cross terraces');
+  const r = layerClearance(L, I.graph, layerRegistry(L, I));
+  assert.equal(r.conflictCount, 0, JSON.stringify(r.worst));
+  const deepest = Math.max(...I.utilidors.map((u) => u.depth + u.height));
+  assert.ok(I.transit.depth - TRANSIT.diameter / 2 >= deepest + LAYERS.clearance.metro - 1e-6 || I.transit.tunnels.length === 0, `metro crown ${I.transit.depth - TRANSIT.diameter / 2} vs tunnels to ${deepest}`);
+});
+
+test('catacombs fit: under every utility on their street by 1 m, over the metro by 2 m, around the nexuses or landmarks', () => {
+  const { L, I } = built({ frequency: 432, magic: { ley: true, ...CAT } }), c = I.underworld.catacombs, G = I.graph;
+  assert.equal(c.seeds, 'nexus');
+  assert.equal(c.seedNodes.length, L.meta.magic.ley.nexuses.length);
+  assert.ok(c.km > 40 && c.km < 50, `${c.km} km (the spec measured 44 km at 150 m)`);
+  // within reach, by an independent search: both ends of every gallery within 150 m of a seed along streets
+  const { d } = dijkstra(G, c.seedNodes);
+  for (const g of c.galleries) assert.ok(d[g.a] <= 150 + 1e-9 && d[g.b] <= 150 + 1e-9);
+  const within = G.edges.filter((e) => d[e.a] <= 150 && d[e.b] <= 150 && !e.bridge).length;
+  assert.equal(c.galleries.length + c.skipped.metro, within, 'every street within reach is a gallery or counted as skipped');
+  // under every utility on its own street, whatever its slot
+  const bottom = new Map(), put = (e, b) => bottom.set(e, Math.max(bottom.get(e) ?? 0, b));
+  for (const p of I.sewer.pipes) put(p.edge, Math.max(p.upDepth, p.downDepth) + p.diameter);
+  for (const m of I.water.mains) put(m.edge, m.depth + m.diameter);
+  for (const f of [...I.power.feeders, ...I.power.transmission]) put(f.edge, f.depth + 0.3);
+  for (const g of c.galleries) {
+    assert.ok(g.crown >= (bottom.get(g.edge) ?? 0) + 1 - 1e-6, `gallery on edge ${g.edge}: crown ${g.crown} under utilities to ${bottom.get(g.edge)}`);
+    assert.ok(Math.abs(g.floor - g.crown - 2.4) < 0.011);
+  }
+  // over the metro: where a tunnel runs under a gallery's street, 2 m between the floor and the crown
+  const tunnel = new Map(I.transit.tunnels.map((t) => [t.edge, t]));
+  let over = 0;
+  for (const g of c.galleries) { const t = tunnel.get(g.edge); if (!t) continue; over++; assert.ok(t.depth - t.diameter / 2 - g.floor >= 2 - 1e-6); }
+  // landmarks without the ley, and each district's strongest building where there are no landmarks
+  assert.equal(built({ frequency: 432, magic: CAT }).I.underworld.catacombs.seeds, 'landmark');
+  assert.equal(built({ frequency: 432, preset: 'megastructure', magic: CAT }).I.underworld.catacombs.seeds, 'district');
+  assert.equal(check(I, 'layer-clearance').status, 'pass');
+});
+
+test('egress: no gallery point is farther than 250 m from an entrance, by a separate search; removing an entrance can break it', () => {
+  for (const p of [{ frequency: 432, magic: { ley: true, ...CAT } }, { frequency: 432, terrain: 'relief', magic: { ley: true, ...CAT } }]) {
+    const { I } = built(p), c = I.underworld.catacombs;
+    // a separate search: Bellman-Ford over gallery nodes, then every gallery sampled each metre
+    const far = (entrances) => {
+      const dist = new Map(entrances.map((n) => [n, 0]));
+      for (let changed = true; changed;) {
+        changed = false;
+        for (const g of c.galleries) for (const [x, y] of [[g.a, g.b], [g.b, g.a]]) {
+          const dx = dist.get(x); if (dx === undefined) continue;
+          if (!(dist.get(y) <= dx + g.length)) { dist.set(y, dx + g.length); changed = true; }
+        }
+      }
+      let worst = 0;
+      for (const g of c.galleries) for (let s = 0; s <= g.length; s += 1) worst = Math.max(worst, Math.min((dist.get(g.a) ?? Infinity) + s, (dist.get(g.b) ?? Infinity) + g.length - s));
+      return worst;
+    };
+    const nodes = c.entrances.map((e) => e.node), w = far(nodes);
+    assert.ok(w <= c.egress + 1, `${JSON.stringify(p)}: a point ${w.toFixed(0)} m from an entrance`);
+    assert.ok(Math.abs(w - c.farthestM) < 1.01, `the builder says ${c.farthestM}, the search ${w}`);
+    assert.equal(egressCheck(c).status, 'pass');
+    // some entrance cannot be removed without leaving a point out of reach, and the check then fails
+    const critical = nodes.find((n) => far(nodes.filter((x) => x !== n)) > c.egress + 1);
+    assert.ok(critical !== undefined, 'every entrance is redundant?');
+    const less = nodes.filter((x) => x !== critical);
+    assert.equal(egressCheck({ ...c, entrances: c.entrances.filter((e) => e.node !== critical), farthestM: far(less) }).status, 'fail');
+  }
+});
+
+test('off is nothing: no underworld gives the same networks and no layers; {} and catacombs: false are off', () => {
+  const plain = built({ frequency: 300, preset: 'town' });
+  assert.equal(plain.I.underworld, undefined); assert.equal(plain.I.layers, undefined);
+  assert.ok(!plain.I.checks.some((c) => c.id === 'layer-clearance' || c.id === 'catacomb-egress'));
+  const strip = (I) => JSON.stringify({ ...I, stats: { ...I.stats }, graph: undefined });
+  for (const magic of [{ underworld: {} }, { underworld: { catacombs: false } }, { underworld: false }, { underworld: { catacombs: false, deeps: false } }]) {
+    const { L, I } = built({ frequency: 300, preset: 'town', magic });
+    assert.equal(toJSON(L), toJSON(plain.L), JSON.stringify(magic));
+    assert.equal(strip(I), strip(plain.I), JSON.stringify(magic));
+  }
+  // with catacombs, the networks above are the same ones
+  const withC = built({ frequency: 300, preset: 'town', magic: CAT }).I;
+  for (const k of ['sewer', 'water', 'power', 'transit', 'utilidors']) assert.equal(JSON.stringify(withC[k]), JSON.stringify(plain.I[k]), k);
+  assert.deepEqual(withC.layers.map((x) => x.name), ['sewer', 'water', 'power', 'transmission', 'utilidor', 'foundation', 'metro', 'catacomb']);
+});
+
+test('refusals: the deeps wait for 7d; unknown layers and keys and bad distances are named', () => {
+  const refuse = (underworld, re) => assert.throws(() => generateCity({ frequency: 300, preset: 'town', magic: { underworld } }), re);
+  refuse({ deeps: true }, /underworld\.deeps is not built.*stage 7d/);
+  refuse({ crypts: true }, /unknown layer "crypts"/);
+  refuse({ catacombs: { depth: 3 } }, /unknown key "depth"/);
+  refuse({ catacombs: { reach: -1 } }, /reach must be between/);
+  refuse({ catacombs: 'yes' }, /catacombs is true or/);
+  refuse(true, /names its layers/);
+  const L = generateCity({ frequency: 300, preset: 'town', magic: { underworld: { catacombs: { reach: 300, egress: 400 } } } });
+  assert.deepEqual(L.meta.magic.underworld, { catacombs: { reach: 300, egress: 400 } });
+  assert.equal(foundationDepth({ h: 100 }), 12);
+  assert.ok(LAYERS.clearance.foundation === TRANSIT.clearance, 'the foundation clearance is the metro rule\'s');
+});

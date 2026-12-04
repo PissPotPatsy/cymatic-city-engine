@@ -54,14 +54,18 @@ in CHANGELOG.md; what is next in ROADMAP.md and `docs/PHASE7-SPEC.md` (Phase 6's
   fantasy (`enforce: false`) still reports what would fail. When a city fails a check, the city changes,
   never the check.
 - **Indexing.** `query()` and the agent tools count from 0; the page and `ask()` count from 1.
-- **Tunables** (`TRAFFIC LAND WATER SEWER POWER TRANSIT GROWTH`) stay mutable exports so other engines retune
-  without forking.
+- **Tunables** (`TRAFFIC LAND WATER SEWER POWER TRANSIT GROWTH LEY LAYERS`) stay mutable exports so other engines
+  retune without forking.
+- **Layers keep their clearance.** Everything under the plan is a layer in `src/layers.js` (street utilities in
+  their cross-section slots, utility tunnels, metro, foundations, catacombs). A new underground thing joins the
+  registry and passes `layer-clearance` against every other layer; every stock city passes it today
+  (`test/layers.test.mjs`). A layer that must go under the others takes its depth from `crownNeeds`.
 
 ## Tests
 
 Iterate on the one suite that covers the change: `npm run test:<module>`. Measured, one file at a time:
 physics, detmath and export ~1 s each, cli ~7 s (`test:fast` runs all four); time 15 s, formats 30 s,
-simulation 22 s, query 23 s, people 32 s, terrain 51 s, chord 64 s, infrastructure 69 s, city 102 s, page
+simulation 22 s, query 23 s, people 32 s, terrain 51 s, layers 55 s, chord 64 s, infrastructure 69 s, city 102 s, page
 240 s (builds the page and drives a Chromium; run it after any change to `src/` math, the viewer or the CLI's
 export). Before committing, `npm run test:quiet` once (about ten minutes; failures and one totals line).
 Report counts and failures, not logs.

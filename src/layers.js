@@ -10,6 +10,8 @@
 // utility tunnel they enter it, which is a connection, not a crossing.
 //
 // Pure: plain data in, plain data out. Depths are metres below the local ground, positive down.
+// (Like every stage it takes its transcendental math from DM; the geometry here needs only exact operations.)
+import { DM } from './detmath.js';
 export const LAYERS = {
   // vertical clearance each layer asks of any other layer (m)
   clearance: {
@@ -25,6 +27,9 @@ export const LAYERS = {
   powerVerge: 1.5,      // m in from the street's edge, on the side away from the water main
   transmissionVerge: 0.75,
   junctionDegree: 3,    // a node where three or more streets meet
+  // catacombs (decisions 15 and 16): galleries 2 m wide and 2.4 m high under the streets within `reach` metres
+  // (along streets) of a seed, with an entrance within `egress` metres (along galleries) of every point
+  catacomb: { width: 2, height: 2.4, reach: 150, egress: 250 },
 };
 
 // Piles roughly a tenth of the height plus a basement; capped near the deepest built piles.
@@ -186,7 +191,7 @@ export function overlaps(layout, graph, layers, visit) {
         const [d, s, t] = segSeg(sA.P, sA.Q, sB.P, sB.Q);
         if (d >= sA.half + sB.half - 1e-9) continue;
         if (streets && A.edge === B.edge) { const same = A.a === B.a; visit(li, ei, lj, ej, [[0, same ? 0 : 1], [1, same ? 1 : 0]], { edge: A.edge }); }
-        else visit(li, ei, lj, ej, [[s, t]], { at: add3(sA.P, scale(sub(sA.Q, sA.P), s)).map((v) => Math.round(v * 100) / 100) });
+        else visit(li, ei, lj, ej, [...overlapSpan(sA, sB, s), ...overlapSpan(sB, sA, t).map(([v, u]) => [u, v])], { at: add3(sA.P, scale(sub(sA.Q, sA.P), s)).map((v) => Math.round(v * 100) / 100) });
       } else {
         const boxFirst = !!sA.box, S = boxFirst ? sB : sA, Bx = boxFirst ? sA : sB;
         const [d, u] = segBox(S.P, S.Q, Bx.box);
@@ -195,6 +200,23 @@ export function overlaps(layout, graph, layers, visit) {
       }
     }
   }
+}
+
+// Where two segments overlap in plan (within the sum of their half-widths), the fractions at which their bands
+// must be compared, seen from A: the overlap's two ends along A, the closest approach, and where A's projection
+// on B reaches either end of B (the caller asks from both sides). Both bands are linear along their elements and B's fraction is piecewise linear in A's, so
+// the least gap over the overlap is at one of these.
+function overlapSpan(sA, sB, sStar) {
+  const dB = sub(sB.Q, sB.P), LB2 = dot(dB, dB), reach = sA.half + sB.half;
+  const tOf = (s) => { const X = add3(sA.P, scale(sub(sA.Q, sA.P), s)); return LB2 > 1e-12 ? dot(sub(X, sB.P), dB) / LB2 : 0; };
+  const distAt = (s) => { const X = add3(sA.P, scale(sub(sA.Q, sA.P), s)), Y = add3(sB.P, scale(dB, clamp01(tOf(s)))), D = sub(X, Y); return Math.sqrt(dot(D, D)); };
+  // the boundary of the overlap between a point outside and a point inside it (distance is convex along A)
+  const boundary = (outside, inside) => { for (let k = 0; k < 40; k++) { const m = (outside + inside) / 2; if (distAt(m) < reach) inside = m; else outside = m; } return inside; };
+  const s0 = distAt(0) < reach ? 0 : boundary(0, sStar), s1 = distAt(1) < reach ? 1 : boundary(1, sStar);
+  const ss = [s0, sStar, s1];
+  const ta = tOf(0), tb = tOf(1);
+  if (Math.abs(tb - ta) > 1e-12) for (const target of [0, 1]) { const x = (target - ta) / (tb - ta); if (x > s0 && x < s1) ss.push(x); }
+  return ss.map((x) => [x, clamp01(tOf(x))]);
 }
 
 // The least gap between two elements over their shared positions.
@@ -226,15 +248,15 @@ export function layerClearance(layout, graph, layers, { keep = 50 } = {}) {
 // clearance. Element ends: [[at a, at b], …]. Crossings away from a junction bind both ends.
 export function crownNeeds(layout, graph, layers, target) {
   const need = layers[target].elements.map(() => [0, 0]);
-  overlaps(layout, graph, layers, (li, ei, lj, ej, at) => {
+  overlaps(layout, graph, layers, (li, ei, lj, ej, at, where) => {
     if (li !== target && lj !== target) return;
     const [ti, oi, oL, flip] = li === target ? [ei, ej, layers[lj], false] : [ej, ei, layers[li], true];
     const clear = Math.max(layers[target].clearance, oL.clearance), O = oL.elements[oi];
     for (const pair of at) {
       const [u, v] = flip ? [pair[1], pair[0]] : pair;
       const req = bandAt(O, v)[1] + clear;
-      if (u <= 1e-9) need[ti][0] = Math.max(need[ti][0], req);
-      else if (u >= 1 - 1e-9) need[ti][1] = Math.max(need[ti][1], req);
+      if (where.node !== undefined && u <= 1e-9) need[ti][0] = Math.max(need[ti][0], req); // a junction binds its own end
+      else if (where.node !== undefined) need[ti][1] = Math.max(need[ti][1], req);
       else { need[ti][0] = Math.max(need[ti][0], req); need[ti][1] = Math.max(need[ti][1], req); }
     }
   });

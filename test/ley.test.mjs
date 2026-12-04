@@ -156,7 +156,7 @@ test('a foreign field: constant ℓ gives equal flux per m², a single bump give
   assert.throws(() => generateCity({ ...CITY, magic: { ley: { field: { width: 3, height: 3, data: [1, 2] } } } }), /width × height/);
   assert.throws(() => generateCity({ ...CITY, magic: { ley: { flux: -1 } } }), /flux in W\/m² of 0 or more/);
   assert.throws(() => generateCity({ ...CITY, magic: { ley: { fluxx: 1 } } }), /unknown key "fluxx"/);
-  assert.throws(() => generateCity({ ...CITY, magic: { underworld: { deeps: true } } }), /underworld is not built/);
+  assert.throws(() => generateCity({ ...CITY, magic: { underworld: { deeps: true } } }), /underworld\.deeps is not built/);
 });
 
 test('a dense foreign field is capped at the strongest nexuses, and its supply is still the whole plate\'s', () => {
