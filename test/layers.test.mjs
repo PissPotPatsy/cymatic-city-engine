@@ -128,6 +128,12 @@ test('the rule at its margins: the larger clearance, a band passing through anot
   const bend = layerClearance(L, G, [sewer([el(E1, g1.a, g1.b, 0, 1.2, [3.5, 3.5], [4.7, 4.7])]), gallery]);
   assert.equal(bend.conflictCount, 1, `round a bend: ${JSON.stringify(bend)}`);
   assert.ok(Math.abs(bend.worst.gap - 0.3) < 1e-6);
+  // a square box turned 45° reaches 7.07 m from its centre along the plan's axes, past its half-side: a segment that
+  // meets only its corner is still compared (the bounds take the box's half-diagonal)
+  const well = { name: 'lift', kind: 'box', clearance: LAYER_RULES.clearance.lift, elements: [{ pos: [30, 0, 30], axis: [1, 0, 1], length: 10, width: 10, top: 0, bottom: 5 }] };
+  const pipe = { name: 'deep', kind: 'segment', clearance: 0.3, elements: [{ from: [36.6, 0, 27], to: [36.6, 0, 33], width: 0.2, top: 1, bottom: 2 }] };
+  const corner = layerClearance(L, G, [well, pipe]);
+  assert.equal(corner.conflictCount, 1, `a box met at its corner: ${JSON.stringify(corner)}`);
 });
 
 test('the rule can fail: a raised gallery, galleries laid without the metro test, the old water cover, every utility on the centreline', () => {

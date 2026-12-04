@@ -214,6 +214,9 @@ they serve, as on terrain, and a ward too light for any tank is pumped as the wo
   - Seeds fall back to each district's strongest building when there are no landmarks (the megastructure).
 - **Measured.** Default city: 45.0 km of galleries around 36 nexuses, 36 entrances, farthest point 160 m; 11.2 km
   around 14 landmarks. Megastructure: 3.7 km around 13 districts, one street (13 m) left out over the metro.
+  Since 1.7.9, when galleries are also compared with the metro where two streets meet: 44.6 km and 42 entrances
+  (farthest point 187 m) around the nexuses, with 10 streets left out over the metro; 10.8 km and 20
+  entrances around the landmarks; the megastructure unchanged.
   Relief with the ley: 30.1 km, 730 bridge streets left out, 79 entrances.
 
 **7d (1.7.6).**

@@ -57,4 +57,12 @@
     <question>Generate 432 Hz with one ward over every district of polarity 1 at half gravity and four times the height (profile {"frequency": 432, "magic": {"wards": [{"where": {"polarity": 1}, "gravity": 0.5, "height": 4}]}}). How many buildings fall if that ward fails?</question>
     <answer>267</answer>
   </qa_pair>
+  <qa_pair>
+    <question>Generate 432 Hz with the ley and catacombs on (profile {"frequency": 432, "magic": {"ley": true, "underworld": {"catacombs": true}}}). How many entrances do its catacombs have?</question>
+    <answer>42</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Generate 432 Hz with the deeps on (profile {"frequency": 432, "magic": {"underworld": {"deeps": true}}}). How many shafts lead down to the deeps?</question>
+    <answer>43</answer>
+  </qa_pair>
 </evaluation>
