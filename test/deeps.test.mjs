@@ -141,3 +141,14 @@ test('off is nothing; deeps alone work; the keys are checked; deepRoads answers'
   rows.forEach((r, i) => { assert.ok(Math.abs(r.length - dp.roads[i].length) < 1e-3); assert.equal(r.piece, dp.roads[i].piece); });
   assert.match(ask(C, 'How deep are the deeps?').answer, new RegExp(`^${dp.km.toFixed(1)} km of deep road on the octave below \\(150 Hz\\), in ${dp.pieces} pieces`));
 });
+
+test('what no shaft can reach is left out and counted, and what is kept is within reach', () => {
+  const { I } = built({ frequency: 432, preset: 'town', magic: { underworld: { deeps: { access: 60 } } } }), dp = I.underworld.deeps;
+  assert.ok(dp.skipped.unreachedKm > 0, `a 60 m reach leaves stretches out: ${JSON.stringify(dp.skipped)}`);
+  assert.ok(dp.farthestM <= 60 + 1e-6, `kept roads within 60 m of a shaft: ${dp.farthestM}`);
+  assert.equal(check(I, 'deep-access').status, 'pass', check(I, 'deep-access').value);
+  assert.match(check(I, 'deep-access').value, /left out, out of reach of any shaft/);
+  assert.ok(dp.roads.every((r) => r.length >= LAYER_RULES.deep.minSegment - 1e-9), 'kept stretches are 20 m or more');
+  const full = built({ frequency: 432, preset: 'town', magic: DEEPS }).I.underworld.deeps;
+  assert.ok(Math.abs(dp.km + dp.skipped.unreachedKm - full.km) < 0.05, `kept + left out = the whole: ${dp.km} + ${dp.skipped.unreachedKm} vs ${full.km}`);
+});

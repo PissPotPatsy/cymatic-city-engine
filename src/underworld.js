@@ -319,6 +319,7 @@ export function buildDeeps(layout, spec, octave, ctx) {
   let unreachedKm = 0, unreached = 0;
   for (let p = 0; p < pieces; p++) if (!reachable[p]) unreached++;
   const roadsOut = [];
+  farthest = 0; // from here: the farthest point of what is kept
   roads.forEach((r, ri) => {
     const pc = piece[r.u];
     if (!reachable[pc]) { unreachedKm += r.length / 1000; return; }
@@ -329,22 +330,22 @@ export function buildDeeps(layout, spec, octave, ctx) {
     for (let k = 0; k + 1 < stops.length; k++) {
       const [s0, n0, P0] = stops[k], [s1, n1, P1] = stops[k + 1], len = (s1 - s0) * r.length;
       if (len <= 1e-9) continue;
-      keep.push({ in: far(d, [n0, n1, len]) <= access + 1e-9, a: P0, b: P1, len });
+      const f = far(d, [n0, n1, len]);
+      keep.push({ in: f <= access + 1e-9, f, a: P0, b: P1, len });
     }
     // a road kept whole stays one segment; a trimmed one keeps its reachable stretches of 20 m or more
-    if (keep.every((x) => x.in)) { roadsOut.push({ a: r.a, b: r.b, length: r.length, piece: pc }); return; }
+    if (keep.every((x) => x.in)) { for (const x of keep) farthest = Math.max(farthest, x.f); roadsOut.push({ a: r.a, b: r.b, length: r.length, piece: pc }); return; }
     let run = null;
     const flush = () => { if (run && run.len >= D.minSegment) roadsOut.push({ a: run.a, b: run.b, length: run.len, piece: pc }); else if (run) unreachedKm += run.len / 1000; run = null; };
     for (const x of keep) {
       if (!x.in) { flush(); unreachedKm += x.len / 1000; continue; }
+      farthest = Math.max(farthest, x.f);
       run = run ? { a: run.a, b: x.b, len: run.len + x.len } : { a: x.a, b: x.b, len: x.len };
     }
     flush();
   });
-  farthest = 0;
   const shafts = [...chosen].sort((p, q) => p - q).map((si) => { const x = sites[si]; return { pos: x.pos, axis: x.axis, top: 0, bottom, edge: x.edge, size: D.shaft }; });
-  // the farthest point of what is kept, along the deeps, from a shaft
-  edges.forEach((e) => { if (!reachable[piece[e[0]]]) return; const f = far(d, e); if (f <= access + 1e-9 && f > farthest) farthest = f; });
+
   return {
     ...base, depth: top, top, bottom, roads: roadsOut, shafts, pieces: new Set(roadsOut.map((r) => r.piece)).size, km: roadsOut.reduce((s0, r) => s0 + r.length, 0) / 1000, farthestM: farthest,
     skipped: { short: base.skipped.short, unreached, unreachedKm: Math.round(unreachedKm * 100) / 100 },
@@ -369,7 +370,7 @@ export function deepAccessCheck(dp) {
   const ok = dp.farthestM <= dp.access + 1e-9 && (dp.roads.length === 0 || dp.shafts.length > 0);
   return {
     id: 'deep-access', label: 'Access to the deeps',
-    value: `${dp.shafts.length} shaft${dp.shafts.length === 1 ? '' : 's'} for ${dp.km.toFixed(1)} km of deep road in ${dp.pieces} piece${dp.pieces === 1 ? '' : 's'}; farthest point ${dp.farthestM.toFixed(0)} m from one${dp.skipped.unreached ? `; ${dp.skipped.unreached} piece${dp.skipped.unreached === 1 ? '' : 's'} (${dp.skipped.unreachedKm.toFixed(1)} km) left out, out of reach of any shaft` : ''}`,
+    value: `${dp.shafts.length} shaft${dp.shafts.length === 1 ? '' : 's'} for ${dp.km.toFixed(1)} km of deep road in ${dp.pieces} piece${dp.pieces === 1 ? '' : 's'}; farthest point ${dp.farthestM.toFixed(0)} m from one${dp.skipped.unreachedKm > 0 ? `; ${dp.skipped.unreachedKm.toFixed(1)} km left out, out of reach of any shaft${dp.skipped.unreached ? ` (${dp.skipped.unreached} whole piece${dp.skipped.unreached === 1 ? '' : 's'})` : ''}` : ''}`,
     status: ok ? 'pass' : 'fail', basis: `Every point of the deeps within ${dp.access} m, along the deeps, of a shaft, and a shaft in every piece; shafts rise to streets without a metro tunnel, clear of every layer`,
   };
 }

@@ -31,7 +31,7 @@
   width, height, access, roads[{ a, b, length, piece }], shafts[{ pos, axis, top, bottom, edge, size }], pieces, km,
   farthestM, skipped, reason? }`; `stats.deeps`.
 - **Queries:** a `deepRoads` collection (length, piece, depth, middle), and "How deep are the deeps?" in `ask`.
-- **Tests** (`test/deeps.test.mjs`, 6):
+- **Tests** (`test/deeps.test.mjs`, 7):
   - Every road within a grid cell of a sign change of the 216 Hz field, and the total length within 10 % of a
     Cauchy–Crofton crossing count on a grid twice as fine (none of the engine's code).
   - 6 m below the deepest foundation and the metro's floor; `layer-clearance` with the deeps and shafts on four
@@ -41,6 +41,12 @@
   - The rule fails with the deeps raised 12 m, or with a shaft moved onto the centre line.
   - The refused plate; off is nothing; keys; the query.
 - The page test gains a town with catacombs and deeps, byte-identical in Chromium.
+- **Mutation pass** (9 mutants against `test/deeps.test.mjs`): 8 caught. The survivor finds shaft sites where a
+  deep road passes up to a whole street width beside the street (not half). It is equivalent: the shaft is still
+  placed inside the street and over the deep road, and the tests check both.
+- **Found by the mutation pass:** leaving out unreachable stretches had no test (no stock city needs it), and the
+  reach was measured only over what was kept, so a broken trim would still pass. The farthest point is now measured
+  over every stretch that is kept, and a test with a 60 m reach forces the trim (7 tests in all).
 
 ## 1.7.5 — the three gaps after 7c: water beside sewers, metro stations, long horizons (2026-12-04)
 
