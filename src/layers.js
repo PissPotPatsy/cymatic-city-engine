@@ -19,14 +19,17 @@ export const LAYER_RULES = {
     water: 0.3, power: 0.3, transmission: 0.3, // 12 in between other buried utilities (common practice)
     utilidor: 0.5,
     metro: 2,          // a gallery floor clears a tunnel crown by 2 m (Phase 7 decision 15)
+    station: 2,        // a station box keeps the metro's clearance
     foundation: 4.5,   // piles over a tunnel: TRANSIT.clearance (Singapore case histories 4.5–9 m)
     catacomb: 1,       // a gallery's crown 1 m below the deepest utility above it (decision 15)
   },
   duct: { power: { width: 0.6, height: 0.3 }, transmission: { width: 0.6, height: 0.3 } }, // direct-buried cable bank
-  waterOffset: 3,       // m from the centreline sewer (Ten States 8.6.1: 10 ft horizontal separation)
+  waterSewerApart: 3.05, // m edge to edge between a water main and the sewer beside it (Illinois 35 IAC 604.1440(a): 10 ft)
+  waterAboveSewer: 0.45, // m from a main's bottom down to a sewer's crown where a street is too narrow for 10 ft (18 in)
   powerVerge: 1.5,      // m in from the street's edge, on the side away from the water main
   transmissionVerge: 0.75,
-  junctionDegree: 3,    // a node where three or more streets meet
+  junctionDegree: 3,
+  stationConcourse: 6,  // m of concourse above the bore in a station box (the box runs from there to the bore's floor)    // a node where three or more streets meet
   // catacombs (decisions 15 and 16): galleries 2 m wide and 2.4 m high under the streets within `reach` metres
   // (along streets) of a seed, with an entrance within `egress` metres (along galleries) of every point
   catacomb: { width: 2, height: 2.4, reach: 150, egress: 250 },
@@ -38,10 +41,11 @@ export function foundationDepth(b) {
 }
 
 // Lateral position of a utility in a street of width w: metres to the right of the edge's own a → b.
-// `size` is the element's width.
-export function streetSlot(layer, w, size = 0) {
+// `size` is the element's width; for the water main, `sewer` is the width of the sewer on the centreline beside
+// it: the main sits 10 ft from it edge to edge, or as far as the street allows.
+export function streetSlot(layer, w, size = 0, sewer = 0) {
   const h = w / 2;
-  if (layer === 'water') return Math.max(0, Math.min(LAYER_RULES.waterOffset, h - size / 2));
+  if (layer === 'water') return Math.max(0, Math.min(LAYER_RULES.waterSewerApart + size / 2 + sewer / 2, h - size / 2));
   if (layer === 'power') return -Math.max(1, h - LAYER_RULES.powerVerge);
   if (layer === 'transmission') return -Math.max(1.75, h - LAYER_RULES.transmissionVerge);
   return 0; // sewer, utility tunnel, metro, catacomb: under the centreline
@@ -54,7 +58,7 @@ const CARRIED = new Set(['sewer', 'water', 'power', 'transmission']);
 export function layerRegistry(layout, infra, extra = []) {
   const layers = networkLayers(infra.graph, {
     pipes: infra.sewer.pipes, mains: infra.water.mains, feeders: infra.power.feeders, transmission: infra.power.transmission,
-    utilidors: infra.utilidors, tunnels: infra.transit.tunnels,
+    utilidors: infra.utilidors, tunnels: infra.transit.tunnels, stations: infra.transit.stations,
   });
   layers.push(foundationLayer(layout));
   for (const x of extra) layers.push(x);
@@ -62,26 +66,56 @@ export function layerRegistry(layout, infra, extra = []) {
 }
 
 // A street element of `layer` on an edge, from node a to node b, in its slot of the street's cross-section.
-export const streetElement = (graph, layer, edge, a, b, width, top, bottom) => ({ edge, a, b, offset: streetSlot(layer, graph.edges[edge].w, width), width, top, bottom });
+export const streetElement = (graph, layer, edge, a, b, width, top, bottom, sewer = 0) => ({ edge, a, b, offset: streetSlot(layer, graph.edges[edge].w, width, sewer), width, top, bottom });
 const layerOf = (name, elements, kind = 'street') => ({ name, kind, clearance: LAYER_RULES.clearance[name], elements });
 
 // The network layers from whichever networks are given (the builder asks before all of them exist). Utilities on a
 // street with a utility tunnel are carried in it and are not listed.
-export function networkLayers(graph, { pipes, mains, feeders, transmission, utilidors, tunnels }) {
+export function networkLayers(graph, { pipes, mains, feeders, transmission, utilidors, tunnels, stations, sewerSizes }) {
   const tunnelEdge = new Set((utilidors ?? []).map((u) => u.edge));
+  // the sewer on each street, for the water main's slot beside it
+  const sewerOn = sewerSizes ?? new Map((pipes ?? []).map((p) => [p.edge, p.diameter]));
   const free = (list) => (list ?? []).filter((x) => !tunnelEdge.has(x.edge));
   const level = (d, h) => [[d, d], [d + h, d + h]];
   const out = [];
   if (pipes) out.push(layerOf('sewer', free(pipes).map((p) => streetElement(graph, 'sewer', p.edge, p.up, p.down, p.diameter, [p.upDepth, p.downDepth], [p.upDepth + p.diameter, p.downDepth + p.diameter]))));
-  if (mains) out.push(layerOf('water', free(mains).map((m) => streetElement(graph, 'water', m.edge, m.a, m.b, (m.barrels ?? 1) * m.diameter, ...level(m.depth, m.diameter)))));
+  if (mains) out.push(layerOf('water', free(mains).map((m) => streetElement(graph, 'water', m.edge, m.a, m.b, (m.barrels ?? 1) * m.diameter, ...level(m.depth, m.diameter), sewerOn.get(m.edge) ?? 0))));
   const duct = (name) => (f) => streetElement(graph, name, f.edge, f.a, f.b, LAYER_RULES.duct[name].width, ...level(f.depth, LAYER_RULES.duct[name].height));
   if (feeders) out.push(layerOf('power', free(feeders).map(duct('power'))));
   if (transmission) out.push(layerOf('transmission', free(transmission).map(duct('transmission'))));
   if (utilidors) out.push(layerOf('utilidor', utilidors.map((u) => streetElement(graph, 'utilidor', u.edge, u.a, u.b, u.width, ...level(u.depth, u.height)))));
   if (tunnels) out.push(layerOf('metro', tunnels.map((t) => streetElement(graph, 'metro', t.edge, t.a, t.b, t.diameter, ...level(t.depth - t.diameter / 2, t.diameter)))));
+  if (stations) out.push(layerOf('station', stations.map((s, i) => (s.box ? { station: i, pos: s.box.center ?? s.pos, axis: s.box.axis, length: s.box.length, width: s.box.width, top: s.box.top, bottom: s.box.bottom } : null)).filter(Boolean), 'box'));
   return out;
 }
 export const foundationLayer = (layout) => layerOf('foundation', layout.buildings.map((b, i) => ({ building: i, top: 0, bottom: foundationDepth(b) })), 'footprint');
+
+// Water mains and sewers in one street (Illinois 35 IAC 604.1440(a), from the Ten States rules): 10 ft apart edge to
+// edge, or, where the street is too narrow, the main's bottom 18 in above the sewer's crown. Per street that has
+// both: { edge, apart (m, edge to edge), below (m, main bottom to the sewer's shallower crown), ok, how }.
+export function waterSewerPairs(graph, pipes, mains, carried = () => false) {
+  const pipeOn = new Map(pipes.map((p) => [p.edge, p]));
+  const out = [];
+  for (const m of mains) {
+    const p = pipeOn.get(m.edge);
+    if (!p || carried(graph.edges[m.edge])) continue;
+    const wd = (m.barrels ?? 1) * m.diameter, off = streetSlot('water', graph.edges[m.edge].w, wd, p.diameter);
+    const apart = off - wd / 2 - p.diameter / 2, below = Math.min(p.upDepth, p.downDepth) - (m.depth + m.diameter);
+    const far = apart >= LAYER_RULES.waterSewerApart - 1e-9, under = below >= LAYER_RULES.waterAboveSewer - 1e-9;
+    out.push({ edge: m.edge, apart, below, ok: far || under, how: far ? 'apart' : under ? 'below' : 'short' });
+  }
+  return out;
+}
+export function separationCheck(pairs) {
+  const n = pairs.length, apart = pairs.filter((x) => x.how === 'apart').length, below = pairs.filter((x) => x.how === 'below').length, short = n - apart - below;
+  const fmt = (x) => x.toLocaleString('en-US');
+  return {
+    id: 'water-sewer-separation', label: 'Water mains clear of sewers',
+    value: `${fmt(n)} streets with both: ${fmt(apart)} 10 ft apart, ${fmt(below)} closer with the sewer 18 in below the main${short ? `, ${fmt(short)} short of both` : ''}`,
+    status: short ? 'fail' : 'pass',
+    basis: 'A water main 10 ft (3.05 m) from a sewer edge to edge, or where the street is too narrow its bottom 18 in (0.45 m) above the sewer crown (Illinois 35 IAC 604.1440, from the Ten States rules)',
+  };
+}
 
 // ---------------------------------------------------------------- plan geometry
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add3 = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -128,6 +162,10 @@ export function planShapes(layout, graph, layers) {
   const plan = (P) => (sphere ? P : [P[0], 0, P[2]]);
   const upAt = (P) => (sphere ? unit(P) : [0, 1, 0]);
   return layers.map((L) => L.elements.map((el) => {
+    if (L.kind === 'box') { // { pos, axis, length, width }: a box along `axis`
+      const up = upAt(el.pos), f = unit(sub(el.axis, scale(up, dot(el.axis, up))));
+      return { box: { C: plan(el.pos), f, r: unit(cross(f, up)), hf: el.length / 2, hr: el.width / 2 } };
+    }
     if (L.kind === 'footprint') {
       const b = layout.buildings[el.building], up = upAt(b.pos), f = unit(sub(b.fwd, scale(up, dot(b.fwd, up))));
       return { box: { C: plan(b.pos), f, r: unit(cross(f, up)), hf: b.w / 2, hr: b.d / 2 } }; // w along fwd, d along its right
@@ -154,7 +192,8 @@ export const bandGap = ([t1, b1], [t2, b2]) => Math.max(t2 - b1, t1 - b2);
 // grid cells as integers: plates span a few kilometres, so ±1024 cells of 60 m on each axis is ample
 const CELLS = 2048, HALF = 1024;
 const cellKey = (x, y, z) => ((x + HALF) * CELLS + (y + HALF)) * CELLS + (z + HALF);
-export function overlaps(layout, graph, layers, visit) {
+// `focus` (optional): only pairs that involve one of these layers are visited.
+export function overlaps(layout, graph, layers, visit, focus = null) {
   const shapes = planShapes(layout, graph, layers);
   const cell = 60, grid = new Map(), K = 4194304;
   const boundsOf = (s) => {
@@ -162,23 +201,28 @@ export function overlaps(layout, graph, layers, visit) {
     const h = s.half;
     return [[Math.min(s.P[0], s.Q[0]) - h, Math.min(s.P[1], s.Q[1]) - h, Math.min(s.P[2], s.Q[2]) - h], [Math.max(s.P[0], s.Q[0]) + h, Math.max(s.P[1], s.Q[1]) + h, Math.max(s.P[2], s.Q[2]) + h]];
   };
-  // each element's cell range; a pair is visited once, in the first cell both cover (no set of pairs seen)
-  const range = new Map();
-  shapes.forEach((list, li) => list.forEach((s, ei) => {
+  // each element's cell range; a pair is visited once, in the first cell both cover (no set of pairs seen). With a
+  // focus, the focus layers are indexed first and the rest only in the cells those already cover.
+  const range = new Map(), inFocus = (li) => !focus || focus.has(li);
+  const order = [...layers.keys()].sort((a, b) => (inFocus(b) ? 1 : 0) - (inFocus(a) ? 1 : 0) || a - b);
+  for (const li of order) shapes[li].forEach((s, ei) => {
     const [lo, hi] = boundsOf(s), r = [Math.floor(lo[0] / cell), Math.floor(lo[1] / cell), Math.floor(lo[2] / cell), Math.floor(hi[0] / cell), Math.floor(hi[1] / cell), Math.floor(hi[2] / cell), lo, hi];
     range.set(li * K + ei, r);
     for (let x = r[0]; x <= r[3]; x++) for (let y = r[1]; y <= r[4]; y++) for (let z = r[2]; z <= r[5]; z++) {
-      const k = cellKey(x, y, z); (grid.get(k) ?? grid.set(k, []).get(k)).push(li * K + ei);
+      const k = cellKey(x, y, z), list = grid.get(k);
+      if (list) list.push(li * K + ei); else if (inFocus(li)) grid.set(k, [li * K + ei]);
     }
-  }));
+  });
   const junction = (n) => graph.nodes[n].deg >= LAYER_RULES.junctionDegree;
-  const enters = (a, b) => (a === 'utilidor' && CARRIED.has(b)) || (b === 'utilidor' && CARRIED.has(a));
+  // a utility that meets a utility tunnel enters it; a station is its own line's box
+  const enters = (a, b) => (a === 'utilidor' && CARRIED.has(b)) || (b === 'utilidor' && CARRIED.has(a)) || (a === 'metro' && b === 'station') || (a === 'station' && b === 'metro');
   for (const k of [...grid.keys()].sort((a, b) => a - b)) { // order never depends on insertion
     const list = grid.get(k), cz = (k % CELLS) - HALF, cy = (Math.floor(k / CELLS) % CELLS) - HALF, cx = Math.floor(k / (CELLS * CELLS)) - HALF;
     for (let x = 0; x < list.length; x++) for (let y = x + 1; y < list.length; y++) {
       const i = Math.min(list[x], list[y]), j = Math.max(list[x], list[y]);
       const li = Math.floor(i / K), lj = Math.floor(j / K);
       if (li === lj) continue; // a network meets itself at its own joints
+      if (!inFocus(li) && !inFocus(lj)) continue;
       const ra = range.get(i), rb = range.get(j);
       if (cx !== Math.max(ra[0], rb[0]) || cy !== Math.max(ra[1], rb[1]) || cz !== Math.max(ra[2], rb[2])) continue; // not their first shared cell
       const [la, ha] = [ra[6], ra[7]], [lb, hb] = [rb[6], rb[7]];
@@ -186,7 +230,11 @@ export function overlaps(layout, graph, layers, visit) {
       const LA = layers[li], LB = layers[lj];
       if (enters(LA.name, LB.name)) continue;
       const ei = i - li * K, ej = j - lj * K, A = LA.elements[ei], B = LB.elements[ej], sA = shapes[li][ei], sB = shapes[lj][ej];
-      if (sA.box && sB.box) continue;
+      if (sA.box && sB.box) {
+        if (LA.kind === 'footprint' && LB.kind === 'footprint') continue;
+        if (boxesMeet(sA.box, sB.box)) visit(li, ei, lj, ej, [[0, 0]], { boxes: true });
+        continue;
+      }
       if (!sA.box && !sB.box) {
         const streets = LA.kind === 'street' && LB.kind === 'street';
         // streets that meet at a node: junctions are visited node by node below; round a bend each keeps its slot
@@ -199,25 +247,49 @@ export function overlaps(layout, graph, layers, visit) {
         const boxFirst = !!sA.box, S = boxFirst ? sB : sA, Bx = boxFirst ? sA : sB;
         const [d, u] = segBox(S.P, S.Q, Bx.box);
         if (d >= S.half - 1e-9) continue;
-        visit(li, ei, lj, ej, [boxFirst ? [0, u] : [u, 0]], { building: (boxFirst ? A : B).building });
+        // the box is level and the segment's band linear along it: compare at both ends of the stretch under the box
+        const reachOf = (x) => segBox(pointOn(S, x), pointOn(S, x), Bx.box)[0];
+        const edgeOf = (out, inn) => { for (let k = 0; k < 40; k++) { const m = (out + inn) / 2; if (reachOf(m) < S.half) inn = m; else out = m; } return inn; };
+        const u0 = reachOf(0) < S.half ? 0 : edgeOf(0, u), u1 = reachOf(1) < S.half ? 1 : edgeOf(1, u);
+        const where = (boxFirst ? A : B).building != null ? { building: (boxFirst ? A : B).building } : { box: boxFirst ? ei : ej };
+        visit(li, ei, lj, ej, [u0, u, u1].map((x) => (boxFirst ? [0, x] : [x, 0])), where);
       }
     }
   }
   // where streets meet, every street layer crosses every other: each pair of elements on different streets that
   // end at the same junction node, compared at that node (node order, then element order)
   const at = new Map();
-  layers.forEach((Ly, li) => { if (Ly.kind !== 'street') return; Ly.elements.forEach((el, ei) => { for (const n of el.a === el.b ? [el.a] : [el.a, el.b]) (at.get(n) ?? at.set(n, []).get(n)).push([li, ei]); }); });
+  for (const li of order) {
+    const Ly = layers[li]; if (Ly.kind !== 'street') continue;
+    Ly.elements.forEach((el, ei) => {
+      for (const n of el.a === el.b ? [el.a] : [el.a, el.b]) {
+        if (!junction(n)) continue;
+        const list = at.get(n);
+        if (list) list.push([li, ei]); else if (inFocus(li)) at.set(n, [[li, ei]]);
+      }
+    });
+  }
   for (const n of [...at.keys()].sort((a, b) => a - b)) {
-    if (!junction(n)) continue;
-    const list = at.get(n);
+    const list = at.get(n).sort((x, y) => x[0] - y[0] || x[1] - y[1]);
     for (let x = 0; x < list.length; x++) for (let y = x + 1; y < list.length; y++) {
       const [li, ei] = list[x], [lj, ej] = list[y];
-      if (li === lj) continue;
+      if (li === lj || (!inFocus(li) && !inFocus(lj))) continue;
       const LA = layers[li], LB = layers[lj], A = LA.elements[ei], B = LB.elements[ej];
       if (A.edge === B.edge || enters(LA.name, LB.name)) continue;
       visit(li, ei, lj, ej, [[n === A.a ? 0 : 1, n === B.a ? 0 : 1]], { node: n });
     }
   }
+}
+
+const pointOn = (S, x) => add3(S.P, scale(sub(S.Q, S.P), x));
+// Do two boxes in the plan overlap? Separating axes: each box's two axes.
+function boxesMeet(A, B) {
+  for (const ax of [A.f, A.r, B.f, B.r]) {
+    const c = dot(sub(B.C, A.C), ax);
+    const ra = A.hf * Math.abs(dot(A.f, ax)) + A.hr * Math.abs(dot(A.r, ax)), rb = B.hf * Math.abs(dot(B.f, ax)) + B.hr * Math.abs(dot(B.r, ax));
+    if (Math.abs(c) >= ra + rb - 1e-9) return false;
+  }
+  return true;
 }
 
 // Where two segments overlap in plan (within the sum of their half-widths), the fractions at which their bands
@@ -277,7 +349,7 @@ export function crownNeeds(layout, graph, layers, target) {
       else if (where.node !== undefined) need[ti][1] = Math.max(need[ti][1], req);
       else { need[ti][0] = Math.max(need[ti][0], req); need[ti][1] = Math.max(need[ti][1], req); }
     }
-  });
+  }, new Set([target]));
   return need;
 }
 

@@ -56,14 +56,17 @@ export function buildCatacombs(layout, spec, ctx) {
   });
   // the metro below: a gallery whose floor does not clear a tunnel crown it meets by the larger clearance is left out
   const out = new Uint8Array(els.length);
-  if (ctx.metro && ctx.metro.elements.length) {
-    const lay = [target, ctx.metro], need = Math.max(target.clearance, ctx.metro.clearance);
+  // (the tunnels and the station boxes)
+  for (const M of [ctx.metro, ctx.station]) {
+    if (!M || !M.elements.length) continue;
+    const lay = [target, M], need = Math.max(target.clearance, M.clearance);
     overlaps(layout, graph, lay, (li, ei, lj, ej, at) => {
+      if (li !== 0 && lj !== 0) return;
       const [k, m, flip] = li === 0 ? [ei, ej, false] : [ej, ei, true];
-      const T = ctx.metro.elements[m];
+      const T = M.elements[m];
       for (const pair of at) {
         const v = flip ? pair[0] : pair[1];
-        const crownM = T.top[0] + (T.top[1] - T.top[0]) * v;
+        const crownM = Array.isArray(T.top) ? T.top[0] + (T.top[1] - T.top[0]) * v : T.top;
         if (crownM - els[k].bottom[0] < need - 1e-6) out[k] = 1;
       }
     });

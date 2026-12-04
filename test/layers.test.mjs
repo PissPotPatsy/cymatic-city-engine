@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateCity, toJSON } from '../src/cymatic-engine.js';
 import { buildInfrastructure, WATER, TRANSIT, UTILIDOR, dijkstra } from '../src/infrastructure.js';
-import { LAYER_RULES, layerRegistry, layerClearance, foundationDepth, streetSlot, networkLayers, foundationLayer } from '../src/layers.js';
+import { LAYER_RULES, layerRegistry, layerClearance, foundationDepth, streetSlot, networkLayers, foundationLayer, waterSewerPairs, separationCheck } from '../src/layers.js';
 import { buildCatacombs, catacombLayer, egressCheck } from '../src/underworld.js';
 
 const CAT = { underworld: { catacombs: true } };
@@ -24,6 +24,10 @@ function bruteForce(L, I, layers) {
   const G = I.graph, sphere = L.meta.plate === 'sphere';
   assert.ok(!sphere, 'the brute force works in the plane');
   const rects = layers.map((Ly) => Ly.elements.map((el) => {
+    if (Ly.kind === 'box') { // a station box: centre, axis, length along it, width across
+      const f = [el.axis[0], el.axis[2]], fl = Math.sqrt(f[0] * f[0] + f[1] * f[1]), u = [f[0] / fl, f[1] / fl];
+      return { c: [el.pos[0], el.pos[2]], u, v: [-u[1], u[0]], hu: el.length / 2, hv: el.width / 2, t0: 0, flat: [el.top, el.bottom] };
+    }
     if (Ly.kind === 'footprint') {
       const b = L.buildings[el.building], f = [b.fwd[0], b.fwd[2]], fl = Math.sqrt(f[0] * f[0] + f[1] * f[1]), u = [f[0] / fl, f[1] / fl];
       return { c: [b.pos[0], b.pos[2]], u, v: [-u[1], u[0]], hu: b.w / 2, hv: b.d / 2, t0: 0, flat: [el.top, el.bottom] };
@@ -53,6 +57,7 @@ function bruteForce(L, I, layers) {
       const LA = layers[li], LB = layers[lj];
       if (LA.kind === 'footprint' && LB.kind === 'footprint') continue;
       if ((LA.name === 'utilidor' && carried.has(LB.name)) || (LB.name === 'utilidor' && carried.has(LA.name))) continue;
+      if ([LA.name, LB.name].sort().join() === 'metro,station') continue; // a station is its own line's box
       const need = Math.max(LA.clearance, LB.clearance);
       const A = LA.elements[ei], B = LB.elements[ej];
       if (A.edge != null && B.edge != null && A.edge !== B.edge) {
@@ -145,7 +150,7 @@ test('sewers pass under the mains and cables they cross; the street section keep
   }
   assert.ok(junctions > 1000);
   // slots: the water main is 3 m from the centreline sewer wherever the street is wide enough
-  for (const e of G.edges) if (e.w / 2 >= 3 + 0.75) assert.equal(streetSlot('water', e.w, 1.5), 3);
+  for (const e of G.edges) if (e.w / 2 >= 3.05 + 1.5 + 0.6) assert.equal(streetSlot('water', e.w, 1.5, 0.6), 3.05 + 0.75 + 0.3, 'the main 10 ft from the sewer, edge to edge');
   assert.ok(streetSlot('power', 14, 0.6) < 0 && streetSlot('transmission', 14, 0.6) < streetSlot('power', 14, 0.6));
   // the old 26 lift stations become more, never fewer: deeper starts reach the 8 m limit sooner
   assert.ok(I.stats.liftStations >= 26, `${I.stats.liftStations}`);
@@ -233,7 +238,7 @@ test('off is nothing: no underworld gives the same networks and no layers; {} an
   // with catacombs, the networks above are the same ones
   const withC = built({ frequency: 300, preset: 'town', magic: CAT }).I;
   for (const k of ['sewer', 'water', 'power', 'transit', 'utilidors']) assert.equal(JSON.stringify(withC[k]), JSON.stringify(plain.I[k]), k);
-  assert.deepEqual(withC.layers.map((x) => x.name), ['sewer', 'water', 'power', 'transmission', 'utilidor', 'foundation', 'metro', 'catacomb']);
+  assert.deepEqual(withC.layers.map((x) => x.name), ['sewer', 'water', 'power', 'transmission', 'utilidor', 'foundation', 'metro', 'station', 'catacomb']);
 });
 
 test('refusals: the deeps wait for 7d; unknown layers and keys and bad distances are named', () => {
@@ -248,4 +253,59 @@ test('refusals: the deeps wait for 7d; unknown layers and keys and bad distances
   assert.deepEqual(L.meta.magic.underworld, { catacombs: { reach: 300, egress: 400 } });
   assert.equal(foundationDepth({ h: 100 }), 12);
   assert.ok(LAYER_RULES.clearance.foundation === TRANSIT.clearance, 'the foundation clearance is the metro rule\'s');
+});
+
+// ---------------------------------------------------------------- the gaps closed in 1.7.5
+test('water mains and sewers: 10 ft apart edge to edge, or the sewer 18 in below the main where the street is narrow', () => {
+  for (const p of [{ frequency: 300, preset: 'town' }, { frequency: 432 }, { frequency: 432, preset: 'alien' }, { frequency: 432, terrain: 'relief' }]) {
+    const { L, I } = built(p), G = I.graph;
+    assert.equal(check(I, 'water-sewer-separation').status, 'pass', JSON.stringify(p));
+    // independently, from the registry's own geometry: the water element's slot and the sewer on the centreline
+    const reg = layerRegistry(L, I), W = reg.find((x) => x.name === 'water'), S = reg.find((x) => x.name === 'sewer');
+    const sewerOn = new Map(S.elements.map((e) => [e.edge, e]));
+    let streets = 0, narrow = 0;
+    for (const w of W.elements) {
+      const sw = sewerOn.get(w.edge); if (!sw) continue;
+      streets++;
+      const apart = Math.abs(w.offset - sw.offset) - w.width / 2 - sw.width / 2;
+      if (apart >= 3.05 - 1e-6) continue;
+      narrow++;
+      const mainBottom = w.bottom[0];
+      assert.ok(Math.min(sw.top[0], sw.top[1]) >= mainBottom + 0.45 - 1e-6, `${JSON.stringify(p)} street ${w.edge}: ${apart.toFixed(2)} m apart and the sewer ${(Math.min(...sw.top) - mainBottom).toFixed(2)} m under the main`);
+    }
+    assert.ok(streets > 1000 && narrow < streets / 100, `${streets} streets, ${narrow} narrow`);
+  }
+  // the rule can fail: a narrow street's sewer raised to the main's depth
+  const { L, I } = built({ frequency: 300, preset: 'town' });
+  const pairs = waterSewerPairs(I.graph, I.sewer.pipes, I.water.mains);
+  const narrowEdge = pairs.find((x) => x.how === 'below')?.edge;
+  assert.ok(narrowEdge != null, 'the town has a narrow street');
+  const raised = I.sewer.pipes.map((p) => (p.edge === narrowEdge ? { ...p, upDepth: 1.5, downDepth: 1.5 } : p));
+  assert.equal(separationCheck(waterSewerPairs(I.graph, raised, I.water.mains)).status, 'fail');
+});
+
+test('metro stations are boxes in the registry, along their line, slid clear of foundations; the rule sees them', () => {
+  for (const p of [{ frequency: 432 }, { frequency: 540, plate: 'square' }, { frequency: 432, preset: 'megastructure' }]) {
+    const { L, I } = built(p), G = I.graph, reg = layerRegistry(L, I), st = reg.find((x) => x.name === 'station');
+    assert.equal(st.elements.length, I.transit.stations.length, 'one box per station');
+    for (const [i, s] of I.transit.stations.entries()) {
+      const b = s.box;
+      assert.ok(Math.abs(b.offset) <= 60 + 1e-9 && Math.abs(b.top - (I.transit.depth - 3.15 - 6)) < 1e-9 && Math.abs(b.bottom - (I.transit.depth + 3.15)) < 1e-9, `station ${i}`);
+      // the axis runs along a tunnel at the station's node
+      const t = I.transit.tunnels.find((x) => x.a === s.node || x.b === s.node), o = G.nodes[t.a === s.node ? t.b : t.a].pos, P = G.nodes[s.node].pos;
+      const v = [o[0] - P[0], o[2] - P[2]], l = Math.hypot(...v), cos = Math.abs((v[0] * b.axis[0] + v[1] * b.axis[2]) / l);
+      assert.ok(cos > 0.7, `station ${i}'s box lies along its line (cos ${cos.toFixed(2)})`);
+    }
+    const r = layerClearance(L, G, reg);
+    assert.equal(r.conflictCount, 0, `${JSON.stringify(p)}: ${JSON.stringify(r.worst)}`);
+  }
+  // the square city's first station stands by a 425 m tower: centred on its node, its box would reach under the
+  // tower's piles; slid along the line it clears them, and the metro keeps a shallow depth
+  const { L, I } = built({ frequency: 540, plate: 'square' }), reg = layerRegistry(L, I);
+  assert.ok(I.transit.depth < 25, `metro at ${I.transit.depth} m`);
+  const moved = I.transit.stations.findIndex((s) => s.box.offset !== 0);
+  assert.ok(moved >= 0, 'some station box is slid along its line');
+  const centred = reg.map((Ly) => (Ly.name === 'station' ? { ...Ly, elements: Ly.elements.map((e, i) => (i === moved ? { ...e, pos: I.transit.stations[moved].pos } : e)) } : Ly));
+  const rc = layerClearance(L, I.graph, centred);
+  assert.ok(rc.byPair['foundation/station']?.conflicts > 0, `centred on its node, the box meets a foundation: ${JSON.stringify(rc.byPair)}`);
 });
