@@ -70,12 +70,20 @@ Wherever two layers share plan position, the vertical gap between them must be a
 clearances (spec decision 14). The rule rests on the street model:
 
 - **Along a street,** each utility keeps its slot. Elements share position only where their strips overlap.
-- **Round a bend** (a node where two edges meet), each keeps its slot too, so nothing is compared there.
-- **Where streets meet** (three or more edges), every utility crosses every other, and their bands are compared
-  at the junction.
-- **Elsewhere,** two elements share position where their strips overlap. They are compared at both ends of the
-  overlap, at the closest approach, and where one's projection reaches the end of the other. Both bands are
-  linear along their elements, so the least gap is at one of those places.
+- **Wherever strips overlap,** on one street or two, the elements are compared at both ends of the overlap, at the
+  closest approach, where one's projection reaches the end of the other, and where one band passes through the
+  other between those places (the gap is the larger of two linear functions, so it can be least there).
+- **Where streets meet** (three or more edges), every utility also crosses every other, and their bands are
+  compared at the junction.
+- **Two streets that meet are not exempt (1.7.9).** Before, their elements were compared only at the junction node,
+  and not at all round a bend. But the slots are offset, so another street's main crosses this street's sewer
+  3–5 m from the node, where a sloping sewer is shallower than at the node; and round a bend one street's strip
+  lies over the next street's. The independent review found sewers running through mains in every stock city that
+  way (51 in the default city, worst by 0.32 m). Sewers now take every such crossing as a point along the pipe, and
+  start deep enough that the falling crown clears each one.
+- **Lift stations (1.7.9)** have wet wells in the registry: 3 m square, from the street to the incoming invert plus a
+  1.5 m sump (typical package stations: 2.4–3.6 m wells). A well sits at its node or slides along one of its own
+  pipes, in 1.5 m steps up to 30 m, to the first place clear of the shallow layers. Every stock city finds one.
 - **A utility that meets a utility tunnel enters it.** The tunnel carries it, so that is a connection, not a
   crossing. On a street with a utility tunnel, the utilities are carried in it and are not listed separately.
 - **Metro stations (1.7.5)** are boxes, 120 × 20 m along the line through their node, from a 6 m concourse above the
