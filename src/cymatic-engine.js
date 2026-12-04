@@ -8,7 +8,7 @@ import { DM } from './detmath.js';
 import { resolveLey, findNexuses } from './ley.js';
 import { LAYER_RULES } from './layers.js';
 
-export const ENGINE_VERSION = '1.7.8';
+export const ENGINE_VERSION = '1.7.9';
 const TAU = Math.PI * 2;
 const G0 = 9.80665;
 

@@ -134,6 +134,12 @@ test('the rule at its margins: the larger clearance, a band passing through anot
   const pipe = { name: 'deep', kind: 'segment', clearance: 0.3, elements: [{ from: [36.6, 0, 27], to: [36.6, 0, 33], width: 0.2, top: 1, bottom: 2 }] };
   const corner = layerClearance(L, G, [well, pipe]);
   assert.equal(corner.conflictCount, 1, `a box met at its corner: ${JSON.stringify(corner)}`);
+  // a sloping segment under a level box: clear where it enters, 1 m short of the box's 2 m where it leaves
+  const box = { name: 'station', kind: 'box', clearance: LAYER_RULES.clearance.station, elements: [{ pos: [0, 0, 0], axis: [1, 0, 0], length: 20, width: 20, top: 0, bottom: 10 }] };
+  const slope = { name: 'deep', kind: 'segment', clearance: 0.3, elements: [{ from: [-30, 0, 0], to: [30, 0, 0], width: 1, top: [19, 7], bottom: [20, 8] }] };
+  const under = layerClearance(L, G, [box, slope]);
+  assert.equal(under.conflictCount, 1, `a sloping segment under a box: ${JSON.stringify(under)}`);
+  assert.ok(under.worst.gap > 0.5 && under.worst.gap < 1.1, JSON.stringify(under.worst));
 });
 
 test('the rule can fail: a raised gallery, galleries laid without the metro test, the old water cover, every utility on the centreline', () => {
