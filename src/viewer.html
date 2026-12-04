@@ -2015,11 +2015,13 @@ function setMagic(change) {
 $("magic-ley").addEventListener("change", (e) => setMagic((m) => { if (e.target.checked) m.ley = true; else delete m.ley; }));
 for (const [id, k] of [["magic-catacombs", "catacombs"], ["magic-deeps", "deeps"]]) $(id).addEventListener("change", (e) => setMagic((m) => { m.underworld ??= {}; if (e.target.checked) m.underworld[k] = true; else delete m.underworld[k]; if (!Object.keys(m.underworld).length) delete m.underworld; }));
 const wardValues = () => { const o = {}; for (const [id, k] of [["ward-gravity", "gravity"], ["ward-strength", "strength"], ["ward-pressure", "pressure"], ["ward-height", "height"]]) { const v = parseFloat($(id).value); if (Number.isFinite(v) && v !== 1) o[k] = v; } return o; };
-$("ward-district").addEventListener("click", () => { const d = pickedBuilding?.district; if (d == null || d < 0) return; setMagic((m) => { (m.wards ??= []).push({ where: { district: d }, ...wardValues() }); }); });
-$("ward-all").addEventListener("click", () => setMagic((m) => { (m.wards ??= []).push({ where: "all", ...wardValues() }); }));
+// a district holds one ward and "everything" stands alone (the engine refuses overlaps): a new ward replaces the
+// one it would overlap
+$("ward-district").addEventListener("click", () => { const d = pickedBuilding?.district; if (d == null || d < 0) return; setMagic((m) => { m.wards = (m.wards ?? []).filter((w) => w.where !== "all" && w.where?.district !== d); m.wards.push({ where: { district: d }, ...wardValues() }); }); });
+$("ward-all").addEventListener("click", () => setMagic((m) => { m.wards = [{ where: "all", ...wardValues() }]; }));
 
 // small debugging hook: window.cymatic.layout / camera / controls
-window.cymatic = { get layout() { return layout; }, get sim() { return sim; }, get flows() { return currentFlows; }, get people() { return peopleResult; }, camera, controls, invalidate, focusOn, profile: profileOf, applyProfile, showKeyframe, showImpact };
+window.cymatic = { get layout() { return layout; }, get sim() { return sim; }, get flows() { return currentFlows; }, get people() { return peopleResult; }, camera, controls, invalidate, focusOn, profile: profileOf, applyProfile, showKeyframe, showImpact, pickBuilding: (i) => { pickedBuilding = layout.buildings[i]; syncWardButtons(); } };
 applyTheme();
 syncMagicUI();
 regenerate(0);

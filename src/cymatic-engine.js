@@ -8,7 +8,7 @@ import { DM } from './detmath.js';
 import { resolveLey, findNexuses } from './ley.js';
 import { LAYER_RULES } from './layers.js';
 
-export const ENGINE_VERSION = '1.7.8';
+export const ENGINE_VERSION = '1.7.9';
 const TAU = Math.PI * 2;
 const G0 = 9.80665;
 
@@ -1660,7 +1660,10 @@ export function wardReport(statics, buildings, meta, world, steps = null, terrac
     const breaks = b.h > world.heightLimit + 1e-6
       || (slim != null && slim > world.slendernessLimit + 1e-6)
       || (arc && (steps ? steps[i] > world.terraceLimit + 1e-6 : !!terraceDependent?.(b)));
-    if (breaks) { w.dependent.buildings.push(i); w.dependent.residents += residents; }
+    // the ward holds it up when it breaks a world limit and stands within the ward's own limits; in fantasy a
+    // building can break both, and then it is not the ward that holds it
+    const stands = b.h <= w.heightLimit + 1e-6 && (slim == null || slim <= w.slendernessLimit + 1e-6) && !(arc && steps && steps[i] > w.terraceLimit + 1e-6);
+    if (breaks && stands) { w.dependent.buildings.push(i); w.dependent.residents += residents; }
   });
   for (const w of wards) { w.residents = Math.round(w.residents); w.dependent.residents = Math.round(w.dependent.residents); }
   const sum = (f) => wards.reduce((s, w) => s + f(w), 0);

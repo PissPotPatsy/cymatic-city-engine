@@ -1,5 +1,82 @@
 # Changelog
 
+## 1.7.9 — the Phase 7 independent review, and its fixes (2026-12-04)
+
+### Independent review of Phase 7 (f52218e..ba6fd13, 2026-12-04)
+
+A fresh session reviewed the whole phase (7a–7e, 1.7.0–1.7.8) against its spec and CLAUDE.md, and mutation-tested it
+(34 mutants). **Verdict: fail, on one blocking finding.** Wards, the ley, queries and exports conform; determinism
+holds; cities without magic keep their export bytes; glTF validates with 0 errors and 0 warnings on six magic
+cities; the ley's supply on the sphere matched an independent quadrature to 0.006 %.
+
+**F1, blocking: `layer-clearance` lied.** Where two streets' elements met at a node, the rule compared them only at
+the node (junctions) or not at all (bends), and the test's brute force copied that shortcut, so it agreed by
+construction. But the slots are offset: another street's main crosses this street's sewer a few metres from the
+node, where a sloping sewer is shallower than at the node, and round a bend one street's strip lies over the next
+street's. Measured on the real shapes: sewers ran through water mains in every stock city (51 places in the default
+city, worst by 0.32 m), and a gallery passed 0.09 m under a trunk sewer where 1 m is needed, while the check said
+"every one clear". Lift-station wells were not layers at all, and a gallery ran into one. **Fixed:**
+- Elements of two streets that meet are compared along their real overlap, like any other pair (junctions keep their
+  extra comparison at the node).
+- Sewers take each crossing as a point along the pipe (`crownPoints`) and start deep enough that the crown, falling
+  at least slope × length + rise, clears every point. That replaces the per-node crossing depth, which over-asked at
+  some nodes and missed crossings between them.
+- Lift stations have wet wells in the registry (`lift`: 3 m square, from the street to the incoming invert plus a
+  1.5 m sump). A well slides along one of its own pipes, in 1.5 m steps up to 30 m, to the first place clear of the
+  shallow layers; every stock city finds one. Sewers that start or end at the station enter it; the metro, catacombs
+  and deeps pass under it.
+- The brute force in `test/layers.test.mjs` is fully geometric now, and the rule must visit every pair it finds.
+- Measured after the fix: the reviewer's geometric script finds no pair short of its clearance in the default city,
+  the town, or the catacomb cities it used, and `layer-clearance` passes every stock city. Lift stations: default
+  city 45, alien 478 → 477, others unchanged; metro depths unchanged. Catacombs, default city with the ley: 44.6 km
+  (was 45.0), 42 entrances (was 36), 10 streets left out over the metro: galleries now meet the metro where two
+  streets meet as well.
+
+**F2: shafts stopped at the first stretch they could not help**, then trimmed deep road a shaft could have reached,
+and said it was "out of reach of any shaft". Now a stretch beyond `access` even with a shaft at every site is set
+aside first, and shafts go only where they bring a stretch within reach. Town at a 150 m reach: 6.11 km kept, 2.86 km
+left out before; 8.41 km and 0.56 km now. No stock city at the default 800 m changes.
+
+**F3: in fantasy, a ward "held up" buildings it did not hold.** With `enforce: false` buildings break the world's
+limits anyway, so a ward with only `height: 4` reported 1,250 dependents. A building now depends on its ward only when
+it breaks a world limit and stands within the ward's own limits.
+
+**F4: a band passing through another between the compared points was missed.** The gap is the larger of two linear
+functions, so its least value can lie between the compared points. The rule now also compares, between every two
+compared points, where the two functions are equal. (No builder made such a pair; the auditor had the hole.)
+
+**F5 and F6: tests that could not tell.** 11 mutants survived as real gaps. New tests: the larger of two clearances
+at the margin (0.40 m between a sewer and a main fails), a band crossing mid-street, a bend between two streets, the
+rule's pair set against the brute force, the separation check with one end raised, the deeps' farthest point against
+a separate search, the ley's N-1 with a plant, the ley's supply on the sphere, growth in a ward where the material
+limit binds, and in the page a profile with option objects (`ley: { flux }`, `catacombs: { reach }`, `deeps: { access }`)
+and a profile made by clicking the Magic panel (pick a building, ward its district twice, switch the ley on).
+
+**Nits, fixed:**
+- F7: catacomb entrances are placed incrementally (each new entrance lowers the distances it brings nearer):
+  reach 5,000 m builds its networks in 9.5 s, not 37 s.
+- Cost: comparing two streets that meet along their real overlap costs time. The 517 Hz square city's networks take
+  about 1.7 s (1.5 s before); the bisection at an overlap's ends stops at 30 steps, not 40 (2⁻³⁰ of a segment).
+- F8: a shaft no longer stands over nothing at a tiny reach: a short run a shaft opens into is kept, a shaft that
+  serves nothing is dropped, and a site on a road's end counts as opening into it.
+- F9: the conflict list sorts without `localeCompare`.
+- F10: the deeps on the sphere are recorded as a divergence in the spec; two MCP evaluation questions on the
+  catacombs and the deeps make five.
+- F11: entrance lines in glTF reach the deepest gallery floor at their node; "nothing falls" reads right for one
+  building and in fantasy; the ward painter replaces the ward a new one would overlap.
+- Not changed: the Ten States separation is still checked within one street; between streets, `layer-clearance`
+  keeps a sewer 0.45 m from any main it meets.
+
+**Mutation pass on the fixes:** of the reviewer's 11 real survivors, 10 now die (P1, the page turning
+`ley: { flux }` into `true`, among them) and one (L4,
+the projection breakpoints) is equivalent: the point it removes is the other element's own end, compared from that
+side. New mutants on the fixes, 17: 14 caught; 3 survive as equivalent (the guard on a stretch no site reaches, which
+cannot fire once those stretches are set aside, and the set-aside alone, which the guard and the pruning make up for;
+both together put the old behaviour back, and the deeps test catches that).
+
+**Golden hashes** in `test/time.test.mjs` re-recorded: the plans and growth histories are unchanged; the networks of
+each keyframe changed with the sewer depths (F1).
+
 ## 1.7.8 — Phase 7e, the page: magic in profiles, a Magic panel, the new layers on screen (2026-12-04)
 
 - **Profiles carry `magic`.** Until now the page dropped it: a pasted profile with wards, the ley or the

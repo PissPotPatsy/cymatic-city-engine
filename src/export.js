@@ -127,7 +127,8 @@ function networkSegments(layout) {
   ];
 }
 // The fantasy layers (Phase 7), each as [group, [[name, 'lines' | 'points', positions]]]: the ley at the ground,
-// catacomb galleries and deep roads at the middle of their bore, entrances and shafts as vertical lines.
+// catacomb galleries and deep roads at the middle of their bore, entrances (down to the deepest floor of the galleries
+// they open into) and shafts as vertical lines.
 // `ground(P)` puts a plan point on the ground (the relief sampler when there is one).
 function magicSegments(layout, ground) {
   const I = layout.infra, nodes = I.graph.nodes, out = [];
@@ -139,7 +140,7 @@ function magicSegments(layout, ground) {
   const c = I.underworld?.catacombs;
   if (c?.galleries.length) out.push(['catacombs', [
     ['catacomb_galleries', 'lines', c.galleries.map((g) => [underground(layout, nodes[g.a].pos, (g.crown + g.floor) / 2), underground(layout, nodes[g.b].pos, (g.crown + g.floor) / 2)])],
-    ['catacomb_entrances', 'lines', c.entrances.map((e) => { const g = c.galleries.find((x) => x.a === e.node || x.b === e.node); return [nodes[e.node].pos, underground(layout, nodes[e.node].pos, g ? g.floor : 0)]; })],
+    ['catacomb_entrances', 'lines', c.entrances.map((e) => { const floor = c.galleries.reduce((m, x) => (x.a === e.node || x.b === e.node ? Math.max(m, x.floor) : m), 0); return [nodes[e.node].pos, underground(layout, nodes[e.node].pos, floor)]; })],
   ]]);
   const d = I.underworld?.deeps;
   if (d && !d.reason && d.roads.length) {

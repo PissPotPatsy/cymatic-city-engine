@@ -190,26 +190,33 @@ they serve, as on terrain, and a ward too light for any tank is pumped as the wo
     and cable they cross; the networks are laid in the order water, power, sewers.
   - Megastructure corridors under terraces. Their utility tunnels go below the foundations, and the metro below
     the tunnels.
-- **The rule's street model.**
+- **The rule's street model** (as corrected in 1.7.9 after the independent review, finding F1).
   - Along a street, each layer keeps its slot.
-  - Round a bend (two edges), nothing is compared.
-  - At a junction (three or more edges), every utility crosses every other, compared at the node.
-  - Anywhere else, overlapping strips are compared at the overlap's ends, the closest approach and the
-    projection breakpoints, from both sides.
-  - A utility meeting a utility tunnel enters it.
+  - Wherever two elements' strips overlap in plan they are compared along the overlap: at its ends, the closest
+    approach, the projection breakpoints (from both sides), and wherever one band passes through the other between
+    those points. This holds for elements of two streets that meet, at a bend or a junction, as for any others.
+    Until 1.7.9 such pairs were compared only at the node (junctions) or not at all (bends), and the review measured
+    51 places in the default city where a sewer ran through another street's water main a few metres from the node.
+  - At a junction (three or more edges), every utility also crosses every other at the node.
+  - A utility meeting a utility tunnel enters it; a sewer that starts or ends at a lift station enters its well.
+  - **Lift stations** (1.7.9) are in the registry: a 3 m wet well from the street to the incoming invert plus a
+    1.5 m sump, at its node or slid along one of its own pipes to the first place clear of the shallow layers.
   - Metro stations are not in the registry: their boxes need an orientation the builder does not record.
 - **`infra.layers` is a summary** (name, kind, clearance, element count). The elements themselves come from
   `layerRegistry(layout, infra)` on demand, about 70,000 for the default city. It is built only when the
   underworld asks, as decision 20 requires. Measured on the stock cities, the rule costs 0.1–1 s; the crossing
   search the sewers now need is about the same, and runs for every city.
 - **Galleries.**
-  - The crown is 1 m below the deepest utility in its street's cross-section, as decision 15 says. Because of
-    the slots it is also below everything else the gallery shares position with: junction crossings, utility
-    tunnels, foundations. Gallery floors are level per street.
+  - The crown is 1 m below the deepest utility in its street's cross-section, as decision 15 says, and below
+    everything else the gallery shares position with by the larger clearance (`crownNeeds`), including the next
+    street's sewer round a bend and lift-station wells (since 1.7.9). Gallery floors are level per street.
   - Streets over water (bridges) carry no gallery and are counted with those left out over the metro.
   - Seeds fall back to each district's strongest building when there are no landmarks (the megastructure).
 - **Measured.** Default city: 45.0 km of galleries around 36 nexuses, 36 entrances, farthest point 160 m; 11.2 km
   around 14 landmarks. Megastructure: 3.7 km around 13 districts, one street (13 m) left out over the metro.
+  Since 1.7.9, when galleries are also compared with the metro where two streets meet: 44.6 km and 42 entrances
+  (farthest point 187 m) around the nexuses, with 10 streets left out over the metro; 10.8 km and 20
+  entrances around the landmarks; the megastructure unchanged.
   Relief with the ley: 30.1 km, 730 bridge streets left out, 79 entrances.
 
 **7d (1.7.6).**
@@ -227,6 +234,12 @@ they serve, as on terrain, and a ward too light for any tank is pumped as the wo
   megastructure 18.0 km, 66 m down, 20 shafts; sphere 73.9 km, 62 shafts; 300 Hz town 4.6 km, 6 shafts.
 - **Spec length check:** the deep roads come within 10 % of an independent Cauchy–Crofton estimate, which is about
   38 km for the default city.
+- **On the sphere too.** "Out of scope" below names underworld layers on the sphere beyond catacombs; the deeps
+  were built there anyway, because the octave below traces on the sphere like any plate. Recorded in 1.7.9 (review
+  F10). The clearance rule covers them; the tests' geometric brute force works in the plane and does not.
+- **Shaft placement (1.7.9, review F2 and F8).** A stretch that would be beyond `access` even with a shaft at every
+  site is left out first; shafts go only where they bring some stretch within reach, and a shaft that ends up
+  serving nothing is dropped. A run shorter than 20 m is kept when a shaft opens into it.
 
 ## The five calls (approved as recommended, 2026-11-22)
 
@@ -243,5 +256,6 @@ The stages above assume the recommended column. Changing one later changes only 
 ## Out of scope for Phase 7
 
 Combat, creatures or any agent in the underworld; ley effects on people or land value; wards that move with
-time (growth uses the wards it is given); underworld layers on the sphere beyond catacombs; and anything that
+time (growth uses the wards it is given); underworld layers on the sphere beyond catacombs (the deeps were built
+there anyway: see 7d's As built); and anything that
 makes a check pass by changing the check.

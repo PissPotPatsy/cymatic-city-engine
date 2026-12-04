@@ -86,19 +86,24 @@ export function buildCatacombs(layout, spec, ctx) {
   };
 }
 
-// Distances along the galleries from a set of entrances (Dijkstra on the gallery graph).
-export function galleryDistances(galleries, entranceNodes) {
+// Distances along the galleries from a set of entrances (Dijkstra on the gallery graph). With `d` (the distances
+// from other entrances) and `adj`, it lowers `d` in place to take in the new entrances, touching only what they
+// bring nearer: the same numbers as a search from every entrance at once.
+const galleryAdj = (galleries) => {
   const adj = new Map();
   const link = (u, v, w) => (adj.get(u) ?? adj.set(u, []).get(u)).push([v, w]);
   for (const g of galleries) { link(g.a, g.b, g.length); link(g.b, g.a, g.length); }
-  const d = new Map(), done = new Set();
+  return adj;
+};
+export function galleryDistances(galleries, entranceNodes, d = new Map(), adj = galleryAdj(galleries)) {
+  const done = new Set();
   const heap = [];
   const push = (k, n) => { heap.push([k, n]); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] < heap[i][0] || (heap[p][0] === heap[i][0] && heap[p][1] <= heap[i][1])) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
   const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; const less = (x, y) => heap[x][0] < heap[y][0] || (heap[x][0] === heap[y][0] && heap[x][1] < heap[y][1]); if (l < heap.length && less(l, m)) m = l; if (r < heap.length && less(r, m)) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
   for (const n of entranceNodes) if (adj.has(n)) { d.set(n, 0); push(0, n); }
   while (heap.length) {
     const [k, u] = pop();
-    if (done.has(u)) continue; done.add(u);
+    if (done.has(u) || k > d.get(u)) continue; done.add(u);
     for (const [v, w] of adj.get(u)) { const nk = k + w; if (!(d.get(v) <= nk)) { d.set(v, nk); push(nk, v); } }
   }
   return d;
@@ -117,8 +122,8 @@ function placeEntrances(graph, galleries, seeds, egress) {
   const nodes = new Set();
   const onGallery = new Set(); for (const g of galleries) { onGallery.add(g.a); onGallery.add(g.b); }
   for (const s of seeds) if (onGallery.has(s)) nodes.add(s);
+  const adj = galleryAdj(galleries), d = galleryDistances(galleries, [...nodes].sort((a, b) => a - b), new Map(), adj);
   for (let guard = 0; guard <= onGallery.size; guard++) {
-    const d = galleryDistances(galleries, [...nodes].sort((a, b) => a - b));
     let worst = null, wf = -1;
     for (const g of galleries) {
       const f = farthestPoint(g, d);
@@ -136,6 +141,7 @@ function placeEntrances(graph, galleries, seeds, egress) {
       n = da > db || (da === db && worst.a < worst.b) ? worst.a : worst.b;
     }
     nodes.add(n);
+    galleryDistances(galleries, [n], d, adj);
   }
   throw new Error('entrance placement did not converge');
 }
@@ -300,25 +306,41 @@ export function buildDeeps(layout, spec, octave, ctx) {
   };
   const far = (d, [u, w, l]) => { const a = d[u], b = d[w]; if (!Number.isFinite(a) && !Number.isFinite(b)) return Infinity; if (Math.abs(a - b) >= l) return Math.max(a, b); return (a + b + l) / 2; };
   const siteList = [...siteNode.entries()].sort((p, q) => p[0] - q[0]);
+  // a stretch that is beyond `access` even with a shaft at every site is out of reach of any shaft: the greedy
+  // leaves it alone (it is trimmed below), so shafts go only where they bring some stretch within reach
+  const dAll = dist(siteList.map(([, n]) => n));
+  // (a zero-length joint, where a site sits on a road's end, is no stretch of its own)
+  const hopeless = edges.map((e) => e[2] <= 1e-9 || !reachable[piece[e[0]]] || far(dAll, e) > access + 1e-9);
   let d = dist([]), farthest = 0;
   for (let guard = 0; guard <= siteList.length; guard++) {
     let worst = -1, wf = -1;
-    edges.forEach((e, k) => { if (!reachable[piece[e[0]]]) return; const f = far(d, e); if (f > wf + 1e-9) { wf = f; worst = k; } });
+    edges.forEach((e, k) => { if (hopeless[k]) return; const f = far(d, e); if (f > wf + 1e-9) { wf = f; worst = k; } });
     farthest = Math.max(0, wf);
     if (worst < 0 || wf <= access + 1e-9) break;
     const [u, w] = edges[worst], from = d[u] >= d[w] || !Number.isFinite(d[u]) ? u : w;
     const dd = dist([from]);
     let pick = null;
     for (const [si, n] of siteList) if (!chosen.has(si) && Number.isFinite(dd[n]) && (!pick || dd[n] < pick[1] - 1e-9)) pick = [si, dd[n]];
-    if (!pick) break; // no site left that helps: the check says so
+    if (!pick) { hopeless[worst] = true; continue; } // cannot happen while every site would reach it; kept as a guard
     chosen.add(pick[0]);
     d = dist([...chosen].map((si) => siteNode.get(si)));
+  }
+  // the greedy inches toward a far stretch, so an early shaft can end up serving nothing: in the order they were
+  // chosen, drop each shaft without which every stretch in reach stays in reach
+  const within = (dd) => edges.every((e, k) => hopeless[k] || far(dd, e) <= access + 1e-9);
+  if (within(d)) for (const si of [...chosen]) {
+    chosen.delete(si);
+    const dd = dist([...chosen].map((x) => siteNode.get(x)));
+    if (within(dd)) d = dd; else chosen.add(si);
   }
   // what no shaft can bring within `access` is left out and counted: whole pieces with no street to sink a shaft
   // from, and stretches too far along the deeps from every shaft there is
   let unreachedKm = 0, unreached = 0;
   for (let p = 0; p < pieces; p++) if (!reachable[p]) unreached++;
   const roadsOut = [];
+  // the vertices a shaft opens into: its site, and a road's end where the site sits on it (a zero-length joint)
+  const shaftNodes = new Set([...chosen].map((si) => siteNode.get(si)));
+  for (let grew = true; grew;) { grew = false; for (const [u, w, l] of edges) if (l <= 1e-9 && shaftNodes.has(u) !== shaftNodes.has(w)) { shaftNodes.add(u); shaftNodes.add(w); grew = true; } }
   farthest = 0; // from here: the farthest point of what is kept
   roads.forEach((r, ri) => {
     const pc = piece[r.u];
@@ -331,16 +353,17 @@ export function buildDeeps(layout, spec, octave, ctx) {
       const [s0, n0, P0] = stops[k], [s1, n1, P1] = stops[k + 1], len = (s1 - s0) * r.length;
       if (len <= 1e-9) continue;
       const f = far(d, [n0, n1, len]);
-      keep.push({ in: f <= access + 1e-9, f, a: P0, b: P1, len });
+      keep.push({ in: f <= access + 1e-9, f, a: P0, b: P1, len, shaft: shaftNodes.has(n0) || shaftNodes.has(n1) });
     }
     // a road kept whole stays one segment; a trimmed one keeps its reachable stretches of 20 m or more
     if (keep.every((x) => x.in)) { for (const x of keep) farthest = Math.max(farthest, x.f); roadsOut.push({ a: r.a, b: r.b, length: r.length, piece: pc }); return; }
     let run = null;
-    const flush = () => { if (run && run.len >= D.minSegment) roadsOut.push({ a: run.a, b: run.b, length: run.len, piece: pc }); else if (run) unreachedKm += run.len / 1000; run = null; };
+    // a run shorter than a segment is dropped, unless a shaft opens into it
+    const flush = () => { if (run && (run.len >= D.minSegment || run.shaft)) roadsOut.push({ a: run.a, b: run.b, length: run.len, piece: pc }); else if (run) unreachedKm += run.len / 1000; run = null; };
     for (const x of keep) {
       if (!x.in) { flush(); unreachedKm += x.len / 1000; continue; }
       farthest = Math.max(farthest, x.f);
-      run = run ? { a: run.a, b: x.b, len: run.len + x.len } : { a: x.a, b: x.b, len: x.len };
+      run = run ? { a: run.a, b: x.b, len: run.len + x.len, shaft: run.shaft || x.shaft } : { a: x.a, b: x.b, len: x.len, shaft: x.shaft };
     }
     flush();
   });

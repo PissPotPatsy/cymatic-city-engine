@@ -140,6 +140,22 @@ test('N-1 on the ley: losing the strongest nexus or the busiest line, what the p
   const solo = ley({ frequency: 432, preset: 'town', magic: { ley: { nexusStrength: 0.99 } } }).infra.ley;
   assert.equal(solo.nexuses.length >= 1, true);
   if (solo.nexuses.length === 1 && solo.plantMW === 0) assert.equal(solo.n1.share, 1);
+  // with a plant: the megastructure's plant is built with a quarter to spare, more than its strongest nexus gives,
+  // so losing any nexus or line strands no one
+  const mega = ley({ frequency: 432, preset: 'megastructure' }).infra.ley;
+  assert.ok(mega.plantMW > 0 && Math.max(...mega.nexuses.map((x) => x.outputMW)) <= mega.plantMW - mega.undeliveredMW, 'the plant covers the strongest nexus');
+  assert.equal(mega.n1.share, 0, 'the plant covers what a lost nexus leaves');
+});
+
+test('energy is conserved on the sphere: outputs are ∫S² dA over the whole sphere, sin θ and all', () => {
+  for (const p of [{ frequency: 432, plate: 'sphere' }, { frequency: 300, preset: 'town', plate: 'sphere', magic: { ley: { flux: 200 } } }]) {
+    const L = generateCity({ ...p, magic: { ley: p.magic?.ley ?? true } }), y = L.meta.magic.ley, Rs = L.meta.world.Rs ?? Math.sqrt(L.meta.world.area / (4 * Math.PI));
+    // midpoint quadrature in θ and φ with the area element R² sin θ dθ dφ, independent of the engine's cells
+    const n = 400; let sum = 0;
+    for (let i = 0; i < n; i++) for (let j = 0; j < 2 * n; j++) { const th = ((i + 0.5) * Math.PI) / n, ph = ((j + 0.5) * Math.PI) / n, S = L.field.at(th, ph).S; sum += S * S * Math.sin(th) * (Math.PI / n) * (Math.PI / n); }
+    const want = (y.flux * sum * Rs * Rs) / 1e6, got = y.nexuses.reduce((s, x) => s + x.outputMW, 0);
+    assert.ok(Math.abs(got / want - 1) < 0.002, `${JSON.stringify(p)}: Σ output ${got.toFixed(2)} MW vs ${want.toFixed(2)} MW`);
+  }
 });
 
 test('a foreign field: constant ℓ gives equal flux per m², a single bump gives one nexus at the bump', () => {

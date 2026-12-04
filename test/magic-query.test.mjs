@@ -139,6 +139,12 @@ test('the MCP evaluation answers on wards and the ley are what the tools say', (
   assert.match(tools.ask_city.run({ question: 'Which nexus feeds district 4?' }, s1).answer, /^Nexus 6 /);
   tools.generate_city.run({ profile: { frequency: 432, magic: { wards: [{ where: { polarity: 1 }, gravity: 0.5, height: 4 }] } } }, s2);
   assert.equal(tools.query_city.run({ from: 'wards', fields: ['dependent'] }, s2).rows[0].dependent, 267);
+  // and on the underworld (1.7.9: the spec asks for five)
+  const s3 = {}, s4 = {};
+  tools.generate_city.run({ profile: { frequency: 432, magic: { ley: true, underworld: { catacombs: true } } } }, s3);
+  assert.match(tools.ask_city.run({ question: 'How deep are the catacombs?' }, s3).answer, / 42 entrances,/);
+  tools.generate_city.run({ profile: { frequency: 432, magic: { underworld: { deeps: true } } } }, s4);
+  assert.match(tools.ask_city.run({ question: 'How deep are the deeps?' }, s4).answer, /: 43 shafts,/);
 });
 
 test('galleries: the catacombs as a collection, with each gallery\'s distance to an entrance, and a question about them', () => {

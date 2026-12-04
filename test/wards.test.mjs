@@ -136,6 +136,21 @@ test('dependence is real: exactly the warded buildings that break the world\'s l
   assert.throws(() => impact(city(CITY), city(CITY).infra, { kind: 'ward', index: 0 }), /no wards/);
 });
 
+test('in fantasy a ward holds up only what breaks the world and stands within the ward (review 1.7.9, F3)', () => {
+  // with realism off, buildings break the world's limits with or without a ward: a ward that leaves the limits
+  // alone or tightens them holds nothing up
+  for (const prof of [{ ...CITY, enforce: false, magic: { wards: [{ where: 'all', height: 4 }] } }, { ...CITY, enforce: false, magic: { wards: [{ where: 'all', gravity: 2 }] } }, { ...MEGA, enforce: false, magic: { wards: [{ where: 'all', gravity: 2 }] } }]) {
+    const c = generateCity(prof);
+    assert.equal(c.stats.wards.dependent, 0, JSON.stringify(prof));
+  }
+  // a ward that loosens them still holds up exactly what breaks the world and stands within the ward
+  const c = generateCity({ ...CITY, enforce: false, magic: { wards: [{ where: { polarity: 1 }, gravity: 0.5, height: 3 }] } }), w = c.wards[0], breaks = breaksWorld(c);
+  const lim = (b) => b.h <= w.heightLimit + 1e-6 && (b.shape === 'dome' || b.shape === 'terrace' || slim(b) <= w.slendernessLimit + 1e-6);
+  const want = c.buildings.flatMap((b, i) => (b.ward === 0 && breaks(b) && lim(b) ? [i] : []));
+  assert.ok(want.length > 0 && want.length < c.buildings.filter((b) => b.ward === 0 && breaks(b)).length, 'some break the world within the ward, some break the ward too');
+  assert.deepEqual(w.dependent.buildings, want);
+});
+
 test('height asks, the limits answer (call W)', () => {
   const base = city(CITY), d = largestDistrict(base);
   const tall = city({ ...CITY, magic: { wards: [{ where: { district: d }, height: 4 }] } });
@@ -237,6 +252,12 @@ test('growth answers to the ward: a year of "all", gravity 0.5 is that year of t
   const dep = new Set(tall.layout.wards[0].dependent.buildings);
   tall.layout.buildings.forEach((x, i) => assert.equal(dep.has(i), x.ward === 0 && breaks(x), `year-100 building ${i}`));
   assert.ok(dep.size > 0);
+  // where the material limit binds (a megastructure at four times gravity, its material three times as strong in a
+  // ward), growth in the ward uses the ward's own limit: by the horizon it reaches the plan's heights, past the world's
+  const sw = generateCity({ ...MEGA, gravity: 4, magic: { wards: [{ where: 'all', strength: 3 }] } }), grown = cityAt(sw, { year: 100 });
+  const planMax = Math.max(...sw.buildings.map((x) => x.h)), grownMax = Math.max(...grown.layout.buildings.map((x) => x.h));
+  assert.ok(planMax > sw.stats.heightLimit + 50, `the plan (${planMax} m) passes the world's material limit (${sw.stats.heightLimit.toFixed(0)} m)`);
+  assert.equal(grownMax, planMax, 'growth reaches it in the ward');
 });
 
 test('the command line takes magic from a profile and says what depends on it', () => {
