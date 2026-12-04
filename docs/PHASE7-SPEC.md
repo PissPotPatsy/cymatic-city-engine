@@ -126,7 +126,7 @@ review are for the strongest.
   and the check `layer-clearance`. **Run it on the 1.6.0 presets first: whatever it finds in existing layers is
   a finding to report and fix or explain, never to tune away.**
 - `src/underworld.js`: `buildCatacombs`. **Out:** `infra.underworld.catacombs { galleries[{ edge, a, b,
-  crown, floor }], entrances[{ node, pos }], skipped }`.
+  crown, floor }], entrances[{ node, pos }], skipped }`. (Built in 1.7.4; see "As built".)
 
 | Claim | Test |
 |---|---|
@@ -180,6 +180,37 @@ they serve, as on terrain, and a ward too light for any tank is pumped as the wo
   the square city's output is 1 % high).
 - Each substation's tap is the street node nearest its nexus; the tap nodes join the plant as transmission
   sources, and no intertie is built once the ley feeds anything.
+
+**7c (1.7.4).**
+- **Run on the presets first, as the spec asked.** Every stock city failed, in three ways. sleeves chose to fix
+  them (2026-12-03); details and sources are in `docs/research-notes/street-section.md`.
+  - Every utility on the centreline: every street fails. The registry now places utilities in a street
+    cross-section: sewer on the centreline, water main 3 m to one side, power under the far verge.
+  - Junction crossings at one depth. Water mains move to 2.1 m, and sewers deepen to pass 0.45 m under every main
+    and cable they cross; the networks are laid in the order water, power, sewers.
+  - Megastructure corridors under terraces. Their utility tunnels go below the foundations, and the metro below
+    the tunnels.
+- **The rule's street model.**
+  - Along a street, each layer keeps its slot.
+  - Round a bend (two edges), nothing is compared.
+  - At a junction (three or more edges), every utility crosses every other, compared at the node.
+  - Anywhere else, overlapping strips are compared at the overlap's ends, the closest approach and the
+    projection breakpoints, from both sides.
+  - A utility meeting a utility tunnel enters it.
+  - Metro stations are not in the registry: their boxes need an orientation the builder does not record.
+- **`infra.layers` is a summary** (name, kind, clearance, element count). The elements themselves come from
+  `layerRegistry(layout, infra)` on demand, about 70,000 for the default city. It is built only when the
+  underworld asks, as decision 20 requires. Measured on the stock cities, the rule costs 0.1–1 s; the crossing
+  search the sewers now need is about the same, and runs for every city.
+- **Galleries.**
+  - The crown is 1 m below the deepest utility in its street's cross-section, as decision 15 says. Because of
+    the slots it is also below everything else the gallery shares position with: junction crossings, utility
+    tunnels, foundations. Gallery floors are level per street.
+  - Streets over water (bridges) carry no gallery and are counted with those left out over the metro.
+  - Seeds fall back to each district's strongest building when there are no landmarks (the megastructure).
+- **Measured.** Default city: 45.0 km of galleries around 36 nexuses, 36 entrances, farthest point 160 m; 11.2 km
+  around 14 landmarks. Megastructure: 3.7 km around 13 districts, one street (13 m) left out over the metro.
+  Relief with the ley: 30.1 km, 730 bridge streets left out, 79 entrances.
 
 ## The five calls (approved as recommended, 2026-11-22)
 

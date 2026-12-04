@@ -3,7 +3,8 @@
 // city-model tools. Pure functions of a layout: no dependencies, no I/O, worker-safe, and deterministic (the
 // same layout and options give the same bytes).
 import { ENGINE_VERSION, buildingMesh, PRESETS } from './cymatic-engine.js';
-import { underground, foundationDepth } from './infrastructure.js';
+import { underground } from './infrastructure.js';
+import { foundationDepth } from './layers.js';
 import { DM } from './detmath.js';
 
 // the viewer's colours, so an exported city looks like the one on the page

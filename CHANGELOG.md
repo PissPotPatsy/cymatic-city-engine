@@ -1,5 +1,86 @@
 # Changelog
 
+## 1.7.4 — Phase 7c: layers and catacombs (2026-12-03)
+
+The spec said to run the new clearance rule on the existing layers first and to fix or explain what it found, never
+to tune it away. It found three things in every stock city; sleeves chose to fix them (2026-12-03). **The realistic
+networks change**: deeper sewer starts, more lift stations, water mains at 2.1 m, lower utility tunnels and metro
+in the megastructure. Plans do not change. Reasons and sources: `docs/research-notes/street-section.md`.
+
+- **Findings on 1.7.3, before any change** (default 432 Hz city):
+  - The builder records every street utility on the centreline. Read that way, every street fails (25,675
+    sewer/water conflicts).
+  - With each utility in its slot across the street (sewer on the centreline, water main 3 m to one side, power
+    under the far verge), the streets pass, but junctions fail. Water mains, 110 kV cables and the shallow end of
+    every sewer run all sat about 1.5 m down and met where streets cross: 7,903 sewer/water, 2,714
+    transmission/water, 666 sewer/transmission and 982 power/sewer crossings short of clearance.
+  - Megastructure: 29 terraces stand over the long corridors that join the plan's pieces, and those utility
+    tunnels (6–9 m) ran through the terraces' foundations.
+- **Fixes:**
+  - **Water mains at 2.1 m** (`WATER.cover`, was 1.5 m): below frost, and 0.3 m under the 110 kV cable bank that
+    crosses them.
+  - **Sewers pass under every main and cable they cross,** with 0.45 m between the main's invert and the sewer's
+    crown (the Ten States rule, via Illinois 35 IAC 604.1440). The water and power networks are now laid before the
+    sewer depths. The builder finds every crossing (at junctions, and wherever another street's slot crosses a
+    run), and a second sizing pass deepens the runs; pipe sizes are unchanged. Sewer length is unchanged too, but
+    deeper starts reach the 8 m lift limit sooner. Lift stations, 1.7.3 → 1.7.4: town 4 → 5, default city 26 → 45,
+    default city at half gravity 134 → 164, 540 Hz square 9 → 28, relief 156 → 197, sphere 32 → 50, alien
+    438 → 478. Excavation rises 12–20 %. The network stage takes about 1.3 s instead of 0.74 s for
+    the default city (the crossing search).
+  - **Utility tunnels run 4.5 m below any foundation they pass under,** as the metro does (megastructure
+    corridors down to 42.5 m). **The metro runs 2 m below every utility tunnel it meets** (megastructure
+    45.65 → 50.65 m).
+- **New `src/layers.js`:** the registry of every layer under the plan (sewer, water, power, transmission, utility
+  tunnels, metro, foundations, and now catacombs). Each element has a plan shape and a depth band, and there is
+  one rule over every pair of layers, `layer-clearance`: wherever two share plan position, the gap is at least the
+  larger of their clearances. `LAYER_RULES` holds the clearances, the cable banks and the street slots, mutable like the
+  other tunables. Exports: `layerRegistry`, `layerClearance`, `layerCheck`, `crownNeeds`, `overlaps`,
+  `streetSlot`, `foundationDepth` (moved here; still exported by `infrastructure.js`).
+- **New `src/underworld.js`: catacombs** (`magic.underworld.catacombs: true | { reach, egress }`).
+  - Galleries, 2 × 2.4 m, run under every street within 150 m (along streets) of a seed. Seeds are the ley's
+    nexuses when the ley is on, else the landmarks, else each district's strongest building.
+  - A gallery's crown is 1 m below the deepest utility in its street's cross-section, and below everything else
+    it shares plan position with. Where a metro tunnel is under it and its floor cannot clear the tunnel's crown
+    by 2 m, the street is left out and counted (`skipped`). So are streets over water.
+  - Entrances: one at each seed, then more wherever a gallery point is over 250 m from one along galleries.
+  - Checks `layer-clearance` and `catacomb-egress`. `infra.underworld.catacombs`, `infra.layers` (a summary of
+    every layer), `infra.layerConflicts`, `stats.catacombs`.
+  - Default city: 45.0 km around its 36 nexuses (the spec measured 44 km), and 11.2 km around its 14 landmarks.
+    The megastructure has no landmarks; its 13 districts seed 3.7 km, and one 13 m street is skipped over the
+    metro.
+- **Off is nothing:** without `magic.underworld`, no layer registry is built and no new check runs. `{}`,
+  `false` and `{ catacombs: false }` are off. The deeps are still refused, naming stage 7d.
+- **Tests** (`test/layers.test.mjs`, 9):
+  - Every stock city's existing layers clear each other.
+  - A brute force with its own geometry (0.25 m sampling of every element's plan rectangle) agrees on two cities
+    with catacombs.
+  - The rule can fail: a gallery raised 2 m; galleries laid without the metro test; the old 1.5 m water cover;
+    every utility on the centreline.
+  - Sewers clear every main at every junction.
+  - The megastructure's tunnels and metro.
+  - Catacombs fit, checked against an independent recomputation of reach, crowns and metro clearance.
+  - Egress, by a separate search, with a critical entrance whose removal fails the check.
+  - Off is nothing; refusals.
+- **Queries:** a `galleries` collection (each gallery's street, length, crown, floor, its farthest point from an
+  entrance along galleries, and its middle), and "How deep are the catacombs?" in `ask`.
+- **Golden hashes re-recorded** (`test/time.test.mjs`). Every plan and the growth history are unchanged; the
+  keyframes' networks and the lift-station counts in the growth events moved. `test/wards.test.mjs` now pins 45
+  and 164 lift stations (default city, and at half gravity), which were 26 and 134.
+- **Mutation pass** (12 mutants of the new rules, against `test/layers.test.mjs`): 11 caught. The survivor lets a
+  crossing that touches only the end of a run bind just that end. It is an equivalent mutant: exact at the end and
+  still safe, while the kept rule is a little more cautious.
+- **Found by the browser tests:** the viewer's layer chips and the new layer rules were both named `LAYERS` at the
+  page's top level, so the page's script failed and only the Chromium tests saw it, as a timeout. The rules are
+  now `LAYER_RULES`, and `test/bundle.test.mjs` checks that no name the bundle declares at its top level is
+  declared again by the viewer.
+- **Found while making it faster:** junction crossings were found only where the two elements shared a grid cell,
+  so a water slot and a cable slot meeting at one junction of a wide street could be missed (one alien lift
+  station). Junctions are now listed node by node. Each pair elsewhere is visited once, in the first grid cell
+  both cover, behind a bounds test.
+- **Found while testing:** two streets of the town run side by side 0.25 m apart, and the first version of the rule
+  compared their depths at one point of a long overlap. It now compares both elements over the whole overlap,
+  from either side, at the places where the least gap can occur. The brute force caught it.
+
 ## 1.7.3 — queries over wards and the ley (2026-12-03)
 
 Part of Phase 7e, brought forward on sleeves' ask. Plans, networks and every golden hash are unchanged.

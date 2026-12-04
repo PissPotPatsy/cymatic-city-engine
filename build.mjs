@@ -5,16 +5,24 @@ const infra = readFileSync(new URL('./src/infrastructure.js', import.meta.url), 
 const viewer = readFileSync(new URL('./src/viewer.html', import.meta.url), 'utf8');
 if (/<\/script/i.test(engine + infra + readFileSync(new URL('./src/simulation.js', import.meta.url), 'utf8') + readFileSync(new URL('./src/people.js', import.meta.url), 'utf8'))) throw new Error('sources must not contain a closing script tag');
 // The infrastructure module shares helper names with the engine, so it is wrapped in its own scope.
-const INFRA_EXPORTS = ['buildInfrastructure', 'buildStreetGraph', 'infraToOBJ', 'underground', 'foundationDepth', 'sewerMinSlope', 'wardGravity', 'dijkstra', 'SEWER', 'WATER', 'POWER', 'TRANSIT', 'UTILIDOR'];
+const INFRA_EXPORTS = ['buildInfrastructure', 'buildStreetGraph', 'infraToOBJ', 'underground', 'sewerMinSlope', 'wardGravity', 'dijkstra', 'SEWER', 'WATER', 'POWER', 'TRANSIT', 'UTILIDOR'];
 // Deterministic math comes first: every stage calls DM.sin, DM.exp … so the page and Node agree to the bit.
 const detmath = readFileSync(new URL('./src/detmath.js', import.meta.url), 'utf8');
 // the ley sits in its own scope after the math, before the engine that finds its nexuses
 const ley = readFileSync(new URL('./src/ley.js', import.meta.url), 'utf8');
 if (/<\/script/i.test(ley)) throw new Error('sources must not contain a closing script tag');
 const LEY_EXPORTS = ['LEY', 'resolveLey', 'findNexuses', 'gabriel', 'buildLey', 'leyPlantMW'];
+// the underground layers and the underworld (Phase 7c): plain geometry, before the engine that reads LAYER_RULES
+const layersSrc = readFileSync(new URL('./src/layers.js', import.meta.url), 'utf8');
+const underworldSrc = readFileSync(new URL('./src/underworld.js', import.meta.url), 'utf8');
+if (/<\/script/i.test(layersSrc + underworldSrc)) throw new Error('sources must not contain a closing script tag');
+const LAYERS_EXPORTS = ['LAYER_RULES', 'foundationDepth', 'streetSlot', 'layerRegistry', 'streetElement', 'networkLayers', 'foundationLayer', 'segSeg', 'segBox', 'planShapes', 'bandGap', 'overlaps', 'layerClearance', 'crownNeeds', 'layerCheck'];
+const UNDERWORLD_EXPORTS = ['buildCatacombs', 'galleryDistances', 'farthestPoint', 'catacombLayer', 'egressCheck'];
 if (/<\/script/i.test(detmath)) throw new Error('sources must not contain a closing script tag');
 const combined = `const { DM } = (() => {\n${detmath.replace(/^export /gm, '')}\nreturn { DM };\n})();\n` +
   `const { ${LEY_EXPORTS.join(', ')} } = (() => {\n${ley.replace(/^import .*$/gm, '').replace(/^export /gm, '')}\nreturn { ${LEY_EXPORTS.join(', ')} };\n})();\n` +
+  `const { ${LAYERS_EXPORTS.join(', ')} } = (() => {\n${layersSrc.replace(/^import .*$/gm, '').replace(/^export /gm, '')}\nreturn { ${LAYERS_EXPORTS.join(', ')} };\n})();\n` +
+  `const { ${UNDERWORLD_EXPORTS.join(', ')} } = (() => {\n${underworldSrc.replace(/^import .*$/gm, '').replace(/^export /gm, '')}\nreturn { ${UNDERWORLD_EXPORTS.join(', ')} };\n})();\n` +
   engine.replace(/^import .*$/gm, '').replace(/^export /gm, '') + '\n' +
   `const { ${INFRA_EXPORTS.join(', ')} } = (() => {\n` +
   infra.replace(/^import .*$/gm, '').replace(/^export /gm, '') +

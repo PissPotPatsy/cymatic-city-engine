@@ -124,7 +124,7 @@ test('ask: what falls if a ward fails, which nexus feeds a zone or district, cou
 test('the agent tool lists the new collections and answers them', () => {
   const tools = Object.fromEntries(agentTools().map((t) => [t.name, t]));
   assert.deepEqual(tools.query_city.input_schema.properties.from.enum, COLLECTIONS);
-  for (const c of ['wards', 'nexuses', 'leyLines']) assert.ok(tools.query_city.description.includes(`${c}(`), c);
+  for (const c of ['wards', 'nexuses', 'leyLines', 'galleries']) assert.ok(tools.query_city.description.includes(`${c}(`), c);
   const state = {};
   tools.generate_city.run({ profile: MAGIC }, state);
   const r = tools.query_city.run({ from: 'wards', fields: ['index', 'dependent'] }, state);
@@ -139,4 +139,17 @@ test('the MCP evaluation answers on wards and the ley are what the tools say', (
   assert.match(tools.ask_city.run({ question: 'Which nexus feeds district 4?' }, s1).answer, /^Nexus 6 /);
   tools.generate_city.run({ profile: { frequency: 432, magic: { wards: [{ where: { polarity: 1 }, gravity: 0.5, height: 4 }] } } }, s2);
   assert.equal(tools.query_city.run({ from: 'wards', fields: ['dependent'] }, s2).rows[0].dependent, 267);
+});
+
+test('galleries: the catacombs as a collection, with each gallery\'s distance to an entrance, and a question about them', () => {
+  const C = cityOf(generateCity({ frequency: 432, preset: 'town', magic: { ley: true, underworld: { catacombs: true } } }));
+  assert.ok(COLLECTIONS.includes('galleries'));
+  const c = C.infra.underworld.catacombs, rows = query(C, { from: 'galleries', fields: ['index', 'edge', 'length', 'crown', 'floor', 'toEntrance'] }).rows;
+  assert.equal(rows.length, c.galleries.length);
+  rows.forEach((r, i) => { assert.equal(r.edge, c.galleries[i].edge); close(r.crown, c.galleries[i].crown, 1e-3); close(r.floor, c.galleries[i].floor, 1e-3); });
+  close(Math.max(...rows.map((r) => r.toEntrance)), c.farthestM, 1e-3, 'the farthest gallery point is the builder\'s');
+  const a = ask(C, 'How deep are the catacombs?');
+  assert.match(a.answer, new RegExp(`^${c.km.toFixed(1)} km of catacombs in ${c.galleries.length.toLocaleString('en-US')} galleries around ${c.seedNodes.length} nexuses`), a.answer);
+  assert.equal(query(cityOf(generateCity({ frequency: 300, preset: 'town' })), { from: 'galleries' }).total, 0);
+  assert.match(ask(cityOf(generateCity({ frequency: 300, preset: 'town' })), 'how long are the catacombs').answer, /no catacombs/);
 });
