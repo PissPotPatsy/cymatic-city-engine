@@ -12,7 +12,7 @@
 // Pure: plain data in, plain data out. Depths are metres below the local ground, positive down.
 // (Like every stage it takes its transcendental math from DM; the geometry here needs only exact operations.)
 import { DM } from './detmath.js';
-export const LAYERS = {
+export const LAYER_RULES = {
   // vertical clearance each layer asks of any other layer (m)
   clearance: {
     sewer: 0.45,       // Ten States Standards 8.6.2: 18 in between a sewer and a water main at a crossing
@@ -41,9 +41,9 @@ export function foundationDepth(b) {
 // `size` is the element's width.
 export function streetSlot(layer, w, size = 0) {
   const h = w / 2;
-  if (layer === 'water') return Math.max(0, Math.min(LAYERS.waterOffset, h - size / 2));
-  if (layer === 'power') return -Math.max(1, h - LAYERS.powerVerge);
-  if (layer === 'transmission') return -Math.max(1.75, h - LAYERS.transmissionVerge);
+  if (layer === 'water') return Math.max(0, Math.min(LAYER_RULES.waterOffset, h - size / 2));
+  if (layer === 'power') return -Math.max(1, h - LAYER_RULES.powerVerge);
+  if (layer === 'transmission') return -Math.max(1.75, h - LAYER_RULES.transmissionVerge);
   return 0; // sewer, utility tunnel, metro, catacomb: under the centreline
 }
 
@@ -63,7 +63,7 @@ export function layerRegistry(layout, infra, extra = []) {
 
 // A street element of `layer` on an edge, from node a to node b, in its slot of the street's cross-section.
 export const streetElement = (graph, layer, edge, a, b, width, top, bottom) => ({ edge, a, b, offset: streetSlot(layer, graph.edges[edge].w, width), width, top, bottom });
-const layerOf = (name, elements, kind = 'street') => ({ name, kind, clearance: LAYERS.clearance[name], elements });
+const layerOf = (name, elements, kind = 'street') => ({ name, kind, clearance: LAYER_RULES.clearance[name], elements });
 
 // The network layers from whichever networks are given (the builder asks before all of them exist). Utilities on a
 // street with a utility tunnel are carried in it and are not listed.
@@ -74,7 +74,7 @@ export function networkLayers(graph, { pipes, mains, feeders, transmission, util
   const out = [];
   if (pipes) out.push(layerOf('sewer', free(pipes).map((p) => streetElement(graph, 'sewer', p.edge, p.up, p.down, p.diameter, [p.upDepth, p.downDepth], [p.upDepth + p.diameter, p.downDepth + p.diameter]))));
   if (mains) out.push(layerOf('water', free(mains).map((m) => streetElement(graph, 'water', m.edge, m.a, m.b, (m.barrels ?? 1) * m.diameter, ...level(m.depth, m.diameter)))));
-  const duct = (name) => (f) => streetElement(graph, name, f.edge, f.a, f.b, LAYERS.duct[name].width, ...level(f.depth, LAYERS.duct[name].height));
+  const duct = (name) => (f) => streetElement(graph, name, f.edge, f.a, f.b, LAYER_RULES.duct[name].width, ...level(f.depth, LAYER_RULES.duct[name].height));
   if (feeders) out.push(layerOf('power', free(feeders).map(duct('power'))));
   if (transmission) out.push(layerOf('transmission', free(transmission).map(duct('transmission'))));
   if (utilidors) out.push(layerOf('utilidor', utilidors.map((u) => streetElement(graph, 'utilidor', u.edge, u.a, u.b, u.width, ...level(u.depth, u.height)))));
@@ -166,7 +166,7 @@ export function overlaps(layout, graph, layers, visit) {
     }
   }));
   const seen = new Set();
-  const junction = (n) => graph.nodes[n].deg >= LAYERS.junctionDegree;
+  const junction = (n) => graph.nodes[n].deg >= LAYER_RULES.junctionDegree;
   const enters = (a, b) => (a === 'utilidor' && CARRIED.has(b)) || (b === 'utilidor' && CARRIED.has(a));
   for (const k of [...grid.keys()].sort()) { // order never depends on insertion
     const list = grid.get(k);

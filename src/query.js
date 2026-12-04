@@ -13,6 +13,7 @@ import { generateCity, enumerateModes, drivenResponse, frequencyRange, modeLabel
 import { buildInfrastructure, TRANSIT, POWER, dijkstra } from './infrastructure.js';
 import { impact as failImpact, buildCity } from './simulation.js';
 import { people as runPeople } from './people.js';
+import { galleryDistances, farthestPoint } from './underworld.js';
 import { DM } from './detmath.js';
 
 const dist = (a, b) => DM.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -76,6 +77,7 @@ const FIELDS = {
     substations: { doc: 'substations it feeds', needs: 'infra' }, lines: { doc: 'ley lines that end at it', needs: 'infra' },
   },
   leyLines: { index: 'ley line index (0-based)', a: 'nexus at one end', b: 'nexus at the other end', length: 'length (m)', capacityMW: 'capacity (MW)', loadMW: 'power it carries (MW)', loading: 'load / capacity' },
+  galleries: { index: 'catacomb gallery index (0-based)', edge: 'street edge it runs under', length: 'length (m)', crown: 'depth of its crown (m)', floor: 'depth of its floor (m)', toEntrance: 'farthest point from an entrance, along galleries (m)', x: 'east of its middle (m)', z: 'south of its middle (m)' },
 };
 export const COLLECTIONS = Object.keys(FIELDS);
 // collections answered from the plan alone; the rest need the networks
@@ -143,6 +145,12 @@ function rowsOf(city, coll, needs, failed) {
     });
   }
   const I = city.infra;
+  if (coll === 'galleries') {
+    const c = I.underworld?.catacombs;
+    if (!c) return [];
+    const d = galleryDistances(c.galleries, c.entrances.map((e) => e.node)), N = I.graph.nodes;
+    return c.galleries.map((g, i) => { const A = N[g.a].pos, B = N[g.b].pos; return { index: i, edge: g.edge, length: g.length, crown: g.crown, floor: g.floor, toEntrance: farthestPoint(g, d), x: (A[0] + B[0]) / 2, z: (A[2] + B[2]) / 2 }; });
+  }
   if (coll === 'leyLines') return (I.ley?.lines ?? []).map((l, i) => ({ index: i, a: l.a, b: l.b, length: l.length, capacityMW: l.capacityMW, loadMW: l.loadMW, loading: l.capacityMW > 0 ? l.loadMW / l.capacityMW : null }));
   if (coll === 'towers') return I.water.towers.map((t, i) => ({ index: i, height: t.height, served: t.served, storageM3: t.storageM3, ...xz(t.pos) }));
   if (coll === 'substations') { const tapOf = tapsOf(I); return I.power.substations.map((s, i) => ({ index: i, loadMVA: s.loadMVA, ratingMVA: s.ratingMVA, loading: s.loadMVA / s.ratingMVA, nexus: tapOf.get(i) ?? null, ...xz(s.pos) })); }
@@ -323,6 +331,7 @@ export const ASK_MAGIC_EXAMPLES = [
   'Which nexus feeds district 4?',
   'How many nexuses are there?',
   'What is the busiest ley line?',
+  'How deep are the catacombs?',
 ];
 // Turn a question into a structured query (or a suggestion) and answer it. Returns { understood, answer, rows, ... }.
 export function ask(cityLike, text) {
@@ -380,6 +389,12 @@ export function ask(cityLike, text) {
     const r = query(city, q), l = r.rows[0];
     if (!l) return { understood: q, rows: [], answer: 'This city has no ley lines.' };
     return { understood: q, rows: r.rows, answer: `Ley line ${l.index + 1} (nexus ${l.a + 1} to ${l.b + 1}): ${l.loadMW.toFixed(1)} MW of its ${l.capacityMW.toFixed(1)} MW, ${(100 * l.loading).toFixed(0)} % of capacity, over ${fmtN(l.length)} m.` };
+  }
+  if (/^how (?:deep|long|big|extensive) (?:are|is) the catacombs?$|^how many (?:catacomb )?galleries(?: are there)?$/.test(t)) {
+    const q = { from: 'galleries', aggregate: { galleries: 'count', metres: 'sum:length', shallowestCrown: 'min:crown', deepestFloor: 'max:floor', farthestFromEntrance: 'max:toEntrance' } };
+    const r = query(city, q), x = r.rows[0], c = city.infra.underworld?.catacombs;
+    if (!c) return { understood: q, rows: r.rows, answer: 'This city has no catacombs. Add "magic": { "underworld": { "catacombs": true } } to the profile.' };
+    return { understood: q, rows: r.rows, answer: `${(x.metres / 1000).toFixed(1)} km of catacombs in ${fmtN(x.galleries)} galleries around ${c.seedNodes.length} ${c.seeds === 'nexus' ? 'nexuses' : c.seeds === 'landmark' ? 'landmarks' : 'districts\' strongest buildings'}: crowns from ${x.shallowestCrown.toFixed(1)} m, floors down to ${x.deepestFloor.toFixed(1)} m, ${c.entrances.length} entrance${c.entrances.length === 1 ? '' : 's'}, no point more than ${Math.round(x.farthestFromEntrance)} m from one.${c.skipped.metro + c.skipped.bridge ? ` ${c.skipped.metro + c.skipped.bridge} street${c.skipped.metro + c.skipped.bridge === 1 ? ' is' : 's are'} left out (over the metro or over water).` : ''}` };
   }
   // counts by height
   if ((m = t.match(/^how many buildings (?:are |have )?(over|above|more than|taller than|higher than|under|below|less than|shorter than|lower than|at least|at most|no more than|no less than) (\d+(?:\.\d+)?) ?(floors?|storeys?|stories|m|metres?|meters?)(?: tall| high)?(?: or (?:more|higher|taller|less|fewer|lower))?$/))) {

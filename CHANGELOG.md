@@ -32,7 +32,7 @@ in the megastructure. Plans do not change. Reasons and sources: `docs/research-n
 - **New `src/layers.js`:** the registry of every layer under the plan (sewer, water, power, transmission, utility
   tunnels, metro, foundations, and now catacombs). Each element has a plan shape and a depth band, and there is
   one rule over every pair of layers, `layer-clearance`: wherever two share plan position, the gap is at least the
-  larger of their clearances. `LAYERS` holds the clearances, the cable banks and the street slots, mutable like the
+  larger of their clearances. `LAYER_RULES` holds the clearances, the cable banks and the street slots, mutable like the
   other tunables. Exports: `layerRegistry`, `layerClearance`, `layerCheck`, `crownNeeds`, `overlaps`,
   `streetSlot`, `foundationDepth` (moved here; still exported by `infrastructure.js`).
 - **New `src/underworld.js`: catacombs** (`magic.underworld.catacombs: true | { reach, egress }`).
@@ -60,6 +60,18 @@ in the megastructure. Plans do not change. Reasons and sources: `docs/research-n
   - Catacombs fit, checked against an independent recomputation of reach, crowns and metro clearance.
   - Egress, by a separate search, with a critical entrance whose removal fails the check.
   - Off is nothing; refusals.
+- **Queries:** a `galleries` collection (each gallery's street, length, crown, floor, its farthest point from an
+  entrance along galleries, and its middle), and "How deep are the catacombs?" in `ask`.
+- **Golden hashes re-recorded** (`test/time.test.mjs`). Every plan and the growth history are unchanged; the
+  keyframes' networks and the lift-station counts in the growth events moved. `test/wards.test.mjs` now pins 45
+  and 164 lift stations (default city, and at half gravity), which were 26 and 134.
+- **Mutation pass** (12 mutants of the new rules, against `test/layers.test.mjs`): 11 caught. The survivor lets a
+  crossing that touches only the end of a run bind just that end. It is an equivalent mutant: exact at the end and
+  still safe, while the kept rule is a little more cautious.
+- **Found by the browser tests:** the viewer's layer chips and the new layer rules were both named `LAYERS` at the
+  page's top level, so the page's script failed and only the Chromium tests saw it, as a timeout. The rules are
+  now `LAYER_RULES`, and `test/bundle.test.mjs` checks that no name the bundle declares at its top level is
+  declared again by the viewer.
 - **Found while testing:** two streets of the town run side by side 0.25 m apart, and the first version of the rule
   compared their depths at one point of a long overlap. It now compares both elements over the whole overlap,
   from either side, at the places where the least gap can occur. The brute force caught it.

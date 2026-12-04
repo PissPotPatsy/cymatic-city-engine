@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateCity, toJSON } from '../src/cymatic-engine.js';
 import { buildInfrastructure, WATER, TRANSIT, UTILIDOR, dijkstra } from '../src/infrastructure.js';
-import { LAYERS, layerRegistry, layerClearance, foundationDepth, streetSlot, networkLayers, foundationLayer } from '../src/layers.js';
+import { LAYER_RULES, layerRegistry, layerClearance, foundationDepth, streetSlot, networkLayers, foundationLayer } from '../src/layers.js';
 import { buildCatacombs, catacombLayer, egressCheck } from '../src/underworld.js';
 
 const CAT = { underworld: { catacombs: true } };
@@ -133,7 +133,7 @@ test('sewers pass under the mains and cables they cross; the street section keep
   const { L, I } = built({ frequency: 432 }), G = I.graph;
   // every water main sits at the new cover, every cable bank above it with the cable clearance
   assert.ok(I.water.mains.every((m) => m.depth === WATER.cover));
-  assert.ok(WATER.cover >= 1.5 + LAYERS.duct.transmission.height + LAYERS.clearance.transmission - 1e-9);
+  assert.ok(WATER.cover >= 1.5 + LAYER_RULES.duct.transmission.height + LAYER_RULES.clearance.transmission - 1e-9);
   // at every junction a sewer reaches, its crown is at least 0.45 m under the deepest main there
   const deepestMain = new Map();
   for (const m of I.water.mains) for (const n of [m.a, m.b]) deepestMain.set(n, Math.max(deepestMain.get(n) ?? 0, m.depth + m.diameter));
@@ -159,7 +159,7 @@ test('in the megastructure, utility tunnels run under the foundations they pass 
   const r = layerClearance(L, I.graph, layerRegistry(L, I));
   assert.equal(r.conflictCount, 0, JSON.stringify(r.worst));
   const deepest = Math.max(...I.utilidors.map((u) => u.depth + u.height));
-  assert.ok(I.transit.depth - TRANSIT.diameter / 2 >= deepest + LAYERS.clearance.metro - 1e-6 || I.transit.tunnels.length === 0, `metro crown ${I.transit.depth - TRANSIT.diameter / 2} vs tunnels to ${deepest}`);
+  assert.ok(I.transit.depth - TRANSIT.diameter / 2 >= deepest + LAYER_RULES.clearance.metro - 1e-6 || I.transit.tunnels.length === 0, `metro crown ${I.transit.depth - TRANSIT.diameter / 2} vs tunnels to ${deepest}`);
 });
 
 test('catacombs fit: under every utility on their street by 1 m, over the metro by 2 m, around the nexuses or landmarks', () => {
@@ -247,5 +247,5 @@ test('refusals: the deeps wait for 7d; unknown layers and keys and bad distances
   const L = generateCity({ frequency: 300, preset: 'town', magic: { underworld: { catacombs: { reach: 300, egress: 400 } } } });
   assert.deepEqual(L.meta.magic.underworld, { catacombs: { reach: 300, egress: 400 } });
   assert.equal(foundationDepth({ h: 100 }), 12);
-  assert.ok(LAYERS.clearance.foundation === TRANSIT.clearance, 'the foundation clearance is the metro rule\'s');
+  assert.ok(LAYER_RULES.clearance.foundation === TRANSIT.clearance, 'the foundation clearance is the metro rule\'s');
 });

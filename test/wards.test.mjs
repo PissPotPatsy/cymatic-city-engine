@@ -75,11 +75,12 @@ test('local where it can be: a ward on one district leaves every building outsid
   assert.deepEqual(c.roads, base.roads);
 });
 
-test('the measured effects: megastructure tallest 780 m, city 134 lift stations and 70 m tanks', () => {
+test('the measured effects: megastructure tallest 780 m, city 164 lift stations (134 before 1.7.4) and 70 m tanks', () => {
   assert.equal(city(MEGA).stats.maxHeight, 600);
   assert.equal(city({ ...MEGA, magic: { wards: [{ where: 'all', gravity: 0.5 }] } }).stats.maxHeight, 780);
   const base = city(CITY), c = city({ ...CITY, magic: { wards: [{ where: 'all', gravity: 0.5 }] } });
-  assert.equal(base.infra.stats.liftStations, 26); assert.equal(c.infra.stats.liftStations, 134);
+  // 26 and 134 until 1.7.4, when sewers began to pass under the mains and cables they cross (deeper starts)
+  assert.equal(base.infra.stats.liftStations, 45); assert.equal(c.infra.stats.liftStations, 164);
   assert.equal(base.infra.stats.towerHeight, 35); assert.equal(c.infra.stats.towerHeight, 70);
   assert.ok(c.infra.water.towers.every((t) => t.height === 70));
 });

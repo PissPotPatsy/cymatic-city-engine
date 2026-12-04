@@ -5,7 +5,7 @@
 import { mulberry32 } from './cymatic-engine.js';
 import { DM } from './detmath.js';
 import { buildLey, LEY } from './ley.js';
-import { LAYERS, foundationDepth, segBox, streetElement, networkLayers, crownNeeds, foundationLayer, layerClearance, layerCheck } from './layers.js';
+import { LAYER_RULES, foundationDepth, segBox, streetElement, networkLayers, crownNeeds, foundationLayer, layerClearance, layerCheck } from './layers.js';
 import { buildCatacombs, catacombLayer, egressCheck } from './underworld.js';
 
 const G0 = 9.80665;
@@ -779,7 +779,7 @@ export function buildInfrastructure(layout) {
       const k = draft.byUp[u];
       route.push(streetElement(graph, 'sewer', sewerRoute.pedge[u], u, p, k >= 0 ? draft.pipes[k].diameter : 0, [0, 0], [0, 0]));
     }
-    const layers = [{ name: 'sewer', kind: 'street', clearance: LAYERS.clearance.sewer, elements: route },
+    const layers = [{ name: 'sewer', kind: 'street', clearance: LAYER_RULES.clearance.sewer, elements: route },
       ...networkLayers(graph, { mains: water.mains.filter((m) => !carriedEdge(graph.edges[m.edge])), feeders: power.feeders.filter((f) => !carriedEdge(graph.edges[f.edge])), transmission: power.transmission.filter((f) => !carriedEdge(graph.edges[f.edge])) })];
     crownNeeds(layout, graph, layers, 0).forEach(([na, nb], k) => {
       const el = route[k];
@@ -807,7 +807,7 @@ export function buildInfrastructure(layout) {
       for (let k = 0; k <= steps; k++) {
         for (const [bi] of bHash.near(add(A, scale3(sub(B, A), k / steps)), 80 + reach, rings)) {
           if (seen.has(bi)) continue; seen.add(bi);
-          if (footprintMeets(layout, A, B, layout.buildings[bi], UTILIDOR.width / 2)) depth = Math.max(depth, foundationDepth(layout.buildings[bi]) + LAYERS.clearance.foundation);
+          if (footprintMeets(layout, A, B, layout.buildings[bi], UTILIDOR.width / 2)) depth = Math.max(depth, foundationDepth(layout.buildings[bi]) + LAYER_RULES.clearance.foundation);
         }
       }
       return { edge: i, a: e.a, b: e.b, length: e.len, width: UTILIDOR.width, height: UTILIDOR.height, depth, carries: ['water', 'power', 'sewer', 'data', 'heat'] };
@@ -887,7 +887,7 @@ export function buildInfrastructure(layout) {
     // and below every utility tunnel it meets, by the metro's clearance
     if (utilidors.length) {
       const route = tunnels.map((t) => streetElement(graph, 'metro', t.edge, t.a, t.b, TRANSIT.diameter, [0, 0], [0, 0]));
-      const lay = [{ name: 'metro', kind: 'street', clearance: LAYERS.clearance.metro, elements: route }, ...networkLayers(graph, { utilidors })];
+      const lay = [{ name: 'metro', kind: 'street', clearance: LAYER_RULES.clearance.metro, elements: route }, ...networkLayers(graph, { utilidors })];
       for (const [na, nb] of crownNeeds(layout, graph, lay, 0)) depth = Math.max(depth, na + TRANSIT.diameter / 2, nb + TRANSIT.diameter / 2);
     }
     // one line depth per network keeps the profile continuous

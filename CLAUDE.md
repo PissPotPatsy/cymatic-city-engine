@@ -54,7 +54,7 @@ in CHANGELOG.md; what is next in ROADMAP.md and `docs/PHASE7-SPEC.md` (Phase 6's
   fantasy (`enforce: false`) still reports what would fail. When a city fails a check, the city changes,
   never the check.
 - **Indexing.** `query()` and the agent tools count from 0; the page and `ask()` count from 1.
-- **Tunables** (`TRAFFIC LAND WATER SEWER POWER TRANSIT GROWTH LEY LAYERS`) stay mutable exports so other engines
+- **Tunables** (`TRAFFIC LAND WATER SEWER POWER TRANSIT GROWTH LEY LAYER_RULES`) stay mutable exports so other engines
   retune without forking.
 - **Layers keep their clearance.** Everything under the plan is a layer in `src/layers.js` (street utilities in
   their cross-section slots, utility tunnels, metro, foundations, catacombs). A new underground thing joins the

@@ -6,9 +6,9 @@
 
 import { DM } from './detmath.js';
 import { resolveLey, findNexuses } from './ley.js';
-import { LAYERS } from './layers.js';
+import { LAYER_RULES } from './layers.js';
 
-export const ENGINE_VERSION = '1.7.3';
+export const ENGINE_VERSION = '1.7.4';
 const TAU = Math.PI * 2;
 const G0 = 9.80665;
 
@@ -492,7 +492,7 @@ function resolveUnderworld(v) {
   if (v.deeps != null && v.deeps !== false) throw new Error(`magic.underworld.deeps is not built in engine ${ENGINE_VERSION} (catacombs so far; the deeps come with Phase 7 stage 7d)`);
   const c = v.catacombs;
   if (c == null || c === false) return null;
-  const D = LAYERS.catacomb, out = { reach: D.reach, egress: D.egress };
+  const D = LAYER_RULES.catacomb, out = { reach: D.reach, egress: D.egress };
   if (c !== true) {
     if (typeof c !== 'object' || Array.isArray(c)) throw new Error('magic.underworld.catacombs is true or { reach, egress } (metres)');
     for (const k of Object.keys(c)) if (k !== 'reach' && k !== 'egress') throw new Error(`magic.underworld.catacombs: unknown key "${k}" (reach, egress)`);

@@ -23,13 +23,15 @@ const town = (o = TOWN) => { const k = JSON.stringify(o); if (!cache.has(k)) cac
 // Growth, pinned: the hash of toJSON of every keyframe (years 100, 8 keyframes), of the events and of the history.
 // History of these numbers: recorded on 1.5.0 before simulate() was split into schedule() and frameAt(), and
 // unchanged by the split (commit 41fbe43); re-recorded once in 1.6.0 when every stage moved to deterministic math
-// (src/detmath.js) and year frames gained meta.horizon. Since then they are the same in every runtime:
+// (src/detmath.js) and year frames gained meta.horizon; re-recorded in 1.7.4, when sewers began to pass under the
+// mains and cables they cross: every plan and the history are unchanged, the keyframes' networks and the lift-station
+// counts in the events moved. Since then they are the same in every runtime:
 // test/page.test.mjs hashes the same cities in Chromium. To re-record after an intended change to growth, run
 // this file with CYMATIC_RECORD=1 and paste the printed objects here.
 const GOLDEN = {
-  plain: { keyframes: ['43850a22e18957e0', '6ea65e76e996ccac', '67433c070a992827', '1ebc50d16c686382', 'caa72e2c16b4adba', 'a7002ed82420d7df', '7c9332c6b984270d', '08068bfe5da002ac'], events: '11c3a725b75c9e9d', history: '59c7d5aafcd0debf', rest: 'fea03e62b43bcd2a' },
-  chord: { keyframes: ['5e355c755989f912', 'c41207d8eb982bbe', '6e46dbee6e019853', '608f1463c31f84c1', '79d58a201dffb5d6', '4f4c9c55865f05b5', 'b8929c0feb639b1c', '5e64cf9331be6900'], events: '9c22d54a6c89eaae', history: 'bd122a015a62eacd', rest: '00fe89552d75dc77' },
-  valleys: { keyframes: ['db157b597aafd340', '94f8cce1a57ec431', 'a6614c47dc8b6333', '7dff6e0b5af6894a', '2a538669e325f52d', '379745c70c8b325d', '2bf826d0c562492c', '7995965b053624e1'], events: 'bef0328929cb93c8', history: 'd2daa640d4f73743', rest: 'fea03e62b43bcd2a' },
+  plain: { keyframes: ['0843bdad2c6d4d96', 'ee0dfb3076e37361', '077cb704cd201c42', '22db762f5fca9d5b', '4f208dfdfb4744d8', 'ab16d3b4ba371d43', '59a4fe82d3cb8424', 'c0abf117a5db93f1'], events: '4b6ea17a11e28bc6', history: '59c7d5aafcd0debf', rest: 'fea03e62b43bcd2a' },
+  chord: { keyframes: ['4e120d78c0696e3b', '4c34eeee0e75529c', 'f93956429317455b', 'a7136c8facf51221', '4702bae3628c9a53', 'fc41932168300527', '75f1e1384b797ab5', 'b0e0f3427c7a1414'], events: 'be0e09b52a8c03da', history: 'bd122a015a62eacd', rest: '00fe89552d75dc77' },
+  valleys: { keyframes: ['c9818c8b0cb7e6bd', 'ec5c7226ee8a07f3', 'a772f55f301f7724', '58b703e5d652b0d8', 'e31ebc33ff8f6d7e', 'f98aa84e4c15f1aa', 'fd05193521d657e6', 'cec438e8e9985378'], events: 'a16f19de4f252c7f', history: 'd2daa640d4f73743', rest: 'fea03e62b43bcd2a' },
 };
 const GOLDEN_PROFILES = { plain: TOWN, chord: { chord: [432, 540], preset: 'town' }, valleys: { ...TOWN, terrain: 'valleys' } };
 const GOLDEN_TOWN_JSON = 'df04083d97da14b0'; // toJSON(generateCity(TOWN))

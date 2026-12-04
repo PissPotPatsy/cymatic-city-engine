@@ -8,14 +8,14 @@
 //
 // Pure: plain data in, plain data out. Depths are metres below the local ground.
 import { DM } from './detmath.js';
-import { LAYERS, streetElement, crownNeeds, overlaps } from './layers.js';
+import { LAYER_RULES, streetElement, crownNeeds, overlaps } from './layers.js';
 
 const ceilCm = (x) => Math.ceil(x * 100 - 1e-6) / 100;
 
 // ctx: { graph, nearestNode(P) → node, dijkstra(graph, sources) → { d }, above: the layers above (network layers and
 // foundations), metro: the metro layer or null }
 export function buildCatacombs(layout, spec, ctx) {
-  const { graph, nearestNode, dijkstra } = ctx, C = LAYERS.catacomb;
+  const { graph, nearestNode, dijkstra } = ctx, C = LAYER_RULES.catacomb;
   const reach = spec.reach ?? C.reach, egress = spec.egress ?? C.egress;
   // seeds
   const ley = layout.meta.magic?.ley;
@@ -40,18 +40,18 @@ export function buildCatacombs(layout, spec, ctx) {
   });
   // crowns: below every layer above that the gallery shares plan position with, by the larger clearance
   const els = cand.map((ei) => streetElement(graph, 'catacomb', ei, graph.edges[ei].a, graph.edges[ei].b, C.width, [0, 0], [0, 0]));
-  const target = { name: 'catacomb', kind: 'street', clearance: LAYERS.clearance.catacomb, elements: els };
+  const target = { name: 'catacomb', kind: 'street', clearance: LAYER_RULES.clearance.catacomb, elements: els };
   const needs = crownNeeds(layout, graph, [target, ...ctx.above], 0);
   // and below the deepest utility on its own street, whatever slot it is in: the catacombs are a stratum under the
   // street's utilities, not beside them
   const deepest = new Map();
   for (const L of ctx.above) {
     if (L.kind !== 'street') continue;
-    const clear = Math.max(LAYERS.clearance.catacomb, L.clearance);
+    const clear = Math.max(LAYER_RULES.clearance.catacomb, L.clearance);
     for (const el of L.elements) deepest.set(el.edge, Math.max(deepest.get(el.edge) ?? 0, el.bottom[0] + clear, el.bottom[1] + clear));
   }
   els.forEach((el, k) => {
-    const crown = ceilCm(Math.max(LAYERS.clearance.catacomb, needs[k][0], needs[k][1], deepest.get(el.edge) ?? 0));
+    const crown = ceilCm(Math.max(LAYER_RULES.clearance.catacomb, needs[k][0], needs[k][1], deepest.get(el.edge) ?? 0));
     el.top = [crown, crown]; el.bottom = [ceilCm(crown + C.height), ceilCm(crown + C.height)];
   });
   // the metro below: a gallery whose floor does not clear a tunnel crown it meets by the larger clearance is left out
@@ -139,8 +139,8 @@ function placeEntrances(graph, galleries, seeds, egress) {
 
 // The catacomb layer for the registry.
 export const catacombLayer = (graph, galleries) => ({
-  name: 'catacomb', kind: 'street', clearance: LAYERS.clearance.catacomb,
-  elements: galleries.map((g) => streetElement(graph, 'catacomb', g.edge, g.a, g.b, LAYERS.catacomb.width, [g.crown, g.crown], [g.floor, g.floor])),
+  name: 'catacomb', kind: 'street', clearance: LAYER_RULES.clearance.catacomb,
+  elements: galleries.map((g) => streetElement(graph, 'catacomb', g.edge, g.a, g.b, LAYER_RULES.catacomb.width, [g.crown, g.crown], [g.floor, g.floor])),
 });
 
 // The `catacomb-egress` check: the farthest point of any gallery from an entrance, along galleries.
