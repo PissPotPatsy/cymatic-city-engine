@@ -834,3 +834,53 @@ test('CityJSON roads are traffic areas facing up; a sphere is refused', () => {
   assert.ok(new Set(L.roads.map((r) => r.era ?? 0)).size === 2, 'the chord has streets of both voices');
   assert.throws(() => toCityJSON(city({ ...TOWN, plate: 'sphere' })), /sphere plate has no flat map/);
 });
+
+// ---------------------------------------------------------------- the fantasy layers (Phase 7e)
+const MAGIC_TOWN = { frequency: 432, preset: 'town', magic: { wards: [{ where: { polarity: 1 }, gravity: 0.5 }], ley: true, underworld: { catacombs: true, deeps: true } } };
+
+test('glTF magic: groups ley, catacombs and deeps, at the ground and at true depth, valid; not written without the networks', async () => {
+  const L = withInfra(MAGIC_TOWN), I = L.infra, { doc, bin } = parseGLB(toGLB(L, { infra: true }));
+  const names = (g) => child(doc, g).children.map((i) => doc.nodes[i].name);
+  assert.deepEqual(names('ley'), ['ley_nexuses', 'ley_lines']);
+  assert.deepEqual(names('catacombs'), ['catacomb_galleries', 'catacomb_entrances']);
+  assert.deepEqual(names('deeps'), ['deep_roads', 'deep_shafts']);
+  const prim = (g, n) => doc.meshes[doc.nodes[child(doc, g).children.find((i) => doc.nodes[i].name === n)].mesh].primitives[0];
+  const pts = (g, n) => triples(read(doc, bin, prim(g, n).attributes.POSITION));
+  // counts and modes
+  assert.equal(prim('ley', 'ley_nexuses').mode, 0);
+  assert.equal(pts('ley', 'ley_nexuses').length, L.meta.magic.ley.nexuses.length);
+  assert.equal(pts('ley', 'ley_lines').length, 2 * I.ley.lines.length);
+  assert.equal(pts('catacombs', 'catacomb_galleries').length, 2 * I.underworld.catacombs.galleries.length);
+  assert.equal(pts('deeps', 'deep_roads').length, 2 * I.underworld.deeps.roads.length);
+  assert.equal(pts('deeps', 'deep_shafts').length, 2 * I.underworld.deeps.shafts.length);
+  for (const [g, n] of [['ley', 'ley_lines'], ['catacombs', 'catacomb_galleries'], ['deeps', 'deep_roads']]) { assert.equal(prim(g, n).mode, 1); assert.equal(doc.materials[prim(g, n).material].name, `magic:${n}`); }
+  // depths: galleries at the middle of their bore below their nodes, deep roads at the middle of theirs, shafts
+  // from the ground to the deep roads' floor
+  const g0 = I.underworld.catacombs.galleries[0], A = I.graph.nodes[g0.a].pos;
+  assert.ok(near(pts('catacombs', 'catacomb_galleries')[0], [A[0], A[1] - (g0.crown + g0.floor) / 2, A[2]], 1e-3));
+  const dp = I.underworld.deeps;
+  assert.ok(pts('deeps', 'deep_roads').every((p) => Math.abs(p[1] + (dp.top + dp.bottom) / 2) < 1e-3), 'deep roads at their depth under a flat plate');
+  const sh = pts('deeps', 'deep_shafts');
+  for (let k = 0; k < sh.length; k += 2) { assert.ok(Math.abs(sh[k][1]) < 1e-3 && Math.abs(sh[k + 1][1] + dp.bottom) < 1e-3); }
+  if (validator) assert.deepEqual(await validate(toGLB(L, { infra: true })), { errors: 0, warnings: 0, messages: [] });
+  assert.equal(child(parseGLB(toGLB(L)).doc, 'deeps'), null, 'not written unless the networks are');
+  assert.equal(child(parseGLB(toGLB(withInfra(), { infra: true })).doc, 'ley'), null, 'a city without magic has no such group');
+});
+
+test('GeoJSON magic: nexuses, ley lines, galleries, entrances, deep roads and shafts as their own kinds; buildings name their ward', () => {
+  const L = withInfra(MAGIC_TOWN), I = L.infra, gj = JSON.parse(toGeoJSON(L, { origin: [51.5, -0.12], infra: true }));
+  const count = (k) => gj.features.filter((f) => f.properties.kind === k).length;
+  assert.equal(count('leyNexus'), L.meta.magic.ley.nexuses.length);
+  assert.equal(count('leyLine'), I.ley.lines.length);
+  assert.equal(count('catacombGallery'), I.underworld.catacombs.galleries.length);
+  assert.equal(count('catacombEntrance'), I.underworld.catacombs.entrances.length);
+  assert.equal(count('deepRoad'), I.underworld.deeps.roads.length);
+  assert.equal(count('deepShaft'), I.underworld.deeps.shafts.length);
+  const warded = gj.features.filter((f) => f.properties.kind === 'building' && f.properties.ward === 0).length;
+  assert.equal(warded, L.wards[0].buildings);
+  const deep = gj.features.find((f) => f.properties.kind === 'deepRoad');
+  assert.equal(deep.properties.depth, Math.round(I.underworld.deeps.top * 1000) / 1000);
+  // a city without magic: none of these kinds, and no ward on any building
+  const plain = JSON.parse(toGeoJSON(withInfra(), { origin: [51.5, -0.12], infra: true }));
+  assert.ok(!plain.features.some((f) => ['leyNexus', 'leyLine', 'catacombGallery', 'catacombEntrance', 'deepRoad', 'deepShaft'].includes(f.properties.kind) || 'ward' in f.properties));
+});

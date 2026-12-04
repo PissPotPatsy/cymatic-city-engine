@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.7.7 — Phase 7e, exports: the ley, the catacombs and the deeps in glTF and GeoJSON (2026-12-04)
+
+Only with the networks (`--infra`, `{ infra: true }`), and only for a city that has them. Every other file is
+byte for byte as in 1.7.6, apart from the version.
+
+- **glTF:** three groups beside `underground`:
+  - `ley`: `ley_nexuses` as points at the ground, and `ley_lines` between them.
+  - `catacombs`: `catacomb_galleries` at the middle of their bore, and `catacomb_entrances` as vertical lines from
+    the street to the gallery floor.
+  - `deeps`: `deep_roads` at the middle of their bore, and `deep_shafts` from the ground to the deep roads' floor.
+  - Materials `magic:<name>`; on relief, points on the ground follow the elevation sampler. The glTF validator
+    reports 0 errors and 0 warnings on a town with all three.
+- **GeoJSON:**
+  - Kinds `leyNexus` (sign, strength, output, demand), `leyLine` (ends, capacity, load), `catacombGallery`
+    (crown, floor, edge), `catacombEntrance`, `deepRoad` (depth, piece, length) and `deepShaft` (bottom, edge).
+  - A building in a ward carries `ward`.
+- **CityJSON** is unchanged, as the spec says.
+- **Tests** (`test/formats.test.mjs` +2): counts, modes, materials, depths, validation, and nothing written for a
+  city without magic or without the networks.
+
 ## 1.7.6 — Phase 7d: the deeps (2026-12-04)
 
 `magic.underworld.deeps: true | { access }`. Off is nothing: without it, no new stage runs and every byte is as in
