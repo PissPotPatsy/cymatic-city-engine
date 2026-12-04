@@ -57,7 +57,8 @@ in CHANGELOG.md; what is next in ROADMAP.md and `docs/PHASE7-SPEC.md` (Phase 6's
 - **Tunables** (`TRAFFIC LAND WATER SEWER POWER TRANSIT GROWTH LEY LAYER_RULES`) stay mutable exports so other engines
   retune without forking.
 - **Layers keep their clearance.** Everything under the plan is a layer in `src/layers.js` (street utilities in
-  their cross-section slots, utility tunnels, metro tunnels and station boxes, foundations, catacombs). A new underground thing joins the
+  their cross-section slots, utility tunnels, metro tunnels and station boxes, foundations, catacombs, deep roads
+  and their shafts). A new underground thing joins the
   registry and passes `layer-clearance` against every other layer; every stock city passes it today
   (`test/layers.test.mjs`). A layer that must go under the others takes its depth from `crownNeeds`.
 

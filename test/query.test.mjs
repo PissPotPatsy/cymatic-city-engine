@@ -101,7 +101,7 @@ test('queries reject what they cannot answer, clearly', () => {
   assert.throws(() => query(C, { from: 'buildings', aggregate: { x: 'median:h' } }), /Unknown aggregate/);
   assert.throws(() => query(C, { from: 'buildings', where: [{ field: 'status', op: '=', value: 'lost' }] }), /need a `fail/);
   assert.throws(() => query(C, { from: 'towers', fail: { kind: 'tower', index: 0 } }), /applies to buildings and districts/);
-  assert.deepEqual([...COLLECTIONS].sort(), ['buildings', 'districts', 'liftStations', 'pipes', 'stations', 'streets', 'substations', 'towers', 'treatment', 'wards', 'nexuses', 'leyLines', 'galleries'].sort());
+  assert.deepEqual([...COLLECTIONS].sort(), ['buildings', 'districts', 'liftStations', 'pipes', 'stations', 'streets', 'substations', 'towers', 'treatment', 'wards', 'nexuses', 'leyLines', 'galleries', 'deepRoads'].sort());
 });
 
 test('a failure query is the impact model grouped by district', () => {

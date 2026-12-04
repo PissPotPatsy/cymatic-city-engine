@@ -45,7 +45,8 @@ const WORK = `async (base, sha) => {
     valleys: { frequency: 528, preset: 'town', terrain: 'valleys', plate: 'square' }, sphere: { frequency: 300, preset: 'town', plate: 'sphere' }, alien: { frequency: 300, preset: 'alien', seed: 3 },
     wards: { frequency: 432, preset: 'town', magic: { wards: [{ where: { polarity: 1 }, gravity: 0.5, height: 2 }, { where: { at: [60, -40] }, pressure: 0.7 }] } },
     ley: { frequency: 432, preset: 'town', plate: 'square', magic: { ley: true } }, 'ley sphere': { frequency: 300, preset: 'town', plate: 'sphere', magic: { ley: { flux: 200 } } },
-    catacombs: { frequency: 432, preset: 'town', magic: { ley: true, underworld: { catacombs: true } } } };
+    catacombs: { frequency: 432, preset: 'town', magic: { ley: true, underworld: { catacombs: true } } },
+    deeps: { frequency: 432, preset: 'town', magic: { underworld: { catacombs: true, deeps: true } } } };
   for (const [name, p] of Object.entries(cities)) {
     const L = E.generateCity(p);
     out[name + ' layout'] = await sha(E.toJSON(L));

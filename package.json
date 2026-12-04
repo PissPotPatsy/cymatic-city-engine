@@ -1,6 +1,6 @@
 {
   "name": "cymatic-city-engine",
-  "version": "1.7.5",
+  "version": "1.7.6",
   "type": "module",
   "private": true,
   "scripts": {
@@ -25,6 +25,7 @@
     "test:detmath": "node --test --test-reporter=./test/quiet-reporter.mjs test/detmath.test.mjs",
     "test:bundle": "node --test --test-reporter=./test/quiet-reporter.mjs test/bundle.test.mjs",
     "test:magic-query": "node --test --test-reporter=./test/quiet-reporter.mjs test/magic-query.test.mjs",
+    "test:deeps": "node --test --test-reporter=./test/quiet-reporter.mjs test/deeps.test.mjs",
     "test:layers": "node --test --test-reporter=./test/quiet-reporter.mjs test/layers.test.mjs",
     "test:ley": "node --test --test-reporter=./test/quiet-reporter.mjs test/ley.test.mjs",
     "test:wards": "node --test --test-reporter=./test/quiet-reporter.mjs test/wards.test.mjs",
