@@ -67,7 +67,8 @@ and a profile made by clicking the Magic panel (pick a building, ward its distri
 - Not changed: the Ten States separation is still checked within one street; between streets, `layer-clearance`
   keeps a sewer 0.45 m from any main it meets.
 
-**Mutation pass on the fixes:** of the reviewer's 11 real survivors, 10 now die and one (L4,
+**Mutation pass on the fixes:** of the reviewer's 11 real survivors, 10 now die (P1, the page turning
+`ley: { flux }` into `true`, among them) and one (L4,
 the projection breakpoints) is equivalent: the point it removes is the other element's own end, compared from that
 side. New mutants on the fixes, 17: 14 caught; 3 survive as equivalent (the guard on a stretch no site reaches, which
 cannot fire once those stretches are set aside, and the set-aside alone, which the guard and the pruning make up for;
