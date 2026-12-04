@@ -322,10 +322,16 @@ function boxesMeet(A, B) {
 // the least gap over the overlap is at one of these.
 function overlapSpan(sA, sB, sStar) {
   const dB = sub(sB.Q, sB.P), LB2 = dot(dB, dB), reach = sA.half + sB.half;
-  const tOf = (s) => { const X = add3(sA.P, scale(sub(sA.Q, sA.P), s)); return LB2 > 1e-12 ? dot(sub(X, sB.P), dB) / LB2 : 0; };
-  const distAt = (s) => { const X = add3(sA.P, scale(sub(sA.Q, sA.P), s)), Y = add3(sB.P, scale(dB, clamp01(tOf(s)))), D = sub(X, Y); return Math.sqrt(dot(D, D)); };
+  // (scalar forms of add3/scale/sub/dot, the same operations in the same order: the same bits, without the garbage)
+  const [P0, P1, P2] = sA.P, d0 = sA.Q[0] - P0, d1 = sA.Q[1] - P1, d2 = sA.Q[2] - P2, [R0, R1, R2] = sB.P, [e0, e1, e2] = dB;
+  const tOf = (s) => { const x0 = P0 + d0 * s, x1 = P1 + d1 * s, x2 = P2 + d2 * s; return LB2 > 1e-12 ? ((x0 - R0) * e0 + (x1 - R1) * e1 + (x2 - R2) * e2) / LB2 : 0; };
+  const distAt = (s) => {
+    const x0 = P0 + d0 * s, x1 = P1 + d1 * s, x2 = P2 + d2 * s, t = clamp01(tOf(s));
+    const D0 = x0 - (R0 + e0 * t), D1 = x1 - (R1 + e1 * t), D2 = x2 - (R2 + e2 * t);
+    return Math.sqrt(D0 * D0 + D1 * D1 + D2 * D2);
+  };
   // the boundary of the overlap between a point outside and a point inside it (distance is convex along A)
-  const boundary = (outside, inside) => { for (let k = 0; k < 40; k++) { const m = (outside + inside) / 2; if (distAt(m) < reach) inside = m; else outside = m; } return inside; };
+  const boundary = (outside, inside) => { for (let k = 0; k < 30; k++) { const m = (outside + inside) / 2; if (distAt(m) < reach) inside = m; else outside = m; } return inside; };
   const s0 = distAt(0) < reach ? 0 : boundary(0, sStar), s1 = distAt(1) < reach ? 1 : boundary(1, sStar);
   const ss = [s0, sStar, s1];
   const ta = tOf(0), tb = tOf(1);
