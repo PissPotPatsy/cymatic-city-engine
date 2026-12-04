@@ -14,6 +14,7 @@ export const EXPORT_COLORS = {
   road: { boulevard: '#efe2c2', ring: '#b9ac8d', spoke: '#8c8574', wall: '#d3a658' },
   tree: '#4f7a4a', ground: '#3a3830', water: '#3fa7e0', foundation: '#6f6a60',
   network: { sewer_pipes: '#a8864a', water_mains: '#3fa7e0', power_feeders: '#f2c14e', power_transmission: '#ef6a4a', transit_tunnels: '#9fb6c8', utility_tunnels: '#d7cbb0' },
+  magic: { ley_nexuses: '#b48cff', ley_lines: '#8a5cf6', catacomb_galleries: '#c9b28a', catacomb_entrances: '#e8dcc0', deep_roads: '#5a6b7d', deep_shafts: '#8fa3b8' },
 };
 
 // ---------------------------------------------------------------- small vector helpers
@@ -125,6 +126,32 @@ function networkSegments(layout) {
     ['utility_tunnels', I.utilidors.map((u) => [at(u.a, u.depth), at(u.b, u.depth)])],
   ];
 }
+// The fantasy layers (Phase 7), each as [group, [[name, 'lines' | 'points', positions]]]: the ley at the ground,
+// catacomb galleries and deep roads at the middle of their bore, entrances and shafts as vertical lines.
+// `ground(P)` puts a plan point on the ground (the relief sampler when there is one).
+function magicSegments(layout, ground) {
+  const I = layout.infra, nodes = I.graph.nodes, out = [];
+  const ley = I.ley, nex = layout.meta.magic?.ley?.nexuses;
+  if (ley && nex?.length) out.push(['ley', [
+    ['ley_nexuses', 'points', nex.map((x) => ground(x.pos))],
+    ['ley_lines', 'lines', ley.lines.map((l) => [ground(nex[l.a].pos), ground(nex[l.b].pos)])],
+  ]]);
+  const c = I.underworld?.catacombs;
+  if (c?.galleries.length) out.push(['catacombs', [
+    ['catacomb_galleries', 'lines', c.galleries.map((g) => [underground(layout, nodes[g.a].pos, (g.crown + g.floor) / 2), underground(layout, nodes[g.b].pos, (g.crown + g.floor) / 2)])],
+    ['catacomb_entrances', 'lines', c.entrances.map((e) => { const g = c.galleries.find((x) => x.a === e.node || x.b === e.node); return [nodes[e.node].pos, underground(layout, nodes[e.node].pos, g ? g.floor : 0)]; })],
+  ]]);
+  const d = I.underworld?.deeps;
+  if (d && !d.reason && d.roads.length) {
+    const mid = (d.top + d.bottom) / 2;
+    out.push(['deeps', [
+      ['deep_roads', 'lines', d.roads.map((r) => [underground(layout, ground(r.a), mid), underground(layout, ground(r.b), mid)])],
+      ['deep_shafts', 'lines', d.shafts.map((s) => { const P = ground(s.pos); return [P, underground(layout, P, s.bottom)]; })],
+    ]]);
+  }
+  return out;
+}
+
 function needInfra(layout, what) {
   if (!layout.infra) throw new Error(`${what}: the networks were asked for but this layout has none; build them first (layout.infra = buildInfrastructure(layout))`);
 }
@@ -283,6 +310,21 @@ function buildGltf(layout, opts = {}) {
       }
     }
   }
+  // the fantasy layers, when the networks are written
+  if (opts.infra) {
+    const sphere = isSphere(layout), relief = !sphere && (meta.terrain?.mode ?? 'flat') !== 'flat' && typeof opts.elevation === 'function';
+    const ground = (P) => (relief ? [P[0], opts.elevation(P[0], P[2]), P[2]] : P);
+    for (const [gname, parts] of magicSegments(layout, ground)) {
+      const g = group(gname);
+      for (const [name, how, items] of parts) {
+        if (!items.length) continue;
+        const pos = [];
+        if (how === 'points') for (const P of items) pos.push(P[0], P[1], P[2]);
+        else for (const [A, B] of items) pos.push(A[0], A[1], A[2], B[0], B[1], B[2]);
+        g.children.push(W.node({ name, mesh: W.mesh(name, { attributes: { POSITION: W.floats(pos, 3, 'VEC3', ARRAY_BUFFER, true) }, mode: how === 'points' ? 0 : 1, material: W.material(`magic:${name}`, C.magic[name]) }) }));
+      }
+    }
+  }
   // an empty group says nothing: drop it (the root always stays)
   for (const n of doc.nodes) if (n.children && !n.children.length) delete n.children;
   if (instanced) doc.extensionsUsed = ['EXT_mesh_gpu_instancing'];
@@ -413,6 +455,7 @@ export function toGeoJSON(layout, opts = {}) {
     if (area2 < 0) ring.reverse(); // exterior rings run counter-clockwise
     ring = [...ring, ring[0]];
     const id = b.source ?? i, props = { index: id, district: b.district, zone: b.zone, floors: b.floors, height: r3(b.h), elevation: elevationOf(b.pos), shape: b.shape, era: b.era ?? 0, landmark: !!b.landmark };
+    if (b.ward != null) props.ward = b.ward;
     if (b.built !== undefined) { props.built = b.built; props.rebuilt = b.rebuilt; }
     feature(`b${id}`, 'building', { type: 'Polygon', coordinates: [ring] }, props);
   });
@@ -436,6 +479,22 @@ export function toGeoJSON(layout, opts = {}) {
     lines('transmission', 'powerTransmission', I.power.transmission, (o) => [o.a, o.b], (o) => ({ depth: o.depth, kV: o.kV }));
     lines('tunnel', 'metroTunnel', I.transit.tunnels, (o) => [o.a, o.b], (o) => ({ depth: o.depth, diameter: o.diameter, line: o.line }));
     lines('utilidor', 'utilityTunnel', I.utilidors, (o) => [o.a, o.b], (o) => ({ depth: o.depth }));
+    // the fantasy layers (Phase 7)
+    const nex = layout.meta.magic?.ley?.nexuses;
+    if (I.ley && nex) {
+      nex.forEach((x, i) => feature(`nexus${i}`, 'leyNexus', { type: 'Point', coordinates: pos(x.pos) }, { sign: x.sign, strength: r3(x.strength), outputMW: r3(x.outputMW), demandMW: r3(I.ley.nexuses[i]?.demandMW ?? 0) }));
+      I.ley.lines.forEach((l, i) => line(`ley${i}`, 'leyLine', pos(nex[l.a].pos), pos(nex[l.b].pos), { a: l.a, b: l.b, capacityMW: r3(l.capacityMW), loadMW: r3(l.loadMW) }));
+    }
+    const cat = I.underworld?.catacombs;
+    if (cat) {
+      lines('gallery', 'catacombGallery', cat.galleries, (o) => [o.a, o.b], (o) => ({ crown: o.crown, floor: o.floor, edge: o.edge }));
+      cat.entrances.forEach((e, i) => feature(`entrance${i}`, 'catacombEntrance', { type: 'Point', coordinates: at(e.node) }, { seed: !!e.seed }));
+    }
+    const dp = I.underworld?.deeps;
+    if (dp && !dp.reason) {
+      dp.roads.forEach((r, i) => line(`deep${i}`, 'deepRoad', pos(r.a), pos(r.b), { depth: r3(dp.top), piece: r.piece, length: r3(r.length) }));
+      dp.shafts.forEach((s, i) => feature(`shaft${i}`, 'deepShaft', { type: 'Point', coordinates: pos(s.pos) }, { bottom: r3(s.bottom), edge: s.edge }));
+    }
   }
   const doc = { type: 'FeatureCollection', cymatic: identityOf(layout, { origin: opts.origin, bearing }) };
   if (features.length) doc.bbox = bbox;
