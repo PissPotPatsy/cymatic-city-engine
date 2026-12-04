@@ -25,10 +25,11 @@ import { generateCity, fieldPreview, toJSON, toOBJ, ENGINE_VERSION } from '../sr
 import { cityAt } from '../src/simulation.js';
 import { toGLB, toGLTF, toGeoJSON, toCityJSON } from '../src/export.js';
 import { cityOf, query, ask, metricsOf, agentTools, METRICS } from '../src/query.js';
+import { toOctaveGrid, octaveGridFile, toOctaveMod, OCTAVE_GRID_PRESETS } from '../src/adapters/octave.js';
 
 const COMMANDS = ['summary', 'checks', 'metrics', 'query', 'ask', 'generate', 'export', 'tools', 'help'];
 // file formats by extension, longest first (so city.city.json is CityJSON, not plain JSON)
-const FORMATS = [['.city.json', 'cityjson'], ['.geojson', 'geojson'], ['.gltf', 'gltf'], ['.glb', 'glb'], ['.obj', 'obj'], ['.json', 'json']];
+const FORMATS = [['.octave-mod.json', 'octave-mod'], ['.octave-grid.js', 'octave-grid'], ['.city.json', 'cityjson'], ['.geojson', 'geojson'], ['.gltf', 'gltf'], ['.glb', 'glb'], ['.obj', 'obj'], ['.json', 'json']];
 export const formatOf = (file) => FORMATS.find(([ext]) => file.toLowerCase().endsWith(ext))?.[1] ?? null;
 
 export function parseArgs(argv, readStdin = () => readFileSync(0, 'utf8')) {
@@ -59,6 +60,13 @@ export function parseArgs(argv, readStdin = () => readFileSync(0, 'utf8')) {
       case '--no-trees': out.flags.noTrees = true; break;
       case '--origin': { const parts = val().split(','); if (parts.length !== 2) throw new Error('--origin needs "latitude,longitude", for example --origin 45.07,7.69'); out.flags.origin = parts.map((v) => num(v, 'origin')); break; }
       case '--bearing': out.flags.bearing = num(val(), 'bearing'); break;
+      case '--grid': out.flags.grid = val(); break;
+      case '--window': { const parts = val().split(',').map((v) => num(v, 'window')); if (parts.length !== 4) throw new Error('--window needs x0,x1,y0,y1 in city radii, for example --window -0.48,0.48,-0.4,0.95'); out.flags.window = parts; break; }
+      case '--cells': { const parts = val().split(',').map((v) => num(v, 'cells')); if (parts.length !== 2) throw new Error('--cells needs w,h, for example --cells 160,226'); out.flags.cells = parts; break; }
+      case '--key': out.flags.key = val(); break;
+      case '--name': out.flags.name = val(); break;
+      case '--mod-id': out.flags.modId = val(); break;
+      case '--city-name': out.flags.cityName = val(); break;
       case '--q': out.flags.q = val(); break;
       case '--out': case '-o': out.flags.out = val(); break;
       case '--infra': out.flags.infra = true; break;
@@ -143,10 +151,14 @@ commands
   metrics   named metrics: ${Object.keys(METRICS).join(', ')}
   query     structured query: --q '<json>'   (see src/query.js FIELDS)
   ask       plain-English question (template parser)
-  generate  --out file.glb | .gltf | .geojson | .city.json | .obj | .json   (export is the same command)
+  generate  --out file.glb | .gltf | .geojson | .city.json | .obj | .json | .octave-grid.js | .octave-mod.json
+            (export is the same command)
             --infra adds the networks; --format names the format when the extension does not
             glTF: --paint zone|era, --instanced (EXT_mesh_gpu_instancing), --no-trees
             GeoJSON: --origin lat,lon (required), --bearing degrees clockwise from north
+            Octave grid (Echoes of the Shattered Octave): --grid tiers92|wall100, or --window x0,x1,y0,y1 --cells w,h;
+              --key (six characters), --name CONSTANT
+            Octave mod: --mod-id id --city-name "Name"; the profile turns on magic.underworld
   tools     agent tool names, descriptions and schema sizes
 
 time        --year Y [--horizon H] works with every city command: the city as it stood Y years into a growth
@@ -161,8 +173,8 @@ profile     JSON string or file.json, or -f/--frequency, --chord 432,540[:w], --
 output      text by default; --json for machine-readable; --strict exits 2 when any check fails (with --infra, the networks' too)`;
 
 // flags that only mean something to `generate`, and the formats each applies to
-const EXPORT_FLAGS = { out: ['--out', null], format: ['--format', null], origin: ['--origin', ['geojson']], bearing: ['--bearing', ['geojson']], paint: ['--paint', ['glb', 'gltf']], instanced: ['--instanced', ['glb', 'gltf']], noTrees: ['--no-trees', ['glb', 'gltf']] };
-const FORMAT_NAMES = { glb: 'glTF', gltf: 'glTF', geojson: 'GeoJSON', cityjson: 'CityJSON', obj: 'OBJ', json: 'JSON' };
+const EXPORT_FLAGS = { out: ['--out', null], format: ['--format', null], grid: ['--grid', ['octave-grid']], window: ['--window', ['octave-grid']], cells: ['--cells', ['octave-grid']], key: ['--key', ['octave-grid']], name: ['--name', ['octave-grid']], modId: ['--mod-id', ['octave-mod']], cityName: ['--city-name', ['octave-mod']], origin: ['--origin', ['geojson']], bearing: ['--bearing', ['geojson']], paint: ['--paint', ['glb', 'gltf']], instanced: ['--instanced', ['glb', 'gltf']], noTrees: ['--no-trees', ['glb', 'gltf']] };
+const FORMAT_NAMES = { 'octave-grid': 'an Octave grid', 'octave-mod': 'an Octave mod', glb: 'glTF', gltf: 'glTF', geojson: 'GeoJSON', cityjson: 'CityJSON', obj: 'OBJ', json: 'JSON' };
 
 // io.log prints a line; io.write puts file bytes on standard output (--out -); io.note reports beside them;
 // io.stdin reads a profile given as -
@@ -255,7 +267,16 @@ export function run(argv, io = {}) {
         else writeFileSync(name, body);
         written.push({ file: toStdout ? '(standard output)' : name, bytes: typeof body === 'string' ? Buffer.byteLength(body) : body.length });
       };
-      if (format === 'json') write(file, toJSON(layout));
+      if (format === 'octave-grid') {
+        if (!a.flags.grid && !a.flags.window) throw new Error(`an Octave grid needs --grid ${Object.keys(OCTAVE_GRID_PRESETS).join('|')} or --window x0,x1,y0,y1 with --cells w,h`);
+        if (a.flags.window && !a.flags.cells) throw new Error('--window needs --cells w,h');
+        const g = toOctaveGrid(city.layout, { ...(a.flags.grid ? { preset: a.flags.grid } : {}), ...(a.flags.window ? { window: a.flags.window, w: a.flags.cells[0], h: a.flags.cells[1] } : {}), ...(a.flags.key ? { key: a.flags.key } : {}) });
+        write(file, octaveGridFile(g, { name: a.flags.name ?? 'CYMATIC_GRID', note: `${city.layout.meta.frequency} Hz, engine ${city.layout.meta.engine}.` }));
+      } else if (format === 'octave-mod') {
+        if (!a.flags.modId) throw new Error('an Octave mod needs --mod-id (3-24 characters: a-z, 0-9, _), and --city-name for its titles');
+        if (!city.layout.meta.magic?.underworld && !a.profile.magic?.underworld) throw new Error('an Octave mod is the city\'s catacombs and deeps: the profile needs "magic": { "underworld": { "catacombs": true, "deeps": true } }');
+        write(file, JSON.stringify(toOctaveMod(city, { id: a.flags.modId, cityName: a.flags.cityName }).mod, null, 2) + '\n');
+      } else if (format === 'json') write(file, toJSON(layout));
       else if (format === 'obj') write(file, toOBJ(layout));
       else if (format === 'geojson') {
         if (!a.flags.origin) throw new Error('GeoJSON places the city on the Earth: give --origin latitude,longitude (and --bearing if plan-north is not north)');

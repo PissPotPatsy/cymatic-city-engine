@@ -1,6 +1,6 @@
 # Phase 8 — Master-engine integration: spec
 
-Status: **draft, for sleeves' ruling.** Written 2026-12-04 against engine 1.7.9. sleeves asked on 2026-12-04 to
+Status: **calls approved by sleeves on 2026-12-04** (A, B, C and E as recommended; D: only a region's largest city is laid out by its note, so Resonance's is Oakhaven). 8a, 8b, 8c and 8e built and committed after sleeves saw the pictures (2026-12-04). 8d waits for the Forge on PissPotPatsy. Written 2026-12-04 against engine 1.7.9. sleeves asked on 2026-12-04 to
 connect the city engine to *Echoes of the Shattered Octave* (the browser RPG,
 `PissPotPatsy/echoes-of-the-shattered-octave`), its standalone HD-2D game *Resonance*
 (`PissPotPatsy/echoes-of-the-shattered-octave-resonance`), and the Forge (`idtech3-nextgen-forge`, to be copied to
@@ -116,3 +116,30 @@ A small script in the game regenerates every generated file from it and fails if
 - The growth log and ward failures as Octave quest triggers.
 - Terrain or magic fields from the Forge into this engine.
 - An ARMATURE (tabletop) adapter: printable plans at a chosen scale.
+
+## As built (2026-12-04)
+
+- **8e places tables.** `tools/cymatic/places.json` and `tools/cymatic/regen.mjs` in each game. The Octave table has
+  the eight great cities (the Organum has no note); Resonance's has Oakhaven alone. `--check` regenerates and fails on
+  any changed byte.
+- **8b Octave mod** (`src/adapters/octave.js`, `toOctaveMod`, `octaveDungeon`; CLI `--out x.octave-mod.json --mod-id
+  --city-name`). Two catacomb dungeons and one in the deeps under each great city, 40 × 40 cells of 2 m, stairs chosen
+  by how much passage they open on, with windows that do not overlap. Rock all round, only what the stair reaches is
+  open, the way out is the nearest other stair in the square or else the farthest cell, lamps where three ways meet,
+  tombs and bones at dead ends. Catacombs take the game's `t_catacomb` walls and `t_stone` ceiling (its own
+  ossuaries' pairing); the deeps `t_stone` and `c_rock`. All eight cities' mods pass `MODS.validate` with 0 errors and
+  0 warnings, and Sol-Luminary's were walked in the game.
+- **8a Octave grid** (`toOctaveGrid`, `octaveGridFile`; CLI `--out x.octave-grid.js --grid tiers92|wall100` or
+  `--window --cells`). Pillow 13's drawing is ported step for step (truncated vertices, its float32 scan line and
+  corner rule, its wide-line polygon, its Bresenham, its two-pass box filter), so on the same plan the adapter and the
+  game's Python scripts agree on every cell (0 of 36,160 and 0 of 49,476), and 80 recorded Pillow shapes match pixel
+  for pixel (`test/fixtures/pillow-shapes.json`). Against the shipped grids, 4 and 26 cells differ: the plans moved
+  that much since 14 Nov. Call B stands: the shipped grids stay. A square plate's rim is square.
+- **8c Resonance** (`src/adapters/resonance.js`, `toResonanceZone`). Resonance's houses are 150–320 px wide on a
+  100 px collider, which fits between the plan's streets only at about 3.5 px a metre; there the 174 Hz figure's oval
+  ring and spokes cross Oakhaven's edges, but its heart is the hand-made town. So the plan gives Oakhaven 134 street
+  pieces, 3 houses that front its streets, and 2 lamps; everything named, the nine unnamed houses, the trees, the
+  square, the gate and the mast are kept out. `world2d.js` uses the plan when `js/resonance/oakhaven-plan.js` is
+  loaded and keeps the town's random draws unchanged. Shown to sleeves with the other option (let the plan replace the
+  nine unnamed houses); he went ahead without choosing it, so the town keeps them.
+- **Determinism scan** now reads `src/adapters/` too.

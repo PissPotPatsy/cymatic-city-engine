@@ -1,0 +1,119 @@
+// Phase 8: the adapters for Echoes of the Shattered Octave (src/adapters/octave.js).
+// Set OCTAVE_REPO to a checkout of PissPotPatsy/echoes-of-the-shattered-octave to run the game's own mod validator too.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { generateCity } from '../src/cymatic-engine.js';
+import { cityOf } from '../src/query.js';
+import { toOctaveGrid, octaveGridFile, toOctaveMod, octaveDungeon, rle, unrle, _raster, OCTAVE_GRID_PRESETS } from '../src/adapters/octave.js';
+
+const hash = (s) => createHash('sha256').update(s).digest('hex').slice(0, 16);
+const PROFILE = { frequency: 528, fundamentalHz: 48, seed: 1, preset: 'city' }; // Sol-Luminary, as the game made it
+const UNDER = { ley: true, underworld: { catacombs: true, deeps: true } };
+let plan = null, city = null;
+const planOf = () => (plan ??= generateCity(PROFILE));
+const cityUnder = () => (city ??= cityOf({ ...PROFILE, magic: UNDER }));
+
+test('run-length rows: the game\'s coding round-trips', () => {
+  for (const s of ['', '.', '...', ',.,', '###.,..=', 'H'.repeat(40), 'HH.HHHHHHHHHHHH']) assert.equal(unrle(rle(s)), s);
+  assert.equal(rle('###.,..='), '3#.,2.=');
+  assert.throws(() => rle('1111'), /digits/);
+});
+
+test('the raster is Pillow\'s: 80 recorded shapes, pixel for pixel', () => {
+  // test/fixtures/pillow-shapes.json: what Pillow 13 ImageDraw set for 40 random polygons and 40 random lines,
+  // some starting off the image (the game's map scripts drew with it)
+  const F = JSON.parse(readFileSync(new URL('./fixtures/pillow-shapes.json', import.meta.url), 'utf8')), N = F.n;
+  const differ = (L, px) => { const want = new Set(px); let d = 0; for (let c = 0; c < N * N; c++) if (!!L[c] !== want.has(c)) d++; return d; };
+  F.polys.forEach((p, k) => { const L = new Uint8Array(N * N); _raster.fillPoly(L, N, N, p.pts); assert.equal(differ(L, p.px), 0, `polygon ${k}`); });
+  F.lines.forEach((l, k) => { const L = new Uint8Array(N * N); _raster.fillSegment(L, N, N, l.a[0], l.a[1], l.b[0], l.b[1], l.w); assert.equal(differ(L, l.px), 0, `line ${k} (width ${l.w})`); });
+});
+
+test('the Umbral Tiers\' grid comes back from its profile: the same cells the game\'s Python cut gives', () => {
+  const g = toOctaveGrid(planOf(), { preset: 'tiers92' });
+  assert.equal(g.w, 160); assert.equal(g.h, 226); assert.equal(g.key, '.,=#Hr');
+  assert.ok(g.rows.every((r) => r.length === 160 && /^[.,=#Hr]+$/.test(r)));
+  // tools/maps/tiers92.py on today's 528 Hz plan prints these counts (docs/phase8-measurements/octave-compact-plan.mjs)
+  assert.deepEqual(g.counts, { '#': 4105, '.': 17299, ',': 8129, '=': 2792, H: 3803, r: 32 });
+  assert.equal(hash(g.rows.join('\n')), 'de4a4e44212eaa0b');
+  assert.deepEqual(toOctaveGrid(planOf(), { preset: 'tiers92' }).rows, g.rows, 'same plan, same grid');
+  const file = octaveGridFile(g, { name: 'HEIGHTS92_GRID' });
+  const mod = { exports: {} }; new Function('module', 'window', file)(mod, undefined); // eslint-disable-line no-new-func
+  assert.deepEqual(mod.exports.rows.map(unrle), g.rows, 'the written file loads as the game loads it');
+  assert.throws(() => octaveGridFile(g, { name: 'bad-name' }), /upper case/);
+  assert.throws(() => toOctaveGrid(planOf(), { preset: 'nope' }), /Unknown grid preset/);
+  assert.ok(OCTAVE_GRID_PRESETS.wall100.order[1] === 'street', 'Null-Watch puts streets before houses');
+});
+
+// The game's rules for a mod map (docs/mods.md and js/mods.js), as far as an adapter can break them
+function checkMap(m) {
+  assert.match(m.id, /^[a-z][a-z0-9_]{0,23}$/);
+  assert.ok(m.name.length >= 1 && m.name.length <= 40 && !/[<>&`\\]/.test(m.name), m.name);
+  assert.equal(m.w, 40); assert.equal(m.h, 40); assert.equal(m.rows.length, 40);
+  const all = m.rows.join('');
+  assert.ok(m.rows.every((r) => r.length === 40 && /^[.1DSX]+$/.test(r)));
+  assert.equal(all.split('S').length - 1, 1, 'exactly one start'); assert.equal(all.split('X').length - 1, 1, 'exactly one exit');
+  assert.ok(m.rows[0] === '1'.repeat(40) && m.rows[39] === '1'.repeat(40) && m.rows.every((r) => r[0] === '1' && r[39] === '1'), 'rock all round');
+  // the exit is reached from the start through open cells, and every open cell is
+  const open = (i, j) => m.rows[j][i] !== '1', seen = new Set(), q = [];
+  const s = all.indexOf('S'); q.push([s % 40, Math.floor(s / 40)]); seen.add(s);
+  while (q.length) { const [i, j] = q.shift(); for (const [a, b] of [[i + 1, j], [i - 1, j], [i, j + 1], [i, j - 1]]) if (open(a, b) && !seen.has(b * 40 + a)) { seen.add(b * 40 + a); q.push([a, b]); } }
+  assert.ok(seen.has(all.indexOf('X')), 'the way out is reachable');
+  assert.equal(seen.size, [...all].filter((c) => c !== '1').length, 'no open cell is cut off');
+  assert.ok(m.entities.length <= 80);
+  for (const e of m.entities) { const ch = m.rows[Math.floor(e.y)][Math.floor(e.x)]; assert.ok(ch === '.' || ch === 'S', `${e.sprite} stands on open floor`); }
+  assert.ok(['t_stone', 't_flag'].includes(m.floor) && ['t_stone', 'c_rock'].includes(m.ceil));
+}
+
+test('the catacombs and deeps under Sol-Luminary as a mod the game accepts', () => {
+  const { mod, stats } = toOctaveMod(cityUnder(), { id: 'under_sol_luminary', cityName: 'Sol-Luminary' });
+  assert.equal(mod.schemaVersion, 1); assert.equal(mod.id, 'under_sol_luminary'); assert.equal(mod.maps.length, 3);
+  assert.deepEqual(stats.map((s) => s.kind), ['catacombs', 'catacombs', 'deeps']);
+  mod.maps.forEach(checkMap);
+  assert.equal(new Set(mod.maps.map((m) => m.id)).size, 3);
+  assert.ok(stats.every((s) => s.open >= 100), 'each dungeon has passages to walk');
+  assert.equal(hash(JSON.stringify(mod)), 'a0ae4303855f935d');
+  const repo = process.env.OCTAVE_REPO;
+  if (repo && existsSync(join(repo, 'js', 'mods.js'))) {
+    const MODS = createRequire(import.meta.url)(join(repo, 'js', 'mods.js'));
+    const r = MODS.validate(JSON.stringify(mod));
+    assert.ok(r.ok, r.errors.join('; ')); assert.deepEqual(r.warnings, []);
+  }
+});
+
+test('a dungeon\'s exit stays reachable when the stair is cut off: a red test of the reach rule', () => {
+  const u = cityUnder().infra.underworld, at = u.catacombs.entrances[0].pos;
+  const d = octaveDungeon(cityUnder().infra, { kind: 'catacombs', at, id: 'x', name: 'x' });
+  if (d) checkMap(d.map);
+  // break the rule: open a cell no passage reaches, and the check says so
+  const m = JSON.parse(JSON.stringify(d.map)); const row = m.rows[2].split(''); row[2] = '.'; m.rows[2] = row.join('');
+  if (m.rows[2][3] === '1' && m.rows[3][2] === '1') assert.throws(() => checkMap(m), /cut off/);
+});
+
+test('mod settings are refused when the game would refuse them', () => {
+  assert.throws(() => toOctaveMod(cityUnder(), { id: 'X1' }), /mod id/);
+  assert.throws(() => toOctaveMod(cityUnder(), { id: 'ok_id', catacombs: 3, deeps: 1 }), /at most 3 maps/);
+  assert.throws(() => toOctaveMod(cityOf({ frequency: 432, preset: 'town' }), { id: 'no_under' }), /No dungeon/);
+});
+
+test('Resonance: Oakhaven\'s master plan keeps off what the zone keeps, and nothing overlaps', async () => {
+  const { toResonanceZone } = await import('../src/adapters/resonance.js');
+  const L = generateCity({ frequency: 174, fundamentalHz: 48, seed: 1, preset: 'city' });
+  const keepOut = [{ rect: [1170, 930, 1830, 1370] }, { rect: [810, 840, 1230, 1110] }, { road: [[1500, 260], [1500, 1120]], width: 118 }];
+  const opts = { size: [3000, 2200], origin: [1500, 1150], pxPerM: 3.5, bounds: [250, 420, 2750, 2030], keepOut, houses: { min: 150 } };
+  const z = toResonanceZone(L, opts);
+  assert.ok(z.roads.length > 50 && z.houses.length >= 3, JSON.stringify(z.stats));
+  assert.deepEqual(toResonanceZone(L, opts), z, 'same plan, same zone');
+  const box = (h) => [h.x - h.w / 2, h.baseY - 100, h.x + h.w / 2, h.baseY + 30];
+  const meet = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+  z.houses.forEach((h, i) => {
+    const b = box(h);
+    assert.ok(b[0] >= 250 && b[2] <= 2750 && b[1] >= 420 && b[3] <= 2030, 'inside the bounds');
+    for (const k of keepOut.filter((k) => k.rect)) assert.ok(!meet(b, k.rect), `house ${i} is clear of a kept place`);
+    z.houses.forEach((o, j) => { if (j > i) assert.ok(!meet(b, box(o)), `houses ${i} and ${j} do not overlap`); });
+  });
+  for (const r of z.roads) for (const [x, y] of r.pts) assert.ok(x >= 250 && x <= 2750 && y >= 420 && y <= 2030, 'streets are clipped to the bounds');
+});

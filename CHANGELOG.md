@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased — Phase 8: the Octave games (2026-12-04)
+
+- `src/adapters/octave.js`: `toOctaveGrid` (a city cut into Echoes of the Shattered Octave's cells, the same cells as
+  the game's Pillow scripts), `octaveGridFile`, `toOctaveMod` and `octaveDungeon` (the catacombs and deeps under a
+  great city as a data-only mod the game imports), `rle`/`unrle`.
+- `src/adapters/resonance.js`: `toResonanceZone` (a city's heart laid round a hand-made Resonance zone).
+- CLI: `generate --out x.octave-grid.js` (`--grid`, `--window`, `--cells`, `--key`, `--name`) and
+  `--out x.octave-mod.json` (`--mod-id`, `--city-name`).
+- `test/adapters.test.mjs` (7 tests; `OCTAVE_REPO` runs the game's own validator); the determinism scan reads
+  `src/adapters/`.
+- `ENGINE_VERSION` stays 1.7.9: no shape or byte of any existing output changes (full suite 226 passed, 0 failed, 1 skipped);
+  the adapters are new modules beside the contract, and the games' places tables name 1.7.9.
+- Shown to sleeves as pictures and GIFs before commit: Sol-Luminary's dungeons walked in the game, the Tiers and Null-Watch
+  against the adapter, the eight great cities' grids, Resonance's Oakhaven before and after.
+
 ## 1.7.9 — the Phase 7 independent review, and its fixes (2026-12-04)
 
 ### Independent review of Phase 7 (f52218e..ba6fd13, 2026-12-04)
