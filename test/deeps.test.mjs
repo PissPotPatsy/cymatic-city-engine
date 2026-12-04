@@ -83,6 +83,7 @@ test('reachable: no point is farther than 800 m from a shaft along the deeps, by
     };
     const w = far(shaftKeys);
     assert.ok(w <= dp.access + 1, `${JSON.stringify(p)}: a point ${w.toFixed(0)} m from a shaft`);
+    assert.ok(Math.abs(w - dp.farthestM) < 1, `the builder says ${dp.farthestM}, the search ${w}`);
     // shafts on streets without a metro tunnel or a bridge, inside the street
     const tunnelEdge = new Set(I.transit.tunnels.map((t) => t.edge));
     for (const s of dp.shafts) {
@@ -148,7 +149,21 @@ test('what no shaft can reach is left out and counted, and what is kept is withi
   assert.ok(dp.farthestM <= 60 + 1e-6, `kept roads within 60 m of a shaft: ${dp.farthestM}`);
   assert.equal(check(I, 'deep-access').status, 'pass', check(I, 'deep-access').value);
   assert.match(check(I, 'deep-access').value, /left out, out of reach of any shaft/);
-  assert.ok(dp.roads.every((r) => r.length >= LAYER_RULES.deep.minSegment - 1e-9), 'kept stretches are 20 m or more');
+  // kept stretches are 20 m or more, unless a shaft opens into them; every shaft stands over a kept road
+  const dseg = (P, r) => { const ab = [r.b[0] - r.a[0], r.b[2] - r.a[2]], l2 = ab[0] ** 2 + ab[1] ** 2, t = Math.max(0, Math.min(1, ((P[0] - r.a[0]) * ab[0] + (P[2] - r.a[2]) * ab[1]) / l2)); return Math.hypot(r.a[0] + ab[0] * t - P[0], r.a[2] + ab[1] * t - P[2]); };
+  const holds = (r) => dp.shafts.some((s) => dseg(s.pos, r) <= dp.width / 2);
+  assert.ok(dp.roads.every((r) => r.length >= LAYER_RULES.deep.minSegment - 1e-9 || holds(r)), 'kept stretches are 20 m or more, or hold a shaft');
   const full = built({ frequency: 432, preset: 'town', magic: DEEPS }).I.underworld.deeps;
   assert.ok(Math.abs(dp.km + dp.skipped.unreachedKm - full.km) < 0.05, `kept + left out = the whole: ${dp.km} + ${dp.skipped.unreachedKm} vs ${full.km}`);
+  // only what no shaft could reach is left out: the placement does not stop at the first stretch it cannot help
+  // (review 1.7.9, F2: at a 150 m reach the town kept 6.11 km and left 2.86 km out; with a shaft at every site
+  // only 0.56 km is beyond reach)
+  const at150 = built({ frequency: 432, preset: 'town', magic: { underworld: { deeps: { access: 150 } } } }).I.underworld.deeps;
+  assert.ok(at150.skipped.unreachedKm <= 0.6 && at150.km >= 8.3, `kept ${at150.km} km, left out ${at150.skipped.unreachedKm} km`);
+  // a tiny reach: no shaft is left standing over nothing
+  for (const access of [25, 60]) {
+    const t = built({ frequency: 432, preset: 'town', magic: { underworld: { deeps: { access } } } }).I.underworld.deeps;
+    for (const s of t.shafts) assert.ok(t.roads.some((r) => dseg(s.pos, r) <= t.width / 2), `access ${access}: a shaft with no deep road under it`);
+    assert.ok(t.farthestM <= access + 1e-6);
+  }
 });

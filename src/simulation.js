@@ -560,7 +560,7 @@ export function impact(layout, infra, asset) {
       share: people(lats) / totalPeople,
       summary: gone.size
         ? `Ward ${index + 1} fails: ${gone.size.toLocaleString('en-US')} of its ${w.buildings.toLocaleString('en-US')} buildings break the world's own limits and stand only while it holds (${w.dependent.residents.toLocaleString('en-US')} residents, ${pct(people(lats) / totalPeople)}).`
-        : `Ward ${index + 1} fails: nothing falls. None of its ${w.buildings.toLocaleString('en-US')} buildings breaks the world's own limits.`,
+        : `Ward ${index + 1} fails: nothing falls. ${w.buildings === 1 ? 'Its one building stands' : `All ${w.buildings.toLocaleString('en-US')} of its buildings stand`} without it.`,
     };
   }
 

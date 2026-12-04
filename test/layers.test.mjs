@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateCity, toJSON } from '../src/cymatic-engine.js';
 import { buildInfrastructure, WATER, TRANSIT, UTILIDOR, dijkstra } from '../src/infrastructure.js';
-import { LAYER_RULES, layerRegistry, layerClearance, foundationDepth, streetSlot, networkLayers, foundationLayer, waterSewerPairs, separationCheck } from '../src/layers.js';
+import { LAYER_RULES, layerRegistry, layerClearance, overlaps, foundationDepth, streetSlot, networkLayers, foundationLayer, waterSewerPairs, separationCheck } from '../src/layers.js';
 import { buildCatacombs, catacombLayer, egressCheck } from '../src/underworld.js';
 
 const CAT = { underworld: { catacombs: true } };
@@ -17,9 +17,11 @@ const check = (I, id) => I.checks.find((c) => c.id === id);
 // ---------------------------------------------------------------- an independent brute force
 // Every element becomes a plan rectangle (street elements: their slot's strip; footprints: their box), sampled on a
 // 0.25 m grid; two elements share plan position where a sample of one lies inside the other. The bands are read
-// at that sample by projecting it on the element's own axis. The street rules are the registry's own modelling:
-// where streets meet (3+ edges) every utility crosses every other and the bands are compared at the junction;
-// round a bend (2 edges) each keeps its slot; a utility meeting a utility tunnel enters it.
+// at that sample by projecting it on the element's own axis. Nothing of the street model is assumed: elements of
+// two streets that meet are compared where their strips really overlap, like any others (1.7.9; before, the brute
+// force copied the rule's shortcut at shared nodes and agreed with it by construction). The only exemptions are
+// connections: a utility meeting a utility tunnel enters it, a station is its line's box, a sewer that starts or
+// ends at a lift station enters its well. Returns the worst gap, the count and set of pairs that share position.
 function bruteForce(L, I, layers) {
   const G = I.graph, sphere = L.meta.plate === 'sphere';
   assert.ok(!sphere, 'the brute force works in the plane');
@@ -47,6 +49,7 @@ function bruteForce(L, I, layers) {
   const extZ = (R) => Math.abs(R.u[1]) * R.hu + Math.abs(R.v[1]) * R.hv;
   const carried = new Set(['sewer', 'water', 'power', 'transmission']);
   let worst = Infinity, shared = 0, at = null;
+  const pairs = new Set();
   const flat = []; layers.forEach((Ly, li) => rects[li].forEach((R, ei) => flat.push([li, ei, R])));
   flat.sort((x, y) => (x[2].c[0] - ext(x[2])) - (y[2].c[0] - ext(y[2])));
   for (let x = 0; x < flat.length; x++) {
@@ -60,14 +63,8 @@ function bruteForce(L, I, layers) {
       if ([LA.name, LB.name].sort().join() === 'metro,station') continue; // a station is its own line's box
       const need = Math.max(LA.clearance, LB.clearance);
       const A = LA.elements[ei], B = LB.elements[ej];
-      if (A.edge != null && B.edge != null && A.edge !== B.edge) {
-        const common = [A.a, A.b].find((n) => n === B.a || n === B.b);
-        if (common !== undefined) {
-          if (G.nodes[common].deg < 3) continue;
-          const g = gap(band(R, common === A.a ? -R.hu : R.hu), band(S, common === B.a ? -S.hu : S.hu));
-          shared++; if (g - need < worst) { worst = g - need; at = { layers: [LA.name, LB.name], elements: [ei, ej], node: common, gap: g }; } continue;
-        }
-      }
+      const well = LA.name === 'lift' ? [A, B, LB] : LB.name === 'lift' ? [B, A, LA] : null;
+      if (well && well[2].name === 'sewer' && (well[1].a === well[0].node || well[1].b === well[0].node)) continue; // it enters the well
       // sample the smaller rectangle and test against the other
       const [P, Q, flip] = R.hu * R.hv <= S.hu * S.hv ? [R, S, false] : [S, R, true];
       let hit = false;
@@ -78,10 +75,10 @@ function bruteForce(L, I, layers) {
         const g = flip ? gap(band(Q, q), band(P, s)) : gap(band(P, s), band(Q, q));
         if (g - need < worst) { worst = g - need; at = { layers: [LA.name, LB.name], elements: [ei, ej], point: p.map((v) => +v.toFixed(2)), gap: g }; }
       }
-      if (hit) shared++;
+      if (hit) { shared++; pairs.add(`${li}:${ei}|${lj}:${ej}`); }
     }
   }
-  return { worst, shared, at };
+  return { worst, shared, at, pairs };
 }
 
 test('the existing layers of every stock city clear each other (7c, run on the presets first)', () => {
@@ -99,7 +96,38 @@ test('the rule holds for every pair, by a brute force that shares none of the bu
     assert.ok(bf.worst >= -1e-6, `${JSON.stringify(p)}: a pair is ${(-bf.worst).toFixed(3)} m short of its clearance: ${JSON.stringify(bf.at)}`);
     assert.ok(bf.shared > 1000, `${JSON.stringify(p)}: ${bf.shared} shared positions`);
     assert.equal(check(I, 'layer-clearance').status, 'pass');
+    // the rule visits every pair that shares plan position (it may visit more: it compares strips as capsules)
+    const seen = new Set();
+    overlaps(L, I.graph, layers, (li, ei, lj, ej) => { seen.add(`${li}:${ei}|${lj}:${ej}`); seen.add(`${lj}:${ej}|${li}:${ei}`); });
+    const missed = [...bf.pairs].filter((k) => !seen.has(k));
+    assert.equal(missed.length, 0, `${JSON.stringify(p)}: the rule never compares ${missed.slice(0, 5).join(', ')}`);
   }
+});
+
+test('the rule at its margins: the larger clearance, a band passing through another mid-street, two streets meeting at a bend', () => {
+  const { L, I } = built({ frequency: 300, preset: 'town' }), G = I.graph;
+  const el = (edge, a, b, offset, width, top, bottom) => ({ edge, a, b, offset, width, top, bottom });
+  const E = G.edges.findIndex((e) => e.len > 40 && !e.bridge), e = G.edges[E];
+  const sewer = (els) => ({ name: 'sewer', kind: 'street', clearance: LAYER_RULES.clearance.sewer, elements: els });
+  const water = (els) => ({ name: 'water', kind: 'street', clearance: LAYER_RULES.clearance.water, elements: els });
+  // 0.40 m between a sewer and a main: enough for the main's 0.30 m, not for the sewer's 0.45 m
+  const m = layerClearance(L, G, [sewer([el(E, e.a, e.b, 0, 0.5, [2.6, 2.6], [3.1, 3.1])]), water([el(E, e.a, e.b, 0, 0.5, [2, 2], [2.2, 2.2])])]);
+  assert.equal(m.conflictCount, 1, 'the larger of the two clearances');
+  assert.ok(Math.abs(m.worst.gap - 0.4) < 1e-6 && m.worst.need === 0.45);
+  // a sewer whose crown falls from 1 m to 5 m along the street passes through a level main at 3–3.2 m mid-street:
+  // the gap at both ends is ample, so only the place where the bands cross shows it
+  const x = layerClearance(L, G, [sewer([el(E, e.a, e.b, 0, 0.5, [1, 5], [1.3, 5.3])]), water([el(E, e.a, e.b, 0, 0.5, [3, 3], [3.2, 3.2])])]);
+  assert.equal(x.conflictCount, 1, 'a band passing through another between the compared points');
+  assert.ok(x.worst.gap < 0, JSON.stringify(x.worst));
+  // round a bend (a node of two streets), a gallery on one street meets the sewer of the next where their strips
+  // overlap; neither is on the other's street, and the rule still compares them
+  const n = G.nodes.findIndex((v, i) => v.deg === 2 && G.edges.filter((q) => q.a === i || q.b === i).length === 2);
+  const [E1, E2] = G.edges.map((q, i) => [q, i]).filter(([q]) => q.a === n || q.b === n).map(([, i]) => i);
+  const g1 = G.edges[E1], g2 = G.edges[E2];
+  const gallery = { name: 'catacomb', kind: 'street', clearance: LAYER_RULES.clearance.catacomb, elements: [el(E2, g2.a, g2.b, 0, 2, [5, 5], [7.4, 7.4])] };
+  const bend = layerClearance(L, G, [sewer([el(E1, g1.a, g1.b, 0, 1.2, [3.5, 3.5], [4.7, 4.7])]), gallery]);
+  assert.equal(bend.conflictCount, 1, `round a bend: ${JSON.stringify(bend)}`);
+  assert.ok(Math.abs(bend.worst.gap - 0.3) < 1e-6);
 });
 
 test('the rule can fail: a raised gallery, galleries laid without the metro test, the old water cover, every utility on the centreline', () => {
@@ -139,14 +167,16 @@ test('sewers pass under the mains and cables they cross; the street section keep
   // every water main sits at the new cover, every cable bank above it with the cable clearance
   assert.ok(I.water.mains.every((m) => m.depth === WATER.cover));
   assert.ok(WATER.cover >= 1.5 + LAYER_RULES.duct.transmission.height + LAYER_RULES.clearance.transmission - 1e-9);
-  // at every junction a sewer reaches, its crown is at least 0.45 m under the deepest main there
-  const deepestMain = new Map();
-  for (const m of I.water.mains) for (const n of [m.a, m.b]) deepestMain.set(n, Math.max(deepestMain.get(n) ?? 0, m.depth + m.diameter));
+  // at every junction a sewer reaches, its crown is at least 0.45 m under the deepest main of the other streets
+  // there (its own street's main runs beside it, not across it)
+  const mainsAt = new Map();
+  for (const m of I.water.mains) for (const n of [m.a, m.b]) (mainsAt.get(n) ?? mainsAt.set(n, []).get(n)).push(m);
   let junctions = 0;
   for (const p of I.sewer.pipes) for (const [n, d] of [[p.up, p.upDepth], [p.down, p.downDepth]]) {
     if (G.nodes[n].deg < 3) continue;
     junctions++;
-    assert.ok(d >= deepestMain.get(n) + 0.45 - 1e-6, `pipe at node ${n}: crown ${d} under a main reaching ${deepestMain.get(n)}`);
+    const deepest = Math.max(0, ...(mainsAt.get(n) ?? []).filter((m) => m.edge !== p.edge).map((m) => m.depth + m.diameter));
+    assert.ok(d >= deepest + 0.45 - 1e-6, `pipe at node ${n}: crown ${d} under a main reaching ${deepest}`);
   }
   assert.ok(junctions > 1000);
   // slots: the water main is 3 m from the centreline sewer wherever the street is wide enough
@@ -238,7 +268,7 @@ test('off is nothing: no underworld gives the same networks and no layers; {} an
   // with catacombs, the networks above are the same ones
   const withC = built({ frequency: 300, preset: 'town', magic: CAT }).I;
   for (const k of ['sewer', 'water', 'power', 'transit', 'utilidors']) assert.equal(JSON.stringify(withC[k]), JSON.stringify(plain.I[k]), k);
-  assert.deepEqual(withC.layers.map((x) => x.name), ['sewer', 'water', 'power', 'transmission', 'utilidor', 'foundation', 'metro', 'station', 'catacomb']);
+  assert.deepEqual(withC.layers.map((x) => x.name), ['sewer', 'water', 'power', 'transmission', 'utilidor', 'lift', 'foundation', 'metro', 'station', 'catacomb']);
 });
 
 test('refusals: unknown layers and keys and bad distances are named', () => {
@@ -282,6 +312,9 @@ test('water mains and sewers: 10 ft apart edge to edge, or the sewer 18 in below
   assert.ok(narrowEdge != null, 'the town has a narrow street');
   const raised = I.sewer.pipes.map((p) => (p.edge === narrowEdge ? { ...p, upDepth: 1.5, downDepth: 1.5 } : p));
   assert.equal(separationCheck(waterSewerPairs(I.graph, raised, I.water.mains)).status, 'fail');
+  // one end raised is enough: the main must clear the sewer's shallower crown
+  const tilted = I.sewer.pipes.map((p) => (p.edge === narrowEdge ? { ...p, upDepth: 1.5 } : p));
+  assert.equal(separationCheck(waterSewerPairs(I.graph, tilted, I.water.mains)).status, 'fail');
 });
 
 test('metro stations are boxes in the registry, along their line, slid clear of foundations; the rule sees them', () => {
