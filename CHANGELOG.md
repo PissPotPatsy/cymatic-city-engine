@@ -1,5 +1,47 @@
 # Changelog
 
+## 1.7.5 — the three gaps after 7c: water beside sewers, metro stations, long horizons (2026-12-04)
+
+sleeves: "fix the gaps". Plans do not change. Networks and growth change only as described here, and horizons of
+100 years or less grow exactly as before.
+
+- **Water mains 10 ft from sewers.** Illinois 35 IAC 604.1440(a), from the Ten States rules, asks for 10 ft edge
+  to edge. On 1.7.4 the main's slot was 3 m from the sewer centre to centre, so a large main beside a large sewer
+  was a little short of it, and nothing checked.
+  - The slot is now sized per street from the main and the sewer beside it (`LAYER_RULES.waterSewerApart` 3.05 m).
+  - On a street too narrow for that (2–5 streets per stock city), the sewer runs 18 in (0.45 m) below the main
+    along the whole street, which the same rule allows.
+  - New check on every city, `water-sewer-separation`. Every stock city passes; lift-station counts are unchanged.
+- **Metro stations in the layer registry.**
+  - Each station is a 120 × 20 m box along the line through its node, from a 6 m concourse above the bore down to
+    the bore's floor (`LAYER_RULES.stationConcourse`). It is a new layer, `station` (clearance 2 m), and the box
+    test is a separating-axis test.
+  - The network's one depth now also clears every station box from every layer above it. A station may slide
+    along its line by up to half its length, to where it asks the least depth.
+  - Unslid, the 540 Hz square city's first station would reach under a 425 m tower's 44.5 m piles and take the
+    whole metro to 58 m. Slid, the metro is at 21.8 m.
+  - Metro depths, 1.7.4 → 1.7.5: default city 20 → 21.77 m, square 20 → 21.77, relief 21.55 → 21.77, sphere 20 →
+    20, megastructure 50.65 and alien 63 unchanged. Galleries keep 2 m above station boxes too.
+  - `transit.stations[].box { axis, offset, center, length, width, top, bottom }`.
+- **The pair walk** behind the rule compares a segment that runs under a box over its whole stretch beneath it
+  (it was compared at one point). It can now be limited to pairs involving one layer (`overlaps(…, focus)`);
+  `crownNeeds` does this. Network stage for the default city: about 1.6 s (1.3 s in 1.7.4, 0.74 s in 1.7.3).
+- **Long horizons grow (roadmap 9k).** Compounding at a fixed 3.7 % a year put almost every building of a long plan
+  in its last decades: half of a 1000-year plan came after year 981, and year 500 was one building.
+  - Past 100 years (`GROWTH.paceYears`), the rate eases so that the curve keeps its 100-year shape, stretched.
+  - Year 500 of 1000 now stands as year 50 of 100 does.
+  - The roadmap's opt-in key (`growth.pace`) was not needed: every horizon up to 100 years keeps its bytes.
+- **Golden hashes re-recorded:** the keyframes carry their networks, which gained the separation check and
+  station boxes. Plans and growth history are unchanged.
+- **Tests:** `test/layers.test.mjs` +2 (separation against the registry's own geometry, and a raised sewer that
+  fails; stations along their lines, slid, and failing when centred on the square city's node). The brute force
+  covers station boxes. `test/time.test.mjs` +1 (built share at a quarter, half and three quarters of 250, 500
+  and 1000 years within 10 % of 100 years). Each new test goes red with its rule removed.
+- **Repo fix:** 1.7.4 committed a `node_modules` symlink by mistake (from a worktree that linked to the main
+  checkout). On a fresh clone it pointed at itself, and `npm run` failed with exit 216. It is removed, and
+  `.gitignore` now says `node_modules` (the old `node_modules/` matched only a directory).
+- **Still not done:** the Godot import check (`scripts/godot/check_import.gd`) needs a machine that can run Godot.
+
 ## 1.7.4 — Phase 7c: layers and catacombs (2026-12-03)
 
 The spec said to run the new clearance rule on the existing layers first and to fix or explain what it found, never

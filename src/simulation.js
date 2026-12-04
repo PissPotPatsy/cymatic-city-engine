@@ -70,7 +70,7 @@ export function partialFlowDepth(qRatio) {
 }
 // Weibull lifetimes by building type (years): shape 1.5, scale by type. Western stock; the China figure is far shorter.
 export const LIFETIMES = { house: 80, block: 70, tower: 90, pod: 75, dome: 75, spire: 90, terrace: 120, shape: 1.5 };
-export const GROWTH = { rate: 0.037 /* built-up area growth per year */, modeShare: 0.35, catchment: 1200, lineCapacity: 30000 };
+export const GROWTH = { rate: 0.037 /* built-up area growth per year */, paceYears: 100 /* past this horizon the curve keeps its shape, stretched */, modeShare: 0.35, catchment: 1200, lineCapacity: 30000 };
 const weibull = (u, scale, k = LIFETIMES.shape) => scale * DM.pow(-DM.log(1 - Math.min(u, 0.999999)), 1 / k);
 
 // ---------------------------------------------------------------- shared helpers
@@ -149,7 +149,9 @@ export function schedule(layout, opts = {}) {
     const dd = Number.isFinite(dist0[nodeOf[i]]) ? dist0[nodeOf[i]] : 4 * E;
     return { i, s: eraOf(b) * 1e9 + (dd + 15) * (1.3 - 0.6 * b.amp) * (1 + 0.25 * (rng() - 0.5)), distance: dd };
   }).sort((x, y) => x.s - y.s || x.i - y.i);
-  const r = GROWTH.rate, denom = DM.exp(r * years) - 1;
+  // compounding at a fixed rate over a long horizon puts almost everything in its last decades (at 3.7 %/yr half of
+  // a 1000-year plan comes after year 981); past `paceYears` the rate eases so the curve has its 100-year shape
+  const r = GROWTH.rate * Math.min(1, GROWTH.paceYears / years), denom = DM.exp(r * years) - 1;
   const history = new Array(layout.buildings.length);
   score.forEach((sc, rank) => {
     const q = score.length > 1 ? rank / (score.length - 1) : 0; // first building at year 0, last at the horizon

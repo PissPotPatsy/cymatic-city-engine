@@ -35,11 +35,11 @@ sleeves chose on 2026-12-03 to fix all three, not to explain them away.
 - **Sewer on the centreline, water main to one side, power on the other side.** This is the usual arrangement:
   the sewer, the deepest and least flexible pipe, runs down the middle where manholes are reachable. Water and
   power go to the sides.
-- **Horizontal separation.** The water main's slot is 3 m from the sewer, centre line to centre line, about the
-  10 ft that the Ten States rules ask for between water mains and sewers. Those rules measure the 10 ft edge to
-  edge, so a large main next to a large sewer is a little short of it. The engine does not check horizontal
-  separation; `layer-clearance` checks only where elements share plan position. On narrow streets (a 4 m lane),
-  the main moves as far from the centre as the street allows.
+- **Horizontal separation (1.7.5).** The water main's slot is 10 ft (3.05 m) from the sewer, edge to edge, sized
+  per street from both pipes. Where the street is too narrow for that (2–5 streets per stock city), the main sits
+  as far out as the street allows and the sewer runs 18 in below it along the whole street, as Illinois 35 IAC
+  604.1440(a)(2) allows. The check is `water-sewer-separation`. (Until 1.7.5 the slot was 3 m centre to centre and
+  unchecked.)
 - **Water main at 2.1 m.** Frost needs at least 1.5 m of cover. The 110 kV cable bank (1.5–1.8 m) crosses the
   mains where streets meet and needs 0.3 m below it, which gives 2.1 m. Vaughan's municipal criteria ask for
   2.0 m of cover, and 2.1 m under the road centreline.
@@ -78,8 +78,9 @@ clearances (spec decision 14). The rule rests on the street model:
   linear along their elements, so the least gap is at one of those places.
 - **A utility that meets a utility tunnel enters it.** The tunnel carries it, so that is a connection, not a
   crossing. On a street with a utility tunnel, the utilities are carried in it and are not listed separately.
-- Metro stations are not in the registry yet. Their boxes, about 120 × 20 m, need an orientation the builder
-  does not record. The tunnels are in it.
+- **Metro stations (1.7.5)** are boxes, 120 × 20 m along the line through their node, from a 6 m concourse above the
+  bore to its floor. A box may slide along its line by up to half its length to where it asks the least depth. The
+  network's one depth clears every box, as it clears every tunnel.
 
 ## Costs, measured (1.7.3 → 1.7.4)
 
