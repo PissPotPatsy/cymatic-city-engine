@@ -252,10 +252,12 @@ test('growth answers to the ward: a year of "all", gravity 0.5 is that year of t
   const dep = new Set(tall.layout.wards[0].dependent.buildings);
   tall.layout.buildings.forEach((x, i) => assert.equal(dep.has(i), x.ward === 0 && breaks(x), `year-100 building ${i}`));
   assert.ok(dep.size > 0);
-  // where the material limit binds (the megastructure's towers), growth in a ward uses the ward's own limit
-  const mw = cityAt(generateCity({ ...MEGA, magic: { wards: [{ where: 'all', gravity: 0.5 }] } }), { year: 80 }), mv = cityAt(generateCity({ ...MEGA, gravity: 0.5 }), { year: 80 });
-  assert.deepEqual(strip(mw), strip(mv));
-  assert.ok(Math.max(...mw.layout.buildings.map((x) => x.h)) > 600, 'taller than the world lets a megastructure grow');
+  // where the material limit binds (a megastructure at four times gravity, its material three times as strong in a
+  // ward), growth in the ward uses the ward's own limit: by the horizon it reaches the plan's heights, past the world's
+  const sw = generateCity({ ...MEGA, gravity: 4, magic: { wards: [{ where: 'all', strength: 3 }] } }), grown = cityAt(sw, { year: 100 });
+  const planMax = Math.max(...sw.buildings.map((x) => x.h)), grownMax = Math.max(...grown.layout.buildings.map((x) => x.h));
+  assert.ok(planMax > sw.stats.heightLimit + 50, `the plan (${planMax} m) passes the world's material limit (${sw.stats.heightLimit.toFixed(0)} m)`);
+  assert.equal(grownMax, planMax, 'growth reaches it in the ward');
 });
 
 test('the command line takes magic from a profile and says what depends on it', () => {
