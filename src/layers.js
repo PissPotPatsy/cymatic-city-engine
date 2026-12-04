@@ -151,6 +151,9 @@ export const bandGap = ([t1, b1], [t2, b2]) => Math.max(t2 - b1, t1 - b2);
 // fractions along each element at which their bands are compared. Along one street the comparison is at both
 // ends (bands are linear between); at a junction, at the junction; elsewhere, at the closest approach.
 // A utility that meets a utility tunnel enters it there (the tunnel carries it): that is not visited.
+// grid cells as integers: plates span a few kilometres, so ±1024 cells of 60 m on each axis is ample
+const CELLS = 2048, HALF = 1024;
+const cellKey = (x, y, z) => ((x + HALF) * CELLS + (y + HALF)) * CELLS + (z + HALF);
 export function overlaps(layout, graph, layers, visit) {
   const shapes = planShapes(layout, graph, layers);
   const cell = 60, grid = new Map(), K = 4194304;
@@ -159,35 +162,35 @@ export function overlaps(layout, graph, layers, visit) {
     const h = s.half;
     return [[Math.min(s.P[0], s.Q[0]) - h, Math.min(s.P[1], s.Q[1]) - h, Math.min(s.P[2], s.Q[2]) - h], [Math.max(s.P[0], s.Q[0]) + h, Math.max(s.P[1], s.Q[1]) + h, Math.max(s.P[2], s.Q[2]) + h]];
   };
+  // each element's cell range; a pair is visited once, in the first cell both cover (no set of pairs seen)
+  const range = new Map();
   shapes.forEach((list, li) => list.forEach((s, ei) => {
-    const [lo, hi] = boundsOf(s);
-    for (let x = Math.floor(lo[0] / cell); x <= Math.floor(hi[0] / cell); x++) for (let y = Math.floor(lo[1] / cell); y <= Math.floor(hi[1] / cell); y++) for (let z = Math.floor(lo[2] / cell); z <= Math.floor(hi[2] / cell); z++) {
-      const k = `${x},${y},${z}`; (grid.get(k) ?? grid.set(k, []).get(k)).push(li * K + ei);
+    const [lo, hi] = boundsOf(s), r = [Math.floor(lo[0] / cell), Math.floor(lo[1] / cell), Math.floor(lo[2] / cell), Math.floor(hi[0] / cell), Math.floor(hi[1] / cell), Math.floor(hi[2] / cell), lo, hi];
+    range.set(li * K + ei, r);
+    for (let x = r[0]; x <= r[3]; x++) for (let y = r[1]; y <= r[4]; y++) for (let z = r[2]; z <= r[5]; z++) {
+      const k = cellKey(x, y, z); (grid.get(k) ?? grid.set(k, []).get(k)).push(li * K + ei);
     }
   }));
-  const seen = new Set();
   const junction = (n) => graph.nodes[n].deg >= LAYER_RULES.junctionDegree;
   const enters = (a, b) => (a === 'utilidor' && CARRIED.has(b)) || (b === 'utilidor' && CARRIED.has(a));
-  for (const k of [...grid.keys()].sort()) { // order never depends on insertion
-    const list = grid.get(k);
+  for (const k of [...grid.keys()].sort((a, b) => a - b)) { // order never depends on insertion
+    const list = grid.get(k), cz = (k % CELLS) - HALF, cy = (Math.floor(k / CELLS) % CELLS) - HALF, cx = Math.floor(k / (CELLS * CELLS)) - HALF;
     for (let x = 0; x < list.length; x++) for (let y = x + 1; y < list.length; y++) {
       const i = Math.min(list[x], list[y]), j = Math.max(list[x], list[y]);
       const li = Math.floor(i / K), lj = Math.floor(j / K);
       if (li === lj) continue; // a network meets itself at its own joints
-      const id = `${i}:${j}`;
-      if (seen.has(id)) continue; seen.add(id);
+      const ra = range.get(i), rb = range.get(j);
+      if (cx !== Math.max(ra[0], rb[0]) || cy !== Math.max(ra[1], rb[1]) || cz !== Math.max(ra[2], rb[2])) continue; // not their first shared cell
+      const [la, ha] = [ra[6], ra[7]], [lb, hb] = [rb[6], rb[7]];
+      if (la[0] > hb[0] || lb[0] > ha[0] || la[1] > hb[1] || lb[1] > ha[1] || la[2] > hb[2] || lb[2] > ha[2]) continue; // bounds apart
       const LA = layers[li], LB = layers[lj];
       if (enters(LA.name, LB.name)) continue;
       const ei = i - li * K, ej = j - lj * K, A = LA.elements[ei], B = LB.elements[ej], sA = shapes[li][ei], sB = shapes[lj][ej];
       if (sA.box && sB.box) continue;
       if (!sA.box && !sB.box) {
         const streets = LA.kind === 'street' && LB.kind === 'street';
-        const common = streets && A.edge !== B.edge ? [A.a, A.b].find((n) => n === B.a || n === B.b) : undefined;
-        if (common !== undefined) {
-          if (!junction(common)) continue; // round a bend each keeps its slot
-          visit(li, ei, lj, ej, [[common === A.a ? 0 : 1, common === B.a ? 0 : 1]], { node: common });
-          continue;
-        }
+        // streets that meet at a node: junctions are visited node by node below; round a bend each keeps its slot
+        if (streets && A.edge !== B.edge && (A.a === B.a || A.a === B.b || A.b === B.a || A.b === B.b)) continue;
         const [d, s, t] = segSeg(sA.P, sA.Q, sB.P, sB.Q);
         if (d >= sA.half + sB.half - 1e-9) continue;
         if (streets && A.edge === B.edge) { const same = A.a === B.a; visit(li, ei, lj, ej, [[0, same ? 0 : 1], [1, same ? 1 : 0]], { edge: A.edge }); }
@@ -198,6 +201,21 @@ export function overlaps(layout, graph, layers, visit) {
         if (d >= S.half - 1e-9) continue;
         visit(li, ei, lj, ej, [boxFirst ? [0, u] : [u, 0]], { building: (boxFirst ? A : B).building });
       }
+    }
+  }
+  // where streets meet, every street layer crosses every other: each pair of elements on different streets that
+  // end at the same junction node, compared at that node (node order, then element order)
+  const at = new Map();
+  layers.forEach((Ly, li) => { if (Ly.kind !== 'street') return; Ly.elements.forEach((el, ei) => { for (const n of el.a === el.b ? [el.a] : [el.a, el.b]) (at.get(n) ?? at.set(n, []).get(n)).push([li, ei]); }); });
+  for (const n of [...at.keys()].sort((a, b) => a - b)) {
+    if (!junction(n)) continue;
+    const list = at.get(n);
+    for (let x = 0; x < list.length; x++) for (let y = x + 1; y < list.length; y++) {
+      const [li, ei] = list[x], [lj, ej] = list[y];
+      if (li === lj) continue;
+      const LA = layers[li], LB = layers[lj], A = LA.elements[ei], B = LB.elements[ej];
+      if (A.edge === B.edge || enters(LA.name, LB.name)) continue;
+      visit(li, ei, lj, ej, [[n === A.a ? 0 : 1, n === B.a ? 0 : 1]], { node: n });
     }
   }
 }

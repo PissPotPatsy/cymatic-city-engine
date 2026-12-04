@@ -25,7 +25,8 @@ in the megastructure. Plans do not change. Reasons and sources: `docs/research-n
     run), and a second sizing pass deepens the runs; pipe sizes are unchanged. Sewer length is unchanged too, but
     deeper starts reach the 8 m lift limit sooner. Lift stations, 1.7.3 → 1.7.4: town 4 → 5, default city 26 → 45,
     default city at half gravity 134 → 164, 540 Hz square 9 → 28, relief 156 → 197, sphere 32 → 50, alien
-    438 → 477. Excavation rises 12–20 %.
+    438 → 478. Excavation rises 12–20 %. The network stage takes about 1.3 s instead of 0.74 s for
+    the default city (the crossing search).
   - **Utility tunnels run 4.5 m below any foundation they pass under,** as the metro does (megastructure
     corridors down to 42.5 m). **The metro runs 2 m below every utility tunnel it meets** (megastructure
     45.65 → 50.65 m).
@@ -72,6 +73,10 @@ in the megastructure. Plans do not change. Reasons and sources: `docs/research-n
   page's top level, so the page's script failed and only the Chromium tests saw it, as a timeout. The rules are
   now `LAYER_RULES`, and `test/bundle.test.mjs` checks that no name the bundle declares at its top level is
   declared again by the viewer.
+- **Found while making it faster:** junction crossings were found only where the two elements shared a grid cell,
+  so a water slot and a cable slot meeting at one junction of a wide street could be missed (one alien lift
+  station). Junctions are now listed node by node. Each pair elsewhere is visited once, in the first grid cell
+  both cover, behind a bounds test.
 - **Found while testing:** two streets of the town run side by side 0.25 m apart, and the first version of the rule
   compared their depths at one point of a long overlap. It now compares both elements over the whole overlap,
   from either side, at the places where the least gap can occur. The brute force caught it.

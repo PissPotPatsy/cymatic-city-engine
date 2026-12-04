@@ -91,7 +91,7 @@ clearances (spec decision 14). The rule rests on the street model:
 | 540 Hz square | 9 → 28 | 2.34 → 2.75 |
 | Relief | 156 → 197 | 2.23 → 2.61 |
 | Sphere | 32 → 50 | 2.13 → 2.55 |
-| Alien | 438 → 477 | 3.50 → 3.96 |
+| Alien | 438 → 478 | 3.50 → 3.96 |
 | Megastructure | 0 → 0 | 1.01 → 1.05; corridor tunnels down to 42.5 m, metro 45.65 → 50.65 m |
 
 Deeper starts reach the 8 m lift limit sooner, so there are more lift stations; the sewer length is unchanged.
