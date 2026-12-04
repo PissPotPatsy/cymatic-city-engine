@@ -275,6 +275,25 @@ textarea { font: 400 var(--step--1)/1.3 var(--mono); resize: vertical; }
         <p class="hint" id="terrain-hint">Relief lets the standing wave be the ground: antinodes rise, troughs sink and flood. Valleys make every lobe a hill with the sand lines as valleys. A heightmap (grey PNG, white high) stands in for a terrain from another engine. Sewers, tanks and bridges follow whatever the ground does.</p>
       </section>
 
+      <section id="magic-section">
+        <h2>Magic</h2>
+        <label class="check" for="magic-ley"><input type="checkbox" id="magic-ley"><span>Ley: the plate's own vibration as power, a plant only for the shortfall</span></label>
+        <label class="check" for="magic-catacombs"><input type="checkbox" id="magic-catacombs"><span>Catacombs under the streets near the nexuses or landmarks</span></label>
+        <label class="check" for="magic-deeps"><input type="checkbox" id="magic-deeps"><span>Deeps: roads on the octave below, under everything</span></label>
+        <div class="pair" id="ward-fields">
+          <label class="field" for="ward-gravity">Ward gravity ×<input type="number" id="ward-gravity" min="0.05" max="5" step="0.05" value="1"></label>
+          <label class="field" for="ward-strength">Material ×<input type="number" id="ward-strength" min="0.1" max="10" step="0.1" value="1"></label>
+          <label class="field" for="ward-pressure">Water pressure ×<input type="number" id="ward-pressure" min="0.1" max="10" step="0.1" value="1"></label>
+          <label class="field" for="ward-height">Height ×<input type="number" id="ward-height" min="0.1" max="10" step="0.1" value="1"></label>
+        </div>
+        <div class="inline">
+          <button id="ward-district" type="button" disabled title="Pick a building first">Ward the picked district</button>
+          <button id="ward-all" type="button">Ward everything</button>
+        </div>
+        <div id="ward-list"></div>
+        <p class="hint" id="magic-hint">A ward changes the physics in its districts; the checks say what stands only because it holds. Pick a building, set the multipliers, and ward its district.</p>
+      </section>
+
       <section id="custom-section" hidden>
         <h2>Custom settlement</h2>
         <div class="pair">
@@ -470,7 +489,7 @@ const $ = (id) => document.getElementById(id);
 const DEFAULTS = { frequency: 432, plate: "circle", preset: "city", seed: 1, Q: 100, inverse: false,
   gravity: null, material: null, fundamentalHz: null, driveOffset: null, azimuthal: null,
   enforce: true, theme: "realistic", custom: { base: "city" }, customMaterial: null,
-  terrain: { mode: "flat", relief: null, waterLevel: null, canals: false }, voices: [], weight0: 1 };
+  terrain: { mode: "flat", relief: null, waterLevel: null, canals: false }, voices: [], weight0: 1, magic: null };
 // voices: extra chord voices beyond the drive frequency, [{ hz, weight }] (up to MAX_VOICES − 1)
 let heightmapData = null; // { width, height, data: Float32Array, name } — kept in memory, not in the profile
 let params = { ...DEFAULTS };
@@ -489,8 +508,19 @@ const engineParams = () => {
   o.enforce = params.enforce !== false;
   o.terrain = terrainSpec();
   if (params.voices?.length) o.chord = [{ hz: params.frequency, weight: params.weight0 ?? 1 }, ...params.voices.slice(0, MAX_VOICES - 1).map((v) => ({ hz: v.hz, weight: v.weight ?? 1 }))];
+  const mg = magicSpec(); if (mg) o.magic = mg;
   return o;
 };
+// the `magic` key: only what is on, so a city without magic keeps its bytes
+function magicSpec() {
+  const m = params.magic; if (!m) return null;
+  const out = {};
+  if (m.wards?.length) out.wards = m.wards.map((w) => JSON.parse(JSON.stringify(w)));
+  if (m.ley) out.ley = m.ley === true ? true : JSON.parse(JSON.stringify(m.ley));
+  const u = {}; if (m.underworld?.catacombs) u.catacombs = m.underworld.catacombs === true ? true : { ...m.underworld.catacombs }; if (m.underworld?.deeps) u.deeps = m.underworld.deeps === true ? true : { ...m.underworld.deeps };
+  if (Object.keys(u).length) out.underworld = u;
+  return Object.keys(out).length ? out : null;
+}
 function terrainSpec() {
   const t = params.terrain ?? DEFAULTS.terrain;
   if (!t || t.mode === "flat") return "flat";
@@ -537,17 +567,19 @@ function applyProfile(p) {
     const t = typeof p.terrain === "string" ? { mode: p.terrain } : p.terrain;
     n.terrain = { mode: TERRAIN_MODES.includes(t.mode) ? t.mode : "flat", relief: Number.isFinite(+t.relief) && t.relief !== "auto" && t.relief != null ? +t.relief : null, waterLevel: Number.isFinite(+t.waterLevel) && t.waterLevel !== "auto" && t.waterLevel != null ? +t.waterLevel : null, canals: !!t.canals };
   }
+  if (p.magic != null) { if (typeof p.magic !== "object" || Array.isArray(p.magic)) throw new Error("The profile's magic must be an object { wards, ley, underworld }"); n.magic = JSON.parse(JSON.stringify(p.magic)); }
   $("sim-years").value = horizonP;
   pendingYear = p.year ?? null; // a saved year of growth: opened once its plan is built
-  params = n; applyTheme(); regenerate(0);
+  params = n; applyTheme(); syncMagicUI(); regenerate(0);
 }
 
 // ------------------------------------------------------------ themes: names and colours only
 const THEMES = {
   realistic: { label: "Realistic", names: {} },
   fantasy: { label: "High fantasy", names: {
-    water: "Aqueducts", sewer: "Undercroft drains", power: "Ley lines", transmission: "Ley conduits", transit: "Deep roads", utilidor: "Dwarven galleries", lateral: "Household channels",
-    tower: "Cistern tower", waterplant: "Spring house", treatment: "Purification pools", lift: "Drain wheel", manhole: "Grate", plant: "Ley nexus", substation: "Ley node", station: "Deep gate",
+    water: "Aqueducts", sewer: "Undercroft drains", power: "Ley conduits", transmission: "Great conduits", transit: "Underways", utilidor: "Dwarven galleries", lateral: "Household channels",
+    tower: "Cistern tower", waterplant: "Spring house", treatment: "Purification pools", lift: "Drain wheel", manhole: "Grate", plant: "Ley furnace", substation: "Ley node", station: "Underway gate",
+    ley: "Ley lines", catacombs: "Catacombs", deeps: "Deep roads",
     building: "Hall", core: "Spire quarter", mixed: "Market quarter", residential: "Dwellings", green: "Groves" },
     colors: { water: "#5bc8c0", sewer: "#8f7a4e", power: "#c6a1ff", transmission: "#ff8fd0", transit: "#b9a98a", utilidor: "#d9c28f" },
     palette: { pos: ["#8c7a52", "#efe0b4"], neg: ["#5e7a6a", "#c9e2d0"], roofPos: "#7a3f2e", roofNeg: "#3e5b4a", tree: "#4d8a4a" } },
@@ -571,7 +603,7 @@ function applyTheme() {
   for (const k of Object.keys(NET)) { NET_BASE[k] ??= { ...NET[k] }; NET[k].color = t.colors?.[k] ?? NET_BASE[k].color; NET[k].label = t.names[k] ?? NET_BASE[k].label; }
   for (const chip of $("layer-chips").children) {
     const key = chip.dataset.layer, base = LAYERS.find((l) => l[0] === key);
-    const label = { water: NET.water.label, sewer: NET.sewer.label, power: NET.power.label, transit: NET.transit.label, utilidor: NET.utilidor.label, laterals: NET.lateral.label, buildings: t.names.building ? `${t.names.building}s` : "Buildings", roads: base[1] }[key];
+    const label = { water: NET.water.label, sewer: NET.sewer.label, power: NET.power.label, transit: NET.transit.label, utilidor: NET.utilidor.label, laterals: NET.lateral.label, ley: NET.ley.label, catacombs: NET.catacombs.label, deeps: NET.deeps.label, buildings: t.names.building ? `${t.names.building}s` : "Buildings", roads: base[1] }[key];
     chip.lastChild.textContent = label; chip.style.setProperty("--c", key === "buildings" || key === "roads" ? base[2] : NET[{ laterals: "lateral" }[key] ?? key].color);
   }
   $("theme").value = params.theme;
@@ -752,12 +784,18 @@ const NET = {
   transit: { label: "Metro", color: "#9fb6c8", emissive: "#17232c" },
   utilidor: { label: "Utility tunnel", color: "#d7cbb0", emissive: "#2a241a" },
   lateral: { label: "Service", color: "#8c9aa3", emissive: "#121a1f" },
+  // the fantasy layers (Phase 7)
+  ley: { label: "Ley", color: "#b48cff", emissive: "#3a1f6a" },
+  catacombs: { label: "Catacombs", color: "#c9b28a", emissive: "#2e2416" },
+  deeps: { label: "Deeps", color: "#6f8296", emissive: "#141c24" },
 };
 const LAYERS = [
   ["buildings", "Buildings", "#e4d3b4"], ["roads", "Streets", "#efe2c2"], ["water", "Water", NET.water.color], ["sewer", "Sewer", NET.sewer.color],
   ["power", "Power", NET.power.color], ["transit", "Metro", NET.transit.color], ["utilidor", "Utility tunnels", NET.utilidor.color], ["laterals", "Service lines", NET.lateral.color],
+  ["ley", "Ley", NET.ley.color], ["catacombs", "Catacombs", NET.catacombs.color], ["deeps", "Deeps", NET.deeps.color],
 ];
-const layerOn = { buildings: true, roads: true, water: true, sewer: true, power: true, transit: true, utilidor: true, laterals: false };
+const MAGIC_LAYERS = ["ley", "catacombs", "deeps"];
+const layerOn = { buildings: true, roads: true, water: true, sewer: true, power: true, transit: true, utilidor: true, laterals: false, ley: true, catacombs: true, deeps: true };
 const layerMeshes = {};
 let viewMode = "surface";
 const mkMat = (opts) => { const m = new THREE.MeshStandardMaterial(opts); allMaterials.push(m); return m; };
@@ -982,6 +1020,9 @@ function show(L) {
     const cut = $("cut-pos"); cut.min = -Math.round(F.extent); cut.max = Math.round(F.extent); cut.value = 0;
   }
   updateCut(); // new materials need the clipping plane re-applied
+  // the fantasy layers' chips are offered only for a city that has them
+  for (const chip of $("layer-chips").children) if (MAGIC_LAYERS.includes(chip.dataset.layer)) chip.hidden = !(layerMeshes[chip.dataset.layer]?.length);
+  pickedBuilding = null; syncWardButtons();
   applyView();
   drawFigure(F);
   updatePanel(L);
@@ -1043,6 +1084,31 @@ function showNetworks(L) {
   struct("power", "plant", I.power.plants, unitBox, "#d7593a", (p) => [lot * 2.4, Math.max(14, Math.cbrt(p.capacityMW) * 4), lot * 1.8]);
   struct("power", "substation", I.power.substations, unitBox, "#e8b84a", (s) => [12 + 4 * s.banks, 5, 10]);
   struct("transit", "station", I.transit.stations, unitBox, "#c7d6e2", () => [TRANSIT.stationLength, 9, TRANSIT.stationWidth], (st) => st.depth + 4.5);
+
+  // the fantasy layers (Phase 7): the ley at the ground, the catacombs and the deeps at their depth
+  const ground = (P) => (groundSampler && L.meta.terrain?.mode !== "flat" ? [P[0], groundSampler(P[0], P[2]), P[2]] : P);
+  const nex = L.meta.magic?.ley?.nexuses;
+  if (I.ley && nex?.length) {
+    const lines = I.ley.lines.map((l) => ({ ...l, kind: "leyline" }));
+    if (lines.length) {
+      const mesh = new THREE.InstancedMesh(unitPipe, mkMat({ color: NET.ley.color, emissive: NET.ley.emissive, roughness: 0.3, metalness: 0.1 }), lines.length);
+      lines.forEach((l, i) => mesh.setMatrixAt(i, segMatrix(m4, under(ground(nex[l.a].pos), -3), under(ground(nex[l.b].pos), -3), Math.max(0.6, 0.25 * px))));
+      add("ley", mesh, "leyline", I.ley.lines);
+    }
+    struct("ley", "nexus", nex.map((x, i) => ({ ...x, index: i, pos: ground(x.pos) })), unitCyl, NET.ley.color, (x) => [10 + 6 * x.strength, 20 + Math.cbrt(Math.max(1, x.outputMW)) * 6, 10 + 6 * x.strength]);
+  }
+  const cat = I.underworld?.catacombs;
+  if (cat?.galleries.length) {
+    pipes("catacombs", "catacombs", cat.galleries, () => cat.width / 2, (g) => g.crown, (g) => g.crown, unitBox.clone().translate(0, -0.5, 0));
+    struct("catacombs", "entrance", cat.entrances, unitDisc, "#e8dcc0", (e) => { const g = cat.galleries.find((x) => x.a === e.node || x.b === e.node); return [4, g ? g.floor : 3, 4]; }, (e) => { const g = cat.galleries.find((x) => x.a === e.node || x.b === e.node); return g ? g.floor : 3; });
+  }
+  const dp = I.underworld?.deeps;
+  if (dp && !dp.reason && dp.roads.length) {
+    const mesh = new THREE.InstancedMesh(unitBox.clone().translate(0, -0.5, 0), mkMat({ color: NET.deeps.color, emissive: NET.deeps.emissive, roughness: 0.6, metalness: 0.1 }), dp.roads.length);
+    dp.roads.forEach((r, i) => mesh.setMatrixAt(i, segMatrix(m4, under(ground(r.a), dp.top), under(ground(r.b), dp.top), dp.width / 2, 1.01)));
+    add("deeps", mesh, "deep", dp.roads);
+    struct("deeps", "shaft", dp.shafts.map((x) => ({ ...x, pos: ground(x.pos) })), unitCyl, "#8fa3b8", (x) => [x.size, x.bottom, x.size], (x) => x.bottom);
+  }
 }
 
 // which layers and how translucent, per view mode
@@ -1058,7 +1124,7 @@ function applyView() {
   for (const [key] of LAYERS) {
     const netLayer = !["buildings", "roads"].includes(key);
     const visible = layerOn[key] && (!netLayer || under || xray);
-    for (const m of layerMeshes[key] ?? []) m.visible = visible || (netLayer && !under && !xray && m.userData.kind && ["treatment", "tower", "waterplant", "plant", "substation"].includes(m.userData.kind) && layerOn[key]);
+    for (const m of layerMeshes[key] ?? []) m.visible = visible || (netLayer && !under && !xray && m.userData.kind && ["treatment", "tower", "waterplant", "plant", "substation", "nexus", "leyline"].includes(m.userData.kind) && layerOn[key]);
   }
   controls.maxPolarAngle = under || xray || sphereWorld ? Math.PI : Math.PI * 0.49;
   for (const b of $("view-seg").children) b.setAttribute("aria-pressed", String(b.dataset.v === viewMode));
@@ -1365,11 +1431,13 @@ function describe(kind, r, L) {
   const g = L.meta.gravity;
   switch (kind) {
     case "building": {
+      pickedBuilding = r; syncWardButtons();
       const zone = themeName(r.zone, { core: "Core (antinode crest)", mixed: "Mixed use", residential: "Residential", green: "Green" }[r.zone]);
       const lat = L.infra?.laterals.find((l) => L.buildings[l.building] === r);
       return { title: `${r.landmark ? "Landmark · " : ""}${zone}`, color: "#e4d3b4", pos: r.pos, size: Math.max(r.w, r.d, r.h), rows: [
         ["Height", `${fmt(r.h, 0)} m`], ["Floors", r.floors], ["Footprint", `${fmt(r.w, 0)} × ${fmt(r.d, 0)} m`], ["Slenderness", `1:${fmt(r.h / Math.min(r.w, r.d))}`],
-        ["Foundations", `${fmt(foundationDepth(r))} m deep`], ...(r.elevation != null ? [["Ground", `${fmt(r.elevation)} m`]] : []), ["Amplitude", fmt(r.amp, 2)], ["Phase", r.polarity > 0 ? "+" : "−"],
+        ["Foundations", `${fmt(foundationDepth(r))} m deep`], ...(r.elevation != null ? [["Ground", `${fmt(r.elevation)} m`]] : []), ["Amplitude", fmt(r.amp, 2)], ["Phase", r.polarity > 0 ? "+" : "−"], ["District", r.district],
+        ...(r.ward != null ? (() => { const w = L.wards?.[r.ward]; const bi = L.buildings.indexOf(r); return [["Ward", `${r.ward + 1}${w ? ` (gravity ×${w.gravity}, material ×${w.strength})` : ""}`], ...(w && w.dependent.buildings.includes(bi) ? [["Stands", "only while the ward holds"]] : [])]; })() : []),
         ...(lat ? [["Residents", Math.round(lat.residents)], ["Jobs", Math.round(lat.jobs)], ["Service line", `${fmt(lat.length, 0)} m to street node ${lat.node}`]] : []),
         ...(r.era != null && L.meta.chord ? [["Built by", `voice ${r.era + 1} (${fmtHz(L.meta.chord[r.era].hz)} Hz)`]] : []),
         ...(peopleResult ? (() => { const bi = L.buildings.indexOf(r); return bi < 0 ? [] : [["Land value", `${Math.round(100 * peopleResult.landValue[bi])} / 100`], ["Access to jobs", lat ? `${Math.round(100 * peopleResult.access[lat.node])} / 100` : "—"], ["Market zoning", peopleResult.emergentZone[bi] + (peopleResult.emergentZone[bi] === r.zone ? "" : ` (the wave says ${r.zone})`)]]; })() : []),
@@ -1410,6 +1478,12 @@ function describe(kind, r, L) {
     case "waterplant": return { title: themeName("waterplant", "Water treatment plant"), color: NET.water.color, pos: r.pos, size: 60, rows: [["Capacity", `${fmt(r.capacityM3Day, 0)} m³/day (max day)`]] };
     case "plant": return { title: themeName("plant", r.kind === "core reactor" ? "Core reactor" : "Power station"), color: NET.transmission.color, pos: r.pos, size: 80, rows: [["Capacity", `${r.capacityMW} MW`], ["City peak", `${fmt(L.infra.power.peakMW, 0)} MW`]] };
     case "substation": return { title: themeName("substation", `Substation ${r.kV} kV`), color: NET.power.color, pos: r.pos, size: 30, rows: [["Load", `${fmt(r.loadMVA)} of ${r.ratingMVA} MVA (${Math.round((100 * r.loadMVA) / r.ratingMVA)} %)`], ["Transformers", r.banks]] };
+    case "leyline": { const nx = L.meta.magic.ley.nexuses; return { title: themeName("ley", "Ley line"), color: NET.ley.color, pos: nx[r.a].pos, size: 40, rows: [["Between", `nexus ${r.a + 1} and nexus ${r.b + 1}`], ["Carries", `${fmt(r.loadMW, 1)} of ${fmt(r.capacityMW, 1)} MW (${Math.round(100 * r.loadMW / r.capacityMW)} %)`], ["Length", `${fmt(r.length, 0)} m`]] }; }
+    case "nexus": { const n = L.infra.ley.nexuses[r.index] ?? {}; return { title: `${themeName("ley", "Ley")} nexus ${r.index + 1}`, color: NET.ley.color, pos: r.pos, size: 60, rows: [["Output", `${fmt(r.outputMW, 1)} MW`], ["Strength", fmt(r.strength, 2)], ["Polarity", r.sign > 0 ? "+" : "−"], ...(n.demandMW != null ? [["Asked of it", `${fmt(n.demandMW, 1)} MW`]] : [])] }; }
+    case "catacombs": return { title: themeName("catacombs", "Catacomb gallery"), color: NET.catacombs.color, pos: nodes[r.a].pos, depth: r.crown, size: 20, rows: [["Crown", `${fmt(r.crown)} m`], ["Floor", `${fmt(r.floor)} m`], ["Length", `${fmt(r.length, 0)} m`], ["Street edge", r.edge]] };
+    case "entrance": return { title: `${themeName("catacombs", "Catacomb")} entrance`, color: NET.catacombs.color, pos: r.pos, size: 25, rows: [["At", r.seed ? "a seed of the catacombs" : "added for egress"], ["Street node", r.node]] };
+    case "deep": { const dp = L.infra.underworld.deeps; return { title: themeName("deeps", "Deep road"), color: NET.deeps.color, pos: r.a, depth: dp.top, size: 40, rows: [["Depth", `${fmt(dp.top)} m to ${fmt(dp.bottom)} m`], ["Length", `${fmt(r.length, 0)} m`], ["Piece", r.piece + 1], ["Pattern", `the octave below, ${fmtHz(dp.hz)} Hz`]] }; }
+    case "shaft": return { title: `${themeName("deeps", "Deeps")} shaft`, color: NET.deeps.color, pos: r.pos, size: 30, rows: [["Depth", `${fmt(r.bottom)} m`], ["From street edge", r.edge], ["Section", `${r.size} × ${r.size} m`]] };
     case "station": return { title: themeName("station", r.name), color: NET.transit.color, pos: r.pos, depth: r.depth, size: 120, rows: [["Platform depth", `${fmt(r.depth)} m`], ["Box", `${TRANSIT.stationLength} × ${TRANSIT.stationWidth} m`], ["District", r.district]] };
     default: return { title: kind, color: "#fff", pos: r.pos ?? [0, 0, 0], size: 20, rows: [] };
   }
@@ -1911,8 +1985,42 @@ $("save-png").addEventListener("click", () => {
   canvas.toBlob((blob) => blob ? offer(`${baseName()}.png`, blob) : ($("status").textContent = "The image could not be captured."), "image/png");
 });
 
+// ------------------------------------------------------------ magic: ley, underworld, wards
+let pickedBuilding = null;
+function syncWardButtons() {
+  const b = $("ward-district"), d = pickedBuilding?.district;
+  b.disabled = d == null || d < 0;
+  b.title = b.disabled ? "Pick a building first" : `Ward district ${d}`;
+  b.textContent = b.disabled ? "Ward the picked district" : `Ward district ${d}`;
+}
+function syncMagicUI() {
+  const m = params.magic ?? {};
+  $("magic-ley").checked = !!m.ley; $("magic-catacombs").checked = !!m.underworld?.catacombs; $("magic-deeps").checked = !!m.underworld?.deeps;
+  const whereText = (w) => (w === "all" ? "everything" : w?.district != null ? `district ${w.district}` : w?.polarity != null ? `phase ${w.polarity > 0 ? "+" : "−"}` : w?.at ? `around (${w.at.map((x) => Math.round(x)).join(", ")})` : "somewhere");
+  $("ward-list").replaceChildren(...(m.wards ?? []).map((w, i) => {
+    const row = document.createElement("div"), t = document.createElement("span"), x = document.createElement("button");
+    row.className = "inline"; t.className = "hint";
+    t.textContent = `Ward ${i + 1}: ${whereText(w.where)} · gravity ×${w.gravity ?? 1} · material ×${w.strength ?? 1} · pressure ×${w.pressure ?? 1} · height ×${w.height ?? 1}`;
+    x.type = "button"; x.textContent = "Remove";
+    x.addEventListener("click", () => setMagic((mm) => { mm.wards.splice(i, 1); if (!mm.wards.length) delete mm.wards; }));
+    row.append(t, x); return row;
+  }));
+}
+function setMagic(change) {
+  const m = params.magic ? JSON.parse(JSON.stringify(params.magic)) : {};
+  change(m);
+  params.magic = Object.keys(m).length ? m : null;
+  syncMagicUI(); regenerate();
+}
+$("magic-ley").addEventListener("change", (e) => setMagic((m) => { if (e.target.checked) m.ley = true; else delete m.ley; }));
+for (const [id, k] of [["magic-catacombs", "catacombs"], ["magic-deeps", "deeps"]]) $(id).addEventListener("change", (e) => setMagic((m) => { m.underworld ??= {}; if (e.target.checked) m.underworld[k] = true; else delete m.underworld[k]; if (!Object.keys(m.underworld).length) delete m.underworld; }));
+const wardValues = () => { const o = {}; for (const [id, k] of [["ward-gravity", "gravity"], ["ward-strength", "strength"], ["ward-pressure", "pressure"], ["ward-height", "height"]]) { const v = parseFloat($(id).value); if (Number.isFinite(v) && v !== 1) o[k] = v; } return o; };
+$("ward-district").addEventListener("click", () => { const d = pickedBuilding?.district; if (d == null || d < 0) return; setMagic((m) => { (m.wards ??= []).push({ where: { district: d }, ...wardValues() }); }); });
+$("ward-all").addEventListener("click", () => setMagic((m) => { (m.wards ??= []).push({ where: "all", ...wardValues() }); }));
+
 // small debugging hook: window.cymatic.layout / camera / controls
 window.cymatic = { get layout() { return layout; }, get sim() { return sim; }, get flows() { return currentFlows; }, get people() { return peopleResult; }, camera, controls, invalidate, focusOn, profile: profileOf, applyProfile, showKeyframe, showImpact };
 applyTheme();
+syncMagicUI();
 regenerate(0);
 </script>

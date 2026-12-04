@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.7.8 — Phase 7e, the page: magic in profiles, a Magic panel, the new layers on screen (2026-12-04)
+
+- **Profiles carry `magic`.** Until now the page dropped it: a pasted profile with wards, the ley or the
+  underworld lost them silently. `engineParams` sends only what is on, so a city without magic keeps its bytes.
+  The page test now saves a town with wards, the ley, catacombs and deeps, and the command line rebuilds every
+  file byte for byte from its `profile.json`.
+- **A Magic panel:**
+  - switches for the ley, catacombs and deeps;
+  - a ward painter: pick a building, set gravity, material, water pressure and height multipliers, and ward its
+    district (or everything);
+  - a list of wards, each with Remove.
+- **New layers:** ley nexuses (pillars by output) and ley lines just above the ground, also shown in the surface
+  view; catacomb galleries at their depth with their entrances; deep roads with their shafts. Each has a layer chip,
+  offered only for a city that has it, and a pick card (load, depth, length, piece, the octave's frequency). A
+  building's card names its district, its ward, and whether it stands only while the ward holds.
+- **Theme names (fantasy):** the 11 kV cables are "Ley conduits", since ley lines are now a thing of their own (the
+  spec's rename), and the 110 kV are "Great conduits". The metro is "Underways", since "Deep roads" now means the
+  deeps. The power station is a "Ley furnace", since "Ley nexus" now means a nexus.
+- **Test fix:** the page test brought each saved zip back as an array of numbers, one per byte, which Playwright
+  serialises element by element; four saves with every layer ran the process out of memory. It now uses one base64
+  string.
+
 ## 1.7.7 — Phase 7e, exports: the ley, the catacombs and the deeps in glTF and GeoJSON (2026-12-04)
 
 Only with the networks (`--infra`, `{ infra: true }`), and only for a city that has them. Every other file is
