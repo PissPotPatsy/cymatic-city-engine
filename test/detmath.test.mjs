@@ -63,7 +63,9 @@ test('exact where exactness is expected, and the edge cases of IEEE arithmetic',
 
 test('no stage calls the platform’s inexact functions: src/ uses DM for sin, cos, exp, log, pow, hypot and the like', () => {
   const dir = fileURLToPath(new URL('../src/', import.meta.url));
-  const files = readdirSync(dir).filter((n) => n.endsWith('.js') && n !== 'detmath.js');
+  // src/ and its folders (src/adapters/ since Phase 8)
+  const walk = (sub) => readdirSync(dir + sub, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(sub + e.name + '/') : [sub + e.name]));
+  const files = walk('').filter((n) => n.endsWith('.js') && n !== 'detmath.js');
   assert.ok(files.length >= 6);
   const inexact = /Math\.(sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|exp|expm1|log|log2|log10|log1p|pow|cbrt|hypot|random)\b/;
   for (const name of files) {
@@ -72,7 +74,9 @@ test('no stage calls the platform’s inexact functions: src/ uses DM for sin, c
       assert.ok(!inexact.test(line), `${name}:${i + 1} calls ${line.match(inexact)?.[0]}; use DM from detmath.js`);
       assert.ok(!/\*\*/.test(line.replace(/'[^']*'|"[^"]*"|`[^`]*`/g, '')), `${name}:${i + 1} uses the ** operator; write the product or DM.pow`);
     });
-    assert.match(text, /^import \{[^}]*\bDM\b[^}]*\} from '\.\/detmath\.js';$/m, `${name} imports DM on one line (build.mjs strips single-line imports)`);
+    // the stages build.mjs inlines into the page import DM on one line (it strips single-line imports); adapters are
+    // not inlined
+    if (!name.includes('/')) assert.match(text, /^import \{[^}]*\bDM\b[^}]*\} from '\.\/detmath\.js';$/m, `${name} imports DM on one line (build.mjs strips single-line imports)`);
   }
   // the module itself is built from exact operations only
   const own = readFileSync(dir + 'detmath.js', 'utf8').split('\n').map((line) => line.replace(/\/\/.*$/, '')).join('\n');

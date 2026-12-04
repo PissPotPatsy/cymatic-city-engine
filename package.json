@@ -29,7 +29,8 @@
     "test:layers": "node --test --test-reporter=./test/quiet-reporter.mjs test/layers.test.mjs",
     "test:ley": "node --test --test-reporter=./test/quiet-reporter.mjs test/ley.test.mjs",
     "test:wards": "node --test --test-reporter=./test/quiet-reporter.mjs test/wards.test.mjs",
-    "test:page": "node --test --test-reporter=./test/quiet-reporter.mjs test/page.test.mjs"
+    "test:page": "node --test --test-reporter=./test/quiet-reporter.mjs test/page.test.mjs",
+    "test:adapters": "node --test --test-reporter=./test/quiet-reporter.mjs test/adapters.test.mjs"
   },
   "description": "Turns a drive frequency into a full 3D town, city, megastructure or alien city from its cymatic (Chladni) pattern, with realistic structure and underground utilities.",
   "main": "src/cymatic-engine.js",
