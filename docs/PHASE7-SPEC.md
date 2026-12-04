@@ -212,6 +212,22 @@ they serve, as on terrain, and a ward too light for any tank is pumped as the wo
   around 14 landmarks. Megastructure: 3.7 km around 13 districts, one street (13 m) left out over the metro.
   Relief with the ley: 30.1 km, 730 bridge streets left out, 79 entrances.
 
+**7d (1.7.6).**
+- **The octave below** is `octaveBelow(meta)` in the engine: the same plate, drive point and preset at half the
+  frequency (a chord's first voice), traced by the engine's marching squares. The contour is chained into lines and
+  simplified to segments of 20 m or more.
+- **Deep roads** are 8 × 6 m. Their depth is 6 m below the deepest thing above them, including station boxes and
+  catacombs, so the city's one level is set by its deepest foundation or its metro.
+- **Shafts** (3 m square) stand in a free strip of a street's cross-section, over the deep road. A street the deep
+  road runs along, not just across, can carry one too. Without that, the megastructure's few streets with free
+  strips left points 1,556 m from a shaft. Every site is checked against every layer above before it can be chosen.
+- **What no shaft can reach** within `access` is left out and counted, so the check describes what is built. No
+  stock city leaves anything out.
+- **Measured:** default city 38.7 km at 216 Hz, 5 pieces, 30.9 m down, 43 shafts, farthest point 700 m;
+  megastructure 18.0 km, 66 m down, 20 shafts; sphere 73.9 km, 62 shafts; 300 Hz town 4.6 km, 6 shafts.
+- **Spec length check:** the deep roads come within 10 % of an independent Cauchy–Crofton estimate, which is about
+  38 km for the default city.
+
 ## The five calls (approved as recommended, 2026-11-22)
 
 The stages above assume the recommended column. Changing one later changes only the stage named.

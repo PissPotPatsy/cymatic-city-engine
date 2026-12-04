@@ -241,9 +241,9 @@ test('off is nothing: no underworld gives the same networks and no layers; {} an
   assert.deepEqual(withC.layers.map((x) => x.name), ['sewer', 'water', 'power', 'transmission', 'utilidor', 'foundation', 'metro', 'station', 'catacomb']);
 });
 
-test('refusals: the deeps wait for 7d; unknown layers and keys and bad distances are named', () => {
+test('refusals: unknown layers and keys and bad distances are named', () => {
   const refuse = (underworld, re) => assert.throws(() => generateCity({ frequency: 300, preset: 'town', magic: { underworld } }), re);
-  refuse({ deeps: true }, /underworld\.deeps is not built.*stage 7d/);
+  refuse({ deeps: 'yes' }, /deeps is true or \{ access \}/);
   refuse({ crypts: true }, /unknown layer "crypts"/);
   refuse({ catacombs: { depth: 3 } }, /unknown key "depth"/);
   refuse({ catacombs: { reach: -1 } }, /reach must be between/);

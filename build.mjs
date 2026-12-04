@@ -17,7 +17,7 @@ const layersSrc = readFileSync(new URL('./src/layers.js', import.meta.url), 'utf
 const underworldSrc = readFileSync(new URL('./src/underworld.js', import.meta.url), 'utf8');
 if (/<\/script/i.test(layersSrc + underworldSrc)) throw new Error('sources must not contain a closing script tag');
 const LAYERS_EXPORTS = ['LAYER_RULES', 'foundationDepth', 'streetSlot', 'waterSewerPairs', 'separationCheck', 'layerRegistry', 'streetElement', 'networkLayers', 'foundationLayer', 'segSeg', 'segBox', 'planShapes', 'bandGap', 'overlaps', 'layerClearance', 'crownNeeds', 'layerCheck'];
-const UNDERWORLD_EXPORTS = ['buildCatacombs', 'galleryDistances', 'farthestPoint', 'catacombLayer', 'egressCheck'];
+const UNDERWORLD_EXPORTS = ['buildCatacombs', 'galleryDistances', 'farthestPoint', 'catacombLayer', 'egressCheck', 'buildDeeps', 'deepLayers', 'deepAccessCheck'];
 if (/<\/script/i.test(detmath)) throw new Error('sources must not contain a closing script tag');
 const combined = `const { DM } = (() => {\n${detmath.replace(/^export /gm, '')}\nreturn { DM };\n})();\n` +
   `const { ${LEY_EXPORTS.join(', ')} } = (() => {\n${ley.replace(/^import .*$/gm, '').replace(/^export /gm, '')}\nreturn { ${LEY_EXPORTS.join(', ')} };\n})();\n` +

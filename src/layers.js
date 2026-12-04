@@ -22,6 +22,8 @@ export const LAYER_RULES = {
     station: 2,        // a station box keeps the metro's clearance
     foundation: 4.5,   // piles over a tunnel: TRANSIT.clearance (Singapore case histories 4.5–9 m)
     catacomb: 1,       // a gallery's crown 1 m below the deepest utility above it (decision 15)
+    deep: 6,           // the deeps run 6 m below the deepest foundation and the metro's floor (decision 17)
+    shaft: 0.5,
   },
   duct: { power: { width: 0.6, height: 0.3 }, transmission: { width: 0.6, height: 0.3 } }, // direct-buried cable bank
   waterSewerApart: 3.05, // m edge to edge between a water main and the sewer beside it (Illinois 35 IAC 604.1440(a): 10 ft)
@@ -33,6 +35,9 @@ export const LAYER_RULES = {
   // catacombs (decisions 15 and 16): galleries 2 m wide and 2.4 m high under the streets within `reach` metres
   // (along streets) of a seed, with an entrance within `egress` metres (along galleries) of every point
   catacomb: { width: 2, height: 2.4, reach: 150, egress: 250 },
+  // the deeps (decisions 17 and 18): roads on the octave below, segments of 20 m or more, 8 m wide and 6 m high;
+  // shafts 3 m square from a street down to them, one within `access` metres (along the deeps) of every point
+  deep: { width: 8, height: 6, minSegment: 20, access: 800, shaft: 3 },
 };
 
 // Piles roughly a tenth of the height plus a basement; capped near the deepest built piles.
@@ -215,7 +220,8 @@ export function overlaps(layout, graph, layers, visit, focus = null) {
   });
   const junction = (n) => graph.nodes[n].deg >= LAYER_RULES.junctionDegree;
   // a utility that meets a utility tunnel enters it; a station is its own line's box
-  const enters = (a, b) => (a === 'utilidor' && CARRIED.has(b)) || (b === 'utilidor' && CARRIED.has(a)) || (a === 'metro' && b === 'station') || (a === 'station' && b === 'metro');
+  const enters = (a, b) => (a === 'utilidor' && CARRIED.has(b)) || (b === 'utilidor' && CARRIED.has(a)) || (a === 'metro' && b === 'station') || (a === 'station' && b === 'metro')
+    || (a === 'deep' && b === 'shaft') || (a === 'shaft' && b === 'deep'); // a shaft opens into its deep road
   for (const k of [...grid.keys()].sort((a, b) => a - b)) { // order never depends on insertion
     const list = grid.get(k), cz = (k % CELLS) - HALF, cy = (Math.floor(k / CELLS) % CELLS) - HALF, cx = Math.floor(k / (CELLS * CELLS)) - HALF;
     for (let x = 0; x < list.length; x++) for (let y = x + 1; y < list.length; y++) {

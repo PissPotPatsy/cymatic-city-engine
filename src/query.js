@@ -77,6 +77,7 @@ const FIELDS = {
     substations: { doc: 'substations it feeds', needs: 'infra' }, lines: { doc: 'ley lines that end at it', needs: 'infra' },
   },
   leyLines: { index: 'ley line index (0-based)', a: 'nexus at one end', b: 'nexus at the other end', length: 'length (m)', capacityMW: 'capacity (MW)', loadMW: 'power it carries (MW)', loading: 'load / capacity' },
+  deepRoads: { index: 'deep road index (0-based)', length: 'length (m)', piece: 'connected piece of the deeps', depth: 'depth of its crown (m)', x: 'east of its middle (m)', z: 'south of its middle (m)' },
   galleries: { index: 'catacomb gallery index (0-based)', edge: 'street edge it runs under', length: 'length (m)', crown: 'depth of its crown (m)', floor: 'depth of its floor (m)', toEntrance: 'farthest point from an entrance, along galleries (m)', x: 'east of its middle (m)', z: 'south of its middle (m)' },
 };
 export const COLLECTIONS = Object.keys(FIELDS);
@@ -145,6 +146,11 @@ function rowsOf(city, coll, needs, failed) {
     });
   }
   const I = city.infra;
+  if (coll === 'deepRoads') {
+    const dp = I.underworld?.deeps;
+    if (!dp || dp.reason) return [];
+    return dp.roads.map((r, i) => ({ index: i, length: r.length, piece: r.piece, depth: dp.top, x: (r.a[0] + r.b[0]) / 2, z: (r.a[2] + r.b[2]) / 2 }));
+  }
   if (coll === 'galleries') {
     const c = I.underworld?.catacombs;
     if (!c) return [];
@@ -332,6 +338,7 @@ export const ASK_MAGIC_EXAMPLES = [
   'How many nexuses are there?',
   'What is the busiest ley line?',
   'How deep are the catacombs?',
+  'How deep are the deeps?',
 ];
 // Turn a question into a structured query (or a suggestion) and answer it. Returns { understood, answer, rows, ... }.
 export function ask(cityLike, text) {
@@ -389,6 +396,14 @@ export function ask(cityLike, text) {
     const r = query(city, q), l = r.rows[0];
     if (!l) return { understood: q, rows: [], answer: 'This city has no ley lines.' };
     return { understood: q, rows: r.rows, answer: `Ley line ${l.index + 1} (nexus ${l.a + 1} to ${l.b + 1}): ${l.loadMW.toFixed(1)} MW of its ${l.capacityMW.toFixed(1)} MW, ${(100 * l.loading).toFixed(0)} % of capacity, over ${fmtN(l.length)} m.` };
+  }
+  if (/^how (?:deep|long|big|extensive) (?:are|is) the deeps?$|^how (?:deep|long) (?:are|is) the deep roads?$|^how many deep roads(?: are there)?$|^how many shafts(?: are there)?$/.test(t)) {
+    const q = { from: 'deepRoads', aggregate: { roads: 'count', metres: 'sum:length' } };
+    const r = query(city, q), dp = city.infra.underworld?.deeps;
+    if (!dp) return { understood: q, rows: r.rows, answer: 'This city has no deeps. Add "magic": { "underworld": { "deeps": true } } to the profile.' };
+    if (dp.reason) return { understood: q, rows: r.rows, answer: `This city has no deeps: ${dp.reason}.` };
+    const x = r.rows[0];
+    return { understood: q, rows: r.rows, answer: `${(x.metres / 1000).toFixed(1)} km of deep road on the octave below (${+dp.hz.toFixed(2)} Hz), in ${dp.pieces} piece${dp.pieces === 1 ? '' : 's'}, ${dp.top.toFixed(1)} m down: ${dp.shafts.length} shaft${dp.shafts.length === 1 ? '' : 's'}, no point more than ${Math.round(dp.farthestM)} m from one.${dp.skipped.unreachedKm ? ` ${dp.skipped.unreachedKm.toFixed(1)} km left out, out of reach of any shaft.` : ''}` };
   }
   if (/^how (?:deep|long|big|extensive) (?:are|is) the catacombs?$|^how many (?:catacomb )?galleries(?: are there)?$/.test(t)) {
     const q = { from: 'galleries', aggregate: { galleries: 'count', metres: 'sum:length', shallowestCrown: 'min:crown', deepestFloor: 'max:floor', farthestFromEntrance: 'max:toEntrance' } };

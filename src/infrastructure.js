@@ -2,11 +2,11 @@
 // building, gravity sewers with lift stations, looped water mains fed from elevated tanks, a power
 // plant with substations and feeders, metro tunnels under the foundations, and utility tunnels for
 // arcologies. Pure data in, pure data out; the viewer draws it and the tests check it.
-import { mulberry32 } from './cymatic-engine.js';
+import { mulberry32, octaveBelow } from './cymatic-engine.js';
 import { DM } from './detmath.js';
 import { buildLey, LEY } from './ley.js';
 import { LAYER_RULES, foundationDepth, segBox, streetElement, networkLayers, crownNeeds, foundationLayer, layerClearance, layerCheck, streetSlot, waterSewerPairs, separationCheck } from './layers.js';
-import { buildCatacombs, catacombLayer, egressCheck } from './underworld.js';
+import { buildCatacombs, catacombLayer, egressCheck, buildDeeps, deepLayers, deepAccessCheck } from './underworld.js';
 
 const G0 = 9.80665;
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -948,6 +948,10 @@ export function buildInfrastructure(layout) {
     underworld = {};
     if (uw.catacombs) underworld.catacombs = buildCatacombs(layout, uw.catacombs, { graph, nearestNode, dijkstra, above, metro, station });
     const all = [...above, metro, station, ...(underworld.catacombs ? [catacombLayer(graph, underworld.catacombs.galleries)] : [])];
+    if (uw.deeps) {
+      underworld.deeps = buildDeeps(layout, uw.deeps, octaveBelow(meta), { graph, above: all, tunnelEdges: transit.tunnels.map((t) => t.edge) });
+      all.push(...deepLayers(underworld.deeps));
+    }
     layerSummary = layerClearance(layout, graph, all);
   }
 
@@ -1042,8 +1046,11 @@ export function buildInfrastructure(layout) {
   if (layerSummary) {
     checks.push(layerCheck(layerSummary));
     if (underworld.catacombs) checks.push(egressCheck(underworld.catacombs));
+    if (underworld.deeps) checks.push(deepAccessCheck(underworld.deeps));
     const c = underworld.catacombs;
     if (c) stats.catacombs = { km: c.km, galleries: c.galleries.length, entrances: c.entrances.length, seeds: c.seeds, skipped: c.skipped.metro + c.skipped.bridge };
+    const dp = underworld.deeps;
+    if (dp) stats.deeps = dp.reason ? { reason: dp.reason } : { hz: dp.hz, km: dp.km, depth: dp.depth, shafts: dp.shafts.length, pieces: dp.pieces };
   }
   layout.infraToOBJ = infraToOBJ;
   if (ley) stats.ley = { nexuses: ley.nexuses.length, lines: ley.lines.length, supplyMW: ley.supplyMW, demandMW: ley.demandMW, undeliveredMW: ley.undeliveredMW, plantMW: ley.plantMW };

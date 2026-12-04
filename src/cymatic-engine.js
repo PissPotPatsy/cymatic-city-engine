@@ -8,7 +8,7 @@ import { DM } from './detmath.js';
 import { resolveLey, findNexuses } from './ley.js';
 import { LAYER_RULES } from './layers.js';
 
-export const ENGINE_VERSION = '1.7.5';
+export const ENGINE_VERSION = '1.7.6';
 const TAU = Math.PI * 2;
 const G0 = 9.80665;
 
@@ -484,25 +484,35 @@ function resolveMagic(m, gravity) {
   return { ...(wards.length ? { wards } : null), ...(ley ? { ley } : null), ...(underworld ? { underworld } : null) };
 }
 // The underworld's layers. Off is nothing: `false`, or every layer off (`{}` included). Catacombs: `true` or
-// { reach, egress } in metres. The deeps come with stage 7d.
+// { reach, egress } in metres; deeps: `true` or { access } in metres.
 function resolveUnderworld(v) {
   if (v == null || v === false) return null;
   if (typeof v !== 'object' || Array.isArray(v)) throw new Error('magic.underworld names its layers: { catacombs: true }');
   for (const k of Object.keys(v)) if (k !== 'catacombs' && k !== 'deeps') throw new Error(`magic.underworld: unknown layer "${k}" (catacombs, deeps)`);
-  if (v.deeps != null && v.deeps !== false) throw new Error(`magic.underworld.deeps is not built in engine ${ENGINE_VERSION} (catacombs so far; the deeps come with Phase 7 stage 7d)`);
+  const out = {};
+  const dp = v.deeps;
+  if (dp != null && dp !== false) {
+    out.deeps = { access: LAYER_RULES.deep.access };
+    if (dp !== true) {
+      if (typeof dp !== 'object' || Array.isArray(dp)) throw new Error('magic.underworld.deeps is true or { access } (metres)');
+      for (const k of Object.keys(dp)) if (k !== 'access') throw new Error(`magic.underworld.deeps: unknown key "${k}" (access)`);
+      if (dp.access != null) { const x = Number(dp.access); if (!Number.isFinite(x) || x <= 0 || x > 20000) throw new Error('magic.underworld.deeps.access must be between 0 and 20000 m'); out.deeps.access = x; }
+    }
+  }
   const c = v.catacombs;
-  if (c == null || c === false) return null;
-  const D = LAYER_RULES.catacomb, out = { reach: D.reach, egress: D.egress };
+  if (c == null || c === false) return out.deeps ? out : null;
+  const D = LAYER_RULES.catacomb;
+  out.catacombs = { reach: D.reach, egress: D.egress };
   if (c !== true) {
     if (typeof c !== 'object' || Array.isArray(c)) throw new Error('magic.underworld.catacombs is true or { reach, egress } (metres)');
     for (const k of Object.keys(c)) if (k !== 'reach' && k !== 'egress') throw new Error(`magic.underworld.catacombs: unknown key "${k}" (reach, egress)`);
     for (const k of ['reach', 'egress']) if (c[k] != null) {
       const x = Number(c[k]);
       if (!Number.isFinite(x) || x <= 0 || x > 5000) throw new Error(`magic.underworld.catacombs.${k} must be between 0 and 5000 m`);
-      out[k] = x;
+      out.catacombs[k] = x;
     }
   }
-  return { catacombs: out };
+  return out;
 }
 function resolveWhere(where, at) {
   const bad = () => new Error(`${at}: unknown "where" ${JSON.stringify(where) ?? 'undefined'} (use "all", { "district": n }, { "at": [x, z] } or { "polarity": 1 | -1 })`);
@@ -1623,7 +1633,7 @@ function magicMeta(wardInfo, ley, found, underworld) {
   const out = {};
   if (wardInfo) out.wards = wardInfo.wards.map((w) => ({ where: w.where, districts: w.districts, gravity: w.gravity, strength: w.strength, pressure: w.pressure, height: w.height }));
   if (ley) out.ley = { flux: ley.flux, nexusStrength: ley.nexusStrength, lineFactor: ley.lineFactor, field: ley.field ? 'grid' : 'plate', supplyMW: found.supplyMW, ...(found.found ? { found: found.found } : null), nexuses: found.nexuses };
-  if (underworld) out.underworld = { catacombs: { ...underworld.catacombs } };
+  if (underworld) out.underworld = { ...(underworld.catacombs ? { catacombs: { ...underworld.catacombs } } : null), ...(underworld.deeps ? { deeps: { ...underworld.deeps } } : null) };
   return Object.keys(out).length ? { magic: out } : null;
 }
 
@@ -1813,6 +1823,24 @@ function voiceTerritories(voices, grid) {
     const [u, v] = grid.coord(i, j); n[dominantEnvelope(voices, u, v)]++; cells++;
   }
   return Array.from(n, (x) => (cells ? x / cells : 0));
+}
+
+// The nodal lines one octave below the city (Phase 7d, decision 17): the zero contour of the field at half the
+// city's frequency (a chord's first voice) on the same plate, drive point and preset, by the engine's own marching
+// squares. World segments, the grid cell they were traced on, or the reason there is no octave below.
+export function octaveBelow(meta) {
+  const top = Array.isArray(meta.chord) && meta.chord.length ? (typeof meta.chord[0] === 'object' ? meta.chord[0].hz : meta.chord[0]) : meta.frequency;
+  const hz = top / 2;
+  const [lo] = frequencyRange(meta.plate, meta.fundamentalHz);
+  if (hz < lo - 0.01) return { hz, segs: [], cell: null, reason: `${+hz.toFixed(2)} Hz, an octave below ${+top.toFixed(2)} Hz, is under this plate's lowest mode (${+lo.toFixed(1)} Hz): the plate has no octave below` };
+  const p = resolveParams({
+    frequency: hz, plate: meta.plate, preset: meta.preset === 'custom' ? meta.presetSpec : meta.preset, fundamentalHz: meta.fundamentalHz,
+    driveOffset: meta.driveOffset, azimuthal: meta.azimuthal, Q: meta.Q, seed: meta.seed, inverse: meta.inverse,
+  });
+  const { field } = resolveFields(p);
+  const dom = makeDomain(p), g = sampleGrid(dom, field);
+  const segs = marchingSquares(g, 0).map(([a, b]) => [gridPt(dom, g, a), gridPt(dom, g, b)]);
+  return { hz, segs, cell: len3(sub(gridPt(dom, g, [1, 0]), gridPt(dom, g, [0, 0]))), field: (P) => field.at(...dom.toNorm(P)).S };
 }
 
 // Field only (no city) — for painting the plate under the city and the 2D sand figure.

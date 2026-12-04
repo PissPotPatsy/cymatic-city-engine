@@ -8,7 +8,7 @@
 //
 // Pure: plain data in, plain data out. Depths are metres below the local ground.
 import { DM } from './detmath.js';
-import { LAYER_RULES, streetElement, crownNeeds, overlaps } from './layers.js';
+import { LAYER_RULES, streetElement, crownNeeds, overlaps, segSeg } from './layers.js';
 
 const ceilCm = (x) => Math.ceil(x * 100 - 1e-6) / 100;
 
@@ -153,5 +153,224 @@ export function egressCheck(c) {
     id: 'catacomb-egress', label: 'Catacomb egress',
     value: c.galleries.length ? `${c.entrances.length} entrance${c.entrances.length === 1 ? '' : 's'} for ${c.km.toFixed(1)} km of galleries; farthest point ${c.farthestM.toFixed(0)} m from one` : 'no galleries',
     status: ok ? 'pass' : 'fail', basis: `Every point of a gallery within ${c.egress} m, along galleries, of an entrance`,
+  };
+}
+
+// ---------------------------------------------------------------- the deeps (Phase 7d)
+// Deep roads on the nodal lines of the octave below (decision 17), level, `clearance.deep` below the deepest thing
+// above them; shafts down from streets that carry no metro tunnel (decision 18), in a strip of the street's
+// cross-section that nothing else occupies, so that every point of the deeps is within `access` metres of one.
+// octave: the engine's `octaveBelow(meta)`; ctx: { graph, above: every layer above (networks, foundations, metro,
+// stations, catacombs) }.
+export function buildDeeps(layout, spec, octave, ctx) {
+  const D = LAYER_RULES.deep, G = ctx.graph, access = spec.access ?? D.access;
+  const base = { hz: octave.hz, width: D.width, height: D.height, access, roads: [], shafts: [], pieces: 0, km: 0, farthestM: 0, skipped: { short: 0, unreached: 0, unreachedKm: 0 } };
+  if (octave.reason) return { ...base, depth: null, reason: octave.reason };
+  // level: below the deepest thing above, by the deeps' clearance (or the other layer's, if larger)
+  let deepest = 0;
+  for (const L of ctx.above) for (const el of L.elements) {
+    const b = Array.isArray(el.bottom) ? Math.max(el.bottom[0], el.bottom[1]) : el.bottom;
+    if (b + Math.max(LAYER_RULES.clearance.deep, L.clearance) > deepest) deepest = b + Math.max(LAYER_RULES.clearance.deep, L.clearance);
+  }
+  const top = ceilCm(deepest), bottom = ceilCm(top + D.height);
+  // chain the contour's pieces into polylines, then keep vertices at least `minSegment` apart
+  const key = (P) => `${Math.round(P[0] * 1000)},${Math.round(P[1] * 1000)},${Math.round(P[2] * 1000)}`;
+  const pts = new Map(), adj = new Map();
+  const id = (P) => { const k = key(P); if (!pts.has(k)) { pts.set(k, P); adj.set(k, []); } return k; };
+  octave.segs.forEach(([A, B], i) => { const a = id(A), b = id(B); if (a === b) return; adj.get(a).push([b, i]); adj.get(b).push([a, i]); });
+  const used = new Uint8Array(octave.segs.length), lines = [];
+  const walk = (start) => {
+    const line = [start];
+    let cur = start;
+    for (;;) {
+      const next = adj.get(cur).find(([, i]) => !used[i]);
+      if (!next) break;
+      used[next[1]] = 1; cur = next[0]; line.push(cur);
+    }
+    return line;
+  };
+  const keys = [...adj.keys()].sort();
+  for (const k of keys) if (adj.get(k).length !== 2) while (adj.get(k).some(([, i]) => !used[i])) lines.push(walk(k)); // open ends and branch points first
+  for (const k of keys) while (adj.get(k).some(([, i]) => !used[i])) lines.push(walk(k)); // then the loops
+  const d3 = (A, B) => { const x = A[0] - B[0], y = A[1] - B[1], z = A[2] - B[2]; return Math.sqrt(x * x + y * y + z * z); };
+  const roads = [];
+  for (const line of lines) {
+    const P = line.map((k) => pts.get(k));
+    const kept = [P[0]];
+    for (let i = 1; i < P.length - 1; i++) if (d3(P[i], kept[kept.length - 1]) >= D.minSegment) kept.push(P[i]);
+    const last = P[P.length - 1];
+    if (d3(last, kept[kept.length - 1]) < D.minSegment && kept.length > 1) kept.pop();
+    if (d3(last, kept[kept.length - 1]) < D.minSegment) { base.skipped.short++; continue; } // a whole piece under 20 m
+    kept.push(last);
+    for (let i = 0; i + 1 < kept.length; i++) roads.push({ a: kept[i], b: kept[i + 1], length: d3(kept[i], kept[i + 1]) });
+  }
+  // the deep road graph: vertices shared by key
+  const vId = new Map(), vPos = [];
+  const v = (P) => { const k = key(P); if (!vId.has(k)) { vId.set(k, vPos.length); vPos.push(P); } return vId.get(k); };
+  for (const r of roads) { r.u = v(r.a); r.w = v(r.b); }
+  // shaft sites: where a deep road passes under a street edge without a metro tunnel or a bridge, the shaft stands in
+  // the widest free strip of that street's cross-section that is still over the deep road
+  const tunnelEdge = new Set((ctx.tunnelEdges ?? []));
+  const sphere = layout.meta.plate === 'sphere', plan = (P) => (sphere ? P : [P[0], 0, P[2]]);
+  const onEdge = new Map(); // edge → street elements above, for the free strips
+  for (const L of ctx.above) if (L.kind === 'street') for (const el of L.elements) (onEdge.get(el.edge) ?? onEdge.set(el.edge, []).get(el.edge)).push(el);
+  const cell = 100, eHash = new Map(), hk = (x, z) => `${x},${z}`;
+  G.edges.forEach((e, ei) => {
+    if (e.bridge || tunnelEdge.has(ei)) return;
+    const A = G.nodes[e.a].pos, B = G.nodes[e.b].pos;
+    for (let x = Math.floor(Math.min(A[0], B[0]) / cell); x <= Math.floor(Math.max(A[0], B[0]) / cell); x++) for (let z = Math.floor(Math.min(A[2], B[2]) / cell); z <= Math.floor(Math.max(A[2], B[2]) / cell); z++) (eHash.get(hk(x, z)) ?? eHash.set(hk(x, z), []).get(hk(x, z))).push(ei);
+  });
+  const sites = [], half = D.shaft / 2;
+  roads.forEach((r, ri) => {
+    const seen = new Set();
+    for (let x = Math.floor(Math.min(r.a[0], r.b[0]) / cell); x <= Math.floor(Math.max(r.a[0], r.b[0]) / cell); x++) for (let z = Math.floor(Math.min(r.a[2], r.b[2]) / cell); z <= Math.floor(Math.max(r.a[2], r.b[2]) / cell); z++) for (const ei of eHash.get(hk(x, z)) ?? []) {
+      if (seen.has(ei)) continue; seen.add(ei);
+      const e = G.edges[ei], A = plan(G.nodes[e.a].pos), B = plan(G.nodes[e.b].pos), Ra = plan(r.a), Rb = plan(r.b);
+      const h = e.w / 2;
+      const [dist, t, s] = segSeg(A, B, Ra, Rb);
+      if (dist > h || t < 0.05 || t > 0.95) continue; // the deep road passes under the street, away from its ends
+      const along = sub3(B, A), alen = Math.sqrt(dot3(along, along)), dirS = scale3(along, 1 / alen);
+      const up = sphere ? unit3(G.nodes[e.a].pos) : [0, 1, 0], right = unit3(cross3(along, up));
+      const deepDir = unit3(sub3(Rb, Ra)), c = dot3(deepDir, right);
+      const X = add3(Ra, scale3(sub3(Rb, Ra), s)), oX = dot3(sub3(X, A), right); // the deep road's centre line, across the street
+      // the free strips across the street: [-w/2, w/2] less every element on it, each widened by half a shaft
+      const taken = (onEdge.get(ei) ?? []).map((el) => [el.offset - el.width / 2 - half, el.offset + el.width / 2 + half]).sort((p, q) => p[0] - q[0]);
+      let lo = -h + half, best = null;
+      // in a free stretch [a, b] of shaft-centre positions, the one nearest the deep road
+      const consider = (a, b) => { if (b < a) return; const o = Math.max(a, Math.min(b, oX)); if (best === null || Math.abs(o - oX) < Math.abs(best - oX) - 1e-9 || (Math.abs(Math.abs(o - oX) - Math.abs(best - oX)) <= 1e-9 && o < best)) best = o; };
+      for (const [a, b] of taken) { consider(lo, Math.min(a, h - half)); lo = Math.max(lo, b); }
+      consider(lo, h - half);
+      if (best === null) continue;
+      let P, sr;
+      if (Math.abs(c) >= 0.2) { // across the street: slide along the deep road to that offset, staying on its centre line
+        const k = (best - oX) / c; P = add3(X, scale3(deepDir, k)); sr = s + k / r.length;
+      } else { // along the street: step across to the strip, within the road's width
+        if (Math.abs(best - oX) > D.width / 2 - half) continue;
+        P = add3(X, scale3(right, best - oX)); sr = s;
+      }
+      const tt = dot3(sub3(P, A), dirS) / alen;
+      if (tt < 0.05 || tt > 0.95 || sr < 0 || sr > 1) continue;
+      sites.push({ road: ri, s: sr, edge: ei, pos: P, axis: dirS });
+    }
+  });
+  // validate each site against every layer above: a shaft passes through all of them, so it may share no plan
+  // position with any
+  const cand = { name: 'shaft', kind: 'box', clearance: LAYER_RULES.clearance.shaft, elements: sites.map((x) => ({ pos: x.pos, axis: x.axis, length: D.shaft, width: D.shaft, top: 0, bottom })) };
+  const bad = new Uint8Array(sites.length);
+  overlaps(layout, G, [cand, ...ctx.above], (li, ei, lj, ej) => { if (li === 0) bad[ei] = 1; else if (lj === 0) bad[ej] = 1; }, new Set([0]));
+  const ok = sites.map((x, i) => ({ ...x, i })).filter((x) => !bad[x.i]);
+  // split the roads at the sites: each site becomes a vertex of the deep graph
+  const byRoad = new Map();
+  for (const x of ok) (byRoad.get(x.road) ?? byRoad.set(x.road, []).get(x.road)).push(x);
+  const edges = []; // [u, w, length]
+  const siteNode = new Map();
+  roads.forEach((r, ri) => {
+    const list = (byRoad.get(ri) ?? []).slice().sort((p, q) => p.s - q.s || p.i - q.i);
+    let prev = r.u, prevS = 0;
+    for (const x of list) {
+      const n = vPos.length; vPos.push(x.pos); siteNode.set(x.i, n);
+      edges.push([prev, n, (x.s - prevS) * r.length]); prev = n; prevS = x.s;
+    }
+    edges.push([prev, r.w, (1 - prevS) * r.length]);
+  });
+  // pieces
+  const nAdj = vPos.map(() => []);
+  edges.forEach(([u, w, l], k) => { nAdj[u].push([w, l, k]); nAdj[w].push([u, l, k]); });
+  const piece = new Int32Array(vPos.length).fill(-1);
+  let pieces = 0;
+  for (let s0 = 0; s0 < vPos.length; s0++) {
+    if (piece[s0] >= 0 || !nAdj[s0].length) continue;
+    const stack = [s0]; piece[s0] = pieces;
+    while (stack.length) { const u = stack.pop(); for (const [w] of nAdj[u]) if (piece[w] < 0) { piece[w] = pieces; stack.push(w); } }
+    pieces++;
+  }
+  // a piece with no possible shaft is left out and counted
+  const reachable = new Uint8Array(pieces);
+  for (const n of siteNode.values()) reachable[piece[n]] = 1;
+  // shafts: greedy, as for the catacomb entrances: while some point is farther than `access` (or a piece has none),
+  // the site nearest the worst point along the deeps
+  const chosen = new Set();
+  const dist = (sources) => {
+    const d = new Float64Array(vPos.length).fill(Infinity), heap = [];
+    const push = (k, n) => { heap.push([k, n]); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] < k || (heap[p][0] === k && heap[p][1] <= n)) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+    const pop = () => { const t = heap[0], l = heap.pop(); if (heap.length) { heap[0] = l; let i = 0; for (;;) { const a = 2 * i + 1, b = a + 1; let m = i; const less = (x, y) => heap[x][0] < heap[y][0] || (heap[x][0] === heap[y][0] && heap[x][1] < heap[y][1]); if (a < heap.length && less(a, m)) m = a; if (b < heap.length && less(b, m)) m = b; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return t; };
+    for (const s0 of sources) { d[s0] = 0; push(0, s0); }
+    while (heap.length) { const [k, u] = pop(); if (k > d[u]) continue; for (const [w, l] of nAdj[u]) if (k + l < d[w]) { d[w] = k + l; push(k + l, w); } }
+    return d;
+  };
+  const far = (d, [u, w, l]) => { const a = d[u], b = d[w]; if (!Number.isFinite(a) && !Number.isFinite(b)) return Infinity; if (Math.abs(a - b) >= l) return Math.max(a, b); return (a + b + l) / 2; };
+  const siteList = [...siteNode.entries()].sort((p, q) => p[0] - q[0]);
+  let d = dist([]), farthest = 0;
+  for (let guard = 0; guard <= siteList.length; guard++) {
+    let worst = -1, wf = -1;
+    edges.forEach((e, k) => { if (!reachable[piece[e[0]]]) return; const f = far(d, e); if (f > wf + 1e-9) { wf = f; worst = k; } });
+    farthest = Math.max(0, wf);
+    if (worst < 0 || wf <= access + 1e-9) break;
+    const [u, w] = edges[worst], from = d[u] >= d[w] || !Number.isFinite(d[u]) ? u : w;
+    const dd = dist([from]);
+    let pick = null;
+    for (const [si, n] of siteList) if (!chosen.has(si) && Number.isFinite(dd[n]) && (!pick || dd[n] < pick[1] - 1e-9)) pick = [si, dd[n]];
+    if (!pick) break; // no site left that helps: the check says so
+    chosen.add(pick[0]);
+    d = dist([...chosen].map((si) => siteNode.get(si)));
+  }
+  // what no shaft can bring within `access` is left out and counted: whole pieces with no street to sink a shaft
+  // from, and stretches too far along the deeps from every shaft there is
+  let unreachedKm = 0, unreached = 0;
+  for (let p = 0; p < pieces; p++) if (!reachable[p]) unreached++;
+  const roadsOut = [];
+  farthest = 0; // from here: the farthest point of what is kept
+  roads.forEach((r, ri) => {
+    const pc = piece[r.u];
+    if (!reachable[pc]) { unreachedKm += r.length / 1000; return; }
+    // the road's pieces between its sites: keep those whose farthest point is within reach
+    const list = (byRoad.get(ri) ?? []).slice().sort((p, q) => p.s - q.s || p.i - q.i);
+    const stops = [[0, r.u, r.a], ...list.map((x) => [x.s, siteNode.get(x.i), x.pos]), [1, r.w, r.b]];
+    const keep = [];
+    for (let k = 0; k + 1 < stops.length; k++) {
+      const [s0, n0, P0] = stops[k], [s1, n1, P1] = stops[k + 1], len = (s1 - s0) * r.length;
+      if (len <= 1e-9) continue;
+      const f = far(d, [n0, n1, len]);
+      keep.push({ in: f <= access + 1e-9, f, a: P0, b: P1, len });
+    }
+    // a road kept whole stays one segment; a trimmed one keeps its reachable stretches of 20 m or more
+    if (keep.every((x) => x.in)) { for (const x of keep) farthest = Math.max(farthest, x.f); roadsOut.push({ a: r.a, b: r.b, length: r.length, piece: pc }); return; }
+    let run = null;
+    const flush = () => { if (run && run.len >= D.minSegment) roadsOut.push({ a: run.a, b: run.b, length: run.len, piece: pc }); else if (run) unreachedKm += run.len / 1000; run = null; };
+    for (const x of keep) {
+      if (!x.in) { flush(); unreachedKm += x.len / 1000; continue; }
+      farthest = Math.max(farthest, x.f);
+      run = run ? { a: run.a, b: x.b, len: run.len + x.len } : { a: x.a, b: x.b, len: x.len };
+    }
+    flush();
+  });
+  const shafts = [...chosen].sort((p, q) => p - q).map((si) => { const x = sites[si]; return { pos: x.pos, axis: x.axis, top: 0, bottom, edge: x.edge, size: D.shaft }; });
+
+  return {
+    ...base, depth: top, top, bottom, roads: roadsOut, shafts, pieces: new Set(roadsOut.map((r) => r.piece)).size, km: roadsOut.reduce((s0, r) => s0 + r.length, 0) / 1000, farthestM: farthest,
+    skipped: { short: base.skipped.short, unreached, unreachedKm: Math.round(unreachedKm * 100) / 100 },
+    sites: ok.length,
+  };
+}
+
+const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add3 = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const scale3 = (a, k) => [a[0] * k, a[1] * k, a[2] * k], dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit3 = (a) => { const l = Math.sqrt(dot3(a, a)); return l > 0 ? scale3(a, 1 / l) : [0, 1, 0]; };
+
+// The deeps' layers for the registry: the roads (free segments) and the shafts (boxes).
+export const deepLayers = (deeps) => [
+  { name: 'deep', kind: 'segment', clearance: LAYER_RULES.clearance.deep, elements: deeps.roads.map((r) => ({ from: r.a, to: r.b, width: deeps.width, top: deeps.top, bottom: deeps.bottom })) },
+  { name: 'shaft', kind: 'box', clearance: LAYER_RULES.clearance.shaft, elements: deeps.shafts.map((s) => ({ pos: s.pos, axis: s.axis, length: s.size, width: s.size, top: s.top, bottom: s.bottom })) },
+];
+
+// The `deep-access` check.
+export function deepAccessCheck(dp) {
+  if (dp.reason) return { id: 'deep-access', label: 'Access to the deeps', value: `no deeps: ${dp.reason}`, status: 'info', basis: 'The deeps follow the octave below; a plate driven near its lowest mode has none' };
+  const ok = dp.farthestM <= dp.access + 1e-9 && (dp.roads.length === 0 || dp.shafts.length > 0);
+  return {
+    id: 'deep-access', label: 'Access to the deeps',
+    value: `${dp.shafts.length} shaft${dp.shafts.length === 1 ? '' : 's'} for ${dp.km.toFixed(1)} km of deep road in ${dp.pieces} piece${dp.pieces === 1 ? '' : 's'}; farthest point ${dp.farthestM.toFixed(0)} m from one${dp.skipped.unreachedKm > 0 ? `; ${dp.skipped.unreachedKm.toFixed(1)} km left out, out of reach of any shaft${dp.skipped.unreached ? ` (${dp.skipped.unreached} whole piece${dp.skipped.unreached === 1 ? '' : 's'})` : ''}` : ''}`,
+    status: ok ? 'pass' : 'fail', basis: `Every point of the deeps within ${dp.access} m, along the deeps, of a shaft, and a shaft in every piece; shafts rise to streets without a metro tunnel, clear of every layer`,
   };
 }

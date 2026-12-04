@@ -1,5 +1,53 @@
 # Changelog
 
+## 1.7.6 — Phase 7d: the deeps (2026-12-04)
+
+`magic.underworld.deeps: true | { access }`. Off is nothing: without it, no new stage runs and every byte is as in
+1.7.5 apart from the version.
+
+- **The octave below** (decision 17, call D). `octaveBelow(meta)` in the engine traces the zero contour of the
+  field at half the city's frequency (a chord's first voice) on the same plate, drive point and preset, with the
+  engine's own marching squares. A plate driven within an octave of its lowest mode has no octave below: no deeps,
+  a `reason`, and the `deep-access` check is `info`.
+- **Deep roads** (`src/underworld.js`, `buildDeeps`): the contour chained into lines and simplified to segments of
+  20 m or more, 8 m wide and 6 m high. They are level, 6 m below the deepest thing above them: foundations, the
+  metro's floor and its station boxes, catacombs, utility tunnels.
+- **Shafts** (decision 18): 3 m square, from a street that carries no metro tunnel and is not a bridge, down to the
+  deep road passing under it.
+  - Each stands in the strip of the street's cross-section nearest the deep road that nothing else occupies, and is
+    checked against every layer above, since it passes through all of them.
+  - Chosen greedily: while some point of the deeps is more than 800 m from a shaft, along the deeps, the site
+    nearest that point is opened.
+  - Stretches no shaft can bring within reach are left out and counted (`skipped.unreachedKm`). None in the stock
+    cities.
+- **Measured:**
+  - Default city: 38.7 km of deep road at 216 Hz, 5 pieces, 30.9 m down, 43 shafts, farthest point 700 m from one.
+  - Megastructure: 18.0 km, 66 m down, 20 shafts.
+  - Sphere: 73.9 km, 62 shafts.
+  - 300 Hz town: 4.6 km, 6 shafts.
+  - 60 Hz: none (30 Hz is under the plate's 40 Hz lowest mode).
+- **Layers:** `deep` (segments, clearance 6 m) and `shaft` (boxes) join the registry and `layer-clearance`; a shaft
+  opening into its deep road is a connection, not a crossing. `infra.underworld.deeps { hz, depth, top, bottom,
+  width, height, access, roads[{ a, b, length, piece }], shafts[{ pos, axis, top, bottom, edge, size }], pieces, km,
+  farthestM, skipped, reason? }`; `stats.deeps`.
+- **Queries:** a `deepRoads` collection (length, piece, depth, middle), and "How deep are the deeps?" in `ask`.
+- **Tests** (`test/deeps.test.mjs`, 7):
+  - Every road within a grid cell of a sign change of the 216 Hz field, and the total length within 10 % of a
+    Cauchy–Crofton crossing count on a grid twice as fine (none of the engine's code).
+  - 6 m below the deepest foundation and the metro's floor; `layer-clearance` with the deeps and shafts on four
+    cities.
+  - Reach, by a separate search with each shaft spliced into its road, and a shaft whose removal fails the check.
+  - Shaft heads inside streets without tunnels or bridges.
+  - The rule fails with the deeps raised 12 m, or with a shaft moved onto the centre line.
+  - The refused plate; off is nothing; keys; the query.
+- The page test gains a town with catacombs and deeps, byte-identical in Chromium.
+- **Mutation pass** (9 mutants against `test/deeps.test.mjs`): 8 caught. The survivor finds shaft sites where a
+  deep road passes up to a whole street width beside the street (not half). It is equivalent: the shaft is still
+  placed inside the street and over the deep road, and the tests check both.
+- **Found by the mutation pass:** leaving out unreachable stretches had no test (no stock city needs it), and the
+  reach was measured only over what was kept, so a broken trim would still pass. The farthest point is now measured
+  over every stretch that is kept, and a test with a 60 m reach forces the trim (7 tests in all).
+
 ## 1.7.5 — the three gaps after 7c: water beside sewers, metro stations, long horizons (2026-12-04)
 
 sleeves: "fix the gaps". Plans do not change. Networks and growth change only as described here, and horizons of
