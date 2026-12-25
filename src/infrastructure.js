@@ -382,7 +382,7 @@ export function buildInfrastructure(layout) {
   // pressure limits are pressures: the heads that give them scale as 1/g, like the tank height
   const minHeadAt = (i) => WATER.minHeadM / headG(i), maxHeadAt = (i) => WATER.maxHeadM / headG(i);
   // bridges carry no trench: utilities avoid them where a ground route exists
-  const trenchWeight = (e) => (e.bridge ? (tooDeep(e) ? 400 : 4) * e.len : e.len);
+  const trenchWeight = (e) => (e.bridge ? (tooDeep(e) ? 1e5 : 4) * e.len : e.len);
   const cableWeight = beds.length ? trenchWeight : (e) => e.len; // cables run in the bridge decks unless there are beds to pass under
 
   // ---- sewer: multi-source shortest-path forest toward treatment plants, then size and deepen leaves-first

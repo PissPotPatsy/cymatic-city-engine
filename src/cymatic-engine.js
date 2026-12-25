@@ -1905,6 +1905,7 @@ export function fieldPreview(input = {}) {
     at: field.at, toNorm: dom.toNorm, toWorld: dom.toWorld, inside: dom.inside,
     kind: dom.kind, shape: dom.shape, extent: dom.extent, Rs: dom.Rs ?? null, lo: dom.lo, hi: dom.hi,
     terrain: { mode: terrain.mode, relief: terrain.relief, waterLevel: terrain.waterLevel, shore: terrain.shore, z: terrain.z, lift: terrain.lift, waterAt: terrain.waterAt },
+    ...(terrain.waters ? { waters: { rivers: terrain.waters.rivers, lakes: terrain.waters.lakes } } : null),
     voices: voices ? voices.map((v) => ({ hz: v.hz, weight: v.weight, at: v.field.at, S: v.field.S, env: v.env })) : null,
   };
 }

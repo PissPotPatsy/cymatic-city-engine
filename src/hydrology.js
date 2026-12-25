@@ -163,6 +163,48 @@ function bedRows(rings, cell, floor) {
   return out;
 }
 export const ringArea = (r) => { let a = 0; for (let i = 0; i < r.length; i++) { const p = r[i], q = r[(i + 1) % r.length]; a += p[0] * q[1] - q[0] * p[1]; } return a / 2; };
+// A river as a strip of water: its left and right banks (looking downstream), one pair a point, `lift` above the water.
+export function riverRibbon(river, lift = 0) {
+  const P = river.points, left = [], right = [];
+  for (let i = 0; i < P.length; i++) {
+    const a = P[Math.max(0, i - 1)], b = P[Math.min(P.length - 1, i + 1)], dx = b[0] - a[0], dz = b[2] - a[2], l = DM.hypot(dx, dz) || 1, h = river.widths[i] / 2;
+    const ox = (dz / l) * h, oz = (-dx / l) * h, y = P[i][1] + lift;
+    left.push([P[i][0] + ox, y, P[i][2] + oz]); right.push([P[i][0] - ox, y, P[i][2] - oz]);
+  }
+  return { left, right };
+}
+// Triangles of a level polygon with holes (ear clipping): { points: [[x, y, z]…], triangles: [[i, j, k]…] }, each
+// triangle counter-clockwise in (x, z), so it faces down in this y-up world: reverse it to face up.
+export function ringTriangles(outline, holes = []) {
+  const y = outline[0][1], flat = (r, sign) => { const q = r.map((p) => [p[0], p[2]]); return ringArea(q) * sign < 0 ? q.reverse() : q; };
+  let ring = flat(outline, 1);
+  const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  // each hole is joined to the ring by a cut from its easternmost point to a ring point it can see
+  const cuts = holes.map((h) => flat(h, -1)).map((h) => { let k = 0; h.forEach((p, i) => { if (p[0] > h[k][0]) k = i; }); return [...h.slice(k), ...h.slice(0, k)]; }).sort((a, b) => b[0][0] - a[0][0] || a[0][1] - b[0][1]);
+  const meets = (p, q, a, b) => { const c1 = cross(p, q, a), c2 = cross(p, q, b), c3 = cross(a, b, p), c4 = cross(a, b, q); return ((c1 > 0 && c2 < 0) || (c1 < 0 && c2 > 0)) && ((c3 > 0 && c4 < 0) || (c3 < 0 && c4 > 0)); };
+  cuts.forEach((h, n) => {
+    const p = h[0], order = ring.map((q, i) => [(q[0] - p[0]) * (q[0] - p[0]) + (q[1] - p[1]) * (q[1] - p[1]), i]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const sees = ([, i]) => { const q = ring[i], u = ring[(i + ring.length - 1) % ring.length], v = ring[(i + 1) % ring.length], inside = cross(u, q, v) >= 0 ? cross(q, v, p) >= 0 && cross(u, q, p) >= 0 : cross(q, v, p) >= 0 || cross(u, q, p) >= 0;
+      return inside && ![ring, ...cuts.slice(n)].some((r) => r.some((a, k) => meets(p, q, a, r[(k + 1) % r.length]))); };
+    const i = (order.find(sees) ?? order[0])[1];
+    ring = [...ring.slice(0, i + 1), ...h, p, ...ring.slice(i)];
+  });
+  const triangles = [], left = ring.map((_, i) => i);
+  while (left.length > 3) {
+    let cut = -1, least = -1;
+    for (let k = 0; k < left.length && cut < 0; k++) {
+      const [ia, ib, ic] = [left[(k + left.length - 1) % left.length], left[k], left[(k + 1) % left.length]], a = ring[ia], b = ring[ib], c = ring[ic], area = cross(a, b, c);
+      if (area < 0) continue;
+      if (area === 0) { least = k; continue; }
+      if (!left.some((i) => { const p = ring[i]; if ((p[0] === a[0] && p[1] === a[1]) || (p[0] === b[0] && p[1] === b[1]) || (p[0] === c[0] && p[1] === c[1])) return false; return cross(a, b, p) >= 0 && cross(b, c, p) >= 0 && cross(c, a, p) >= 0; })) cut = k;
+    }
+    const flatPoint = cut < 0; if (flatPoint) cut = Math.max(0, least);
+    if (!flatPoint) triangles.push([left[(cut + left.length - 1) % left.length], left[cut], left[(cut + 1) % left.length]]);
+    left.splice(cut, 1); // a point on a straight line encloses nothing and is dropped
+  }
+  if (left.length === 3 && cross(ring[left[0]], ring[left[1]], ring[left[2]]) > 0) triangles.push([...left]);
+  return { points: ring.map((p) => [p[0], y, p[1]]), triangles };
+}
 const inRing = (r, x, y) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > y) !== (r[j][1] > y) && x < ((r[j][0] - r[i][0]) * (y - r[i][1])) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c; };
 
 // ---------------------------------------------------------------- the waters of a plate
@@ -284,7 +326,11 @@ function watersOf(plate, { N, cell, E, fill, lakeOf, rivers, lakes }) {
     let top = null;
     for (const s of index.near(A, B, w / 2)) {
       const [d, , t] = segSeg([A[0], 0, A[2]], [B[0], 0, B[2]], s.P, s.Q);
-      if (d < w / 2 + s.half) top = Math.max(top ?? -Infinity, s.ya + (s.yb - s.ya) * t);
+      if (d >= w / 2 + s.half) continue;
+      // the highest of the water it covers: the first point of the reach under the street (distance is convex along it)
+      const covers = (x) => { const Q = [s.P[0] + (s.Q[0] - s.P[0]) * x, 0, s.P[2] + (s.Q[2] - s.P[2]) * x]; return segSeg([A[0], 0, A[2]], [B[0], 0, B[2]], Q, Q)[0] < w / 2 + s.half; };
+      let first = 0; if (!covers(0)) { let out = 0; first = t; for (let k = 0; k < 24; k++) { const m = (out + first) / 2; if (covers(m)) first = m; else out = m; } }
+      top = Math.max(top ?? -Infinity, s.ya + (s.yb - s.ya) * first);
     }
     const dx = B[0] - A[0], dz = B[2] - A[2], L = DM.hypot(dx, dz) || 1, steps = Math.max(1, Math.ceil(L / 4));
     for (const side of [0, -w / 2, w / 2]) for (let k = 0; k <= steps; k++) {

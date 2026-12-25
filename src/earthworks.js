@@ -257,3 +257,35 @@ export function earthworksFor(works, kept) {
   const at = new Map(kept.map((i, k) => [i, k])), pick = (list) => list.filter((x) => at.has(x.road)).map((x) => ({ ...x, road: at.get(x.road) }));
   return { ...works, walls: pick(works.walls), ramps: pick(works.ramps) };
 }
+
+// The ground with the streets' cuts and banks in it, for drawing: ground(x, z) under a layout's graded streets. A street
+// carries its bed 10 cm under it; beside it the bank runs out at the side slope, or stops at the wall.
+export function gradedGround(layout, ground) {
+  if (!layout.earthworks) return ground;
+  const size = 60, pad = 1, map = new Map(), at = layout.meta.terrain.earthworks.wallAt, reach = at * EARTHWORKS.slope;
+  layout.roads.forEach((r, i) => {
+    if (r.bridge) return; const h = r.w / 2 + reach;
+    for (let x = Math.floor((Math.min(r.a[0], r.b[0]) - h) / size); x <= Math.floor((Math.max(r.a[0], r.b[0]) + h) / size); x++) for (let y = Math.floor((Math.min(r.a[2], r.b[2]) - h) / size); y <= Math.floor((Math.max(r.a[2], r.b[2]) + h) / size); y++) { const k = `${x},${y}`; (map.get(k) ?? map.set(k, []).get(k)).push(i); }
+  });
+  return (x, y) => {
+    const g = ground(x, y); let best = Infinity, h = 0;
+    for (const i of map.get(`${Math.floor(x / size)},${Math.floor(y / size)}`) ?? []) {
+      const r = layout.roads[i], dx = r.b[0] - r.a[0], dz = r.b[2] - r.a[2], t = Math.max(0, Math.min(1, ((x - r.a[0]) * dx + (y - r.a[2]) * dz) / (dx * dx + dz * dz || 1)));
+      const d = Math.max(0, DM.hypot(x - r.a[0] - dx * t, y - r.a[2] - dz * t) - r.w / 2);
+      if (d < best) { best = d; h = r.a[1] + (r.b[1] - r.a[1]) * t; }
+    }
+    if (best === 0) return h - 0.1;
+    if (best > reach) return g;
+    if (Math.abs(h - g) > at) return best < pad ? h - 0.1 : g;
+    return h > g ? Math.max(g, h - best / EARTHWORKS.slope) : Math.min(g, h + best / EARTHWORKS.slope);
+  };
+}
+
+// A wall section as a solid: its exposed face along the street's edge, `stem` thick, from the lower ground to the top.
+// { verts, faces } like buildingMesh, faces turned outward.
+export function wallMesh(w) {
+  const dx = w.b[0] - w.a[0], dz = w.b[2] - w.a[2], l = DM.hypot(dx, dz) || 1, ox = (-dz / l) * w.stem, oz = (dx / l) * w.stem;
+  const at = (P, h, k) => [P[0] + ox * k, P[1] + h, P[2] + oz * k], [ha, hb] = w.heights.map((h) => Math.max(h, 0.05));
+  const verts = [at(w.a, 0, -0.5), at(w.b, 0, -0.5), at(w.b, 0, 0.5), at(w.a, 0, 0.5), at(w.a, ha, -0.5), at(w.b, hb, -0.5), at(w.b, hb, 0.5), at(w.a, ha, 0.5)];
+  return { verts, faces: [[0, 1, 2, 3], [4, 7, 6, 5], [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]] };
+}

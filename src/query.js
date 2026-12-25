@@ -14,6 +14,8 @@ import { buildInfrastructure, TRANSIT, POWER, dijkstra } from './infrastructure.
 import { impact as failImpact, buildCity } from './simulation.js';
 import { people as runPeople } from './people.js';
 import { galleryDistances, farthestPoint } from './underworld.js';
+import { riverIndex } from './hydrology.js';
+import { segSeg } from './layers.js';
 import { DM } from './detmath.js';
 
 const dist = (a, b) => DM.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -79,10 +81,14 @@ const FIELDS = {
   leyLines: { index: 'ley line index (0-based)', a: 'nexus at one end', b: 'nexus at the other end', length: 'length (m)', capacityMW: 'capacity (MW)', loadMW: 'power it carries (MW)', loading: 'load / capacity' },
   deepRoads: { index: 'deep road index (0-based)', length: 'length (m)', piece: 'connected piece of the deeps', depth: 'depth of its crown (m)', x: 'east of its middle (m)', z: 'south of its middle (m)' },
   galleries: { index: 'catacomb gallery index (0-based)', edge: 'street edge it runs under', length: 'length (m)', crown: 'depth of its crown (m)', floor: 'depth of its floor (m)', toEntrance: 'farthest point from an entrance, along galleries (m)', x: 'east of its middle (m)', z: 'south of its middle (m)' },
+  // the land (Phase 9): empty without terrain.rivers and terrain.earthworks
+  rivers: { index: 'river index (0-based)', length: 'length (m)', width: 'width at its end (m)', depth: 'depth of its bed there (m)', fall: 'fall from its head to its end (m)', drains: 'share of the plate that drains through its end', from: 'spring | lake', to: 'rim | water | lake | river', into: 'index of the lake or river it runs into, or null', bridges: 'street pieces that cross it', x: 'east of its end (m)', z: 'south of its end (m)' },
+  lakes: { index: 'lake index (0-based)', level: 'elevation of its water (m)', depth: 'greatest depth (m)', areaM2: 'area (m²)', islands: 'islands in it', out: 'index of the river that drains it, or null', x: 'east of its outlet (m)', z: 'south of its outlet (m)' },
+  walls: { index: 'retaining wall section (0-based)', kind: 'fill (holds the street up) | cut (holds the ground back)', height: 'ground it holds (m)', length: 'length (m)', base: 'width of its base (m)', overturning: 'factor of safety against overturning', sliding: 'factor of safety against sliding', road: 'street piece it runs along (index in layout.roads)', x: 'east of its middle (m)', z: 'south of its middle (m)' },
 };
 export const COLLECTIONS = Object.keys(FIELDS);
 // collections answered from the plan alone; the rest need the networks
-const PLAN_LEVEL = new Set(['buildings', 'districts', 'wards', 'nexuses']);
+const PLAN_LEVEL = new Set(['buildings', 'districts', 'wards', 'nexuses', 'rivers', 'lakes', 'walls']);
 const needOf = (coll, f) => { const d = FIELDS[coll]?.[f]; return d && typeof d === 'object' ? d.needs : null; };
 
 // substation → the nexus it taps (a substation the ley delivers nothing to has no tap)
@@ -145,6 +151,16 @@ function rowsOf(city, coll, needs, failed) {
       return r;
     });
   }
+  if (coll === 'rivers') {
+    const list = L.rivers ?? [], bridges = list.map(() => 0);
+    if (list.length) {
+      const idx = riverIndex(list), flat = (P) => [P[0], 0, P[2]];
+      for (const r of L.roads) if (r.bridge) for (const k of new Set(idx.near(r.a, r.b, r.w / 2).filter((s) => segSeg(flat(r.a), flat(r.b), s.P, s.Q)[0] < r.w / 2 + s.half).map((s) => s.river))) bridges[k]++;
+    }
+    return list.map((r, i) => { const n = r.points.length - 1; return { index: i, length: r.length, width: r.widths[n], depth: r.depths[n], fall: r.fall, drains: r.drains, from: r.from.kind, to: r.to.kind, into: r.to.index ?? null, bridges: bridges[i], ...xz(r.points[n]) }; });
+  }
+  if (coll === 'lakes') return (L.lakes ?? []).map((l, i) => ({ index: i, level: l.level, depth: l.depth, areaM2: l.areaM2, islands: l.holes.length, out: l.out, ...xz(l.spill) }));
+  if (coll === 'walls') return (L.earthworks?.walls ?? []).map((w, i) => ({ index: i, kind: w.kind, height: w.height, length: w.length, base: w.base, overturning: w.overturning, sliding: w.sliding, road: w.road, x: (w.a[0] + w.b[0]) / 2, z: (w.a[2] + w.b[2]) / 2 }));
   const I = city.infra;
   if (coll === 'deepRoads') {
     const dp = I.underworld?.deeps;
@@ -340,6 +356,37 @@ export const ASK_MAGIC_EXAMPLES = [
   'How deep are the catacombs?',
   'How deep are the deeps?',
 ];
+// Questions about the land; they need a city with terrain.rivers or terrain.earthworks.
+export const ASK_TERRAIN_EXAMPLES = ['How many rivers are there?', 'What is the longest river?', 'What is the deepest lake?', 'How many retaining walls are there?', 'How much earth is moved?'];
+function askTerrain(city, t) {
+  const fmtN = (x) => Math.round(x).toLocaleString('en-US'), T = city.layout.meta.terrain ?? {};
+  const none = (key) => `This city has no ${key}: add "${key}": true to the profile's terrain.`;
+  let m;
+  if ((m = t.match(/^how many (rivers|lakes|retaining walls)(?: are there)?$/))) {
+    const coll = m[1] === 'retaining walls' ? 'walls' : m[1], key = coll === 'walls' ? 'earthworks' : 'rivers', q = { from: coll, aggregate: { count: 'count', ...(coll === 'lakes' ? {} : { metres: 'sum:length' }) } };
+    const r = query(city, q), n = r.rows[0].count;
+    if (!T[key]) return { understood: q, rows: r.rows, answer: none(key) };
+    return { understood: q, rows: r.rows, answer: coll === 'walls' ? `${fmtN(n)} ${plural(n, 'section', 'sections')} of retaining wall, ${(r.rows[0].metres / 1000).toFixed(1)} km in all.` : `${fmtN(n)} ${plural(n, m[1].slice(0, -1), m[1])}${coll === 'rivers' ? `, ${(r.rows[0].metres / 1000).toFixed(1)} km in all` : ''}.` };
+  }
+  if ((m = t.match(/^(?:what|which) is the (longest|widest) river$|^(?:the )?(longest|widest) river$/))) {
+    const q = { from: 'rivers', orderBy: [{ field: (m[1] ?? m[2]) === 'widest' ? 'width' : 'length', dir: 'desc' }, { field: 'index', dir: 'asc' }], limit: 1, fields: ['index', 'length', 'width', 'to', 'into', 'bridges', 'x', 'z'] };
+    const r = query(city, q), x = r.rows[0];
+    if (!x) return { understood: q, rows: [], answer: T.rivers ? 'No river drains enough of this plate.' : none('rivers') };
+    return { understood: q, rows: r.rows, answer: `River ${x.index + 1}: ${fmtN(x.length)} m long and ${x.width.toFixed(1)} m wide at its end, ${x.to === 'rim' ? 'where it leaves the plate' : x.to === 'water' ? 'in the standing water' : `in ${x.to} ${x.into + 1}`}; ${fmtN(x.bridges)} street ${plural(x.bridges, 'piece crosses', 'pieces cross')} it.` };
+  }
+  if ((m = t.match(/^(?:what|which) is the (deepest|largest|biggest) lake$|^(?:the )?(deepest|largest|biggest) lake$/))) {
+    const q = { from: 'lakes', orderBy: [{ field: (m[1] ?? m[2]) === 'deepest' ? 'depth' : 'areaM2', dir: 'desc' }, { field: 'index', dir: 'asc' }], limit: 1, fields: ['index', 'depth', 'areaM2', 'level', 'out', 'x', 'z'] };
+    const r = query(city, q), x = r.rows[0];
+    if (!x) return { understood: q, rows: [], answer: T.rivers ? 'This city has no lakes.' : none('rivers') };
+    return { understood: q, rows: r.rows, answer: `Lake ${x.index + 1}: ${x.depth.toFixed(1)} m deep, ${(x.areaM2 / 1e4).toFixed(1)} ha${x.out === null ? '' : `, drained by river ${x.out + 1}`}.` };
+  }
+  if (/^how much earth (?:is|was) (?:moved|cut|filled|cut and filled)$/.test(t)) {
+    const w = city.layout.earthworks, q = { stats: 'terrain.earthworks' };
+    if (!w) return { understood: q, rows: [], answer: none('earthworks') };
+    return { understood: q, rows: [{ cutM3: Math.round(w.cutM3), fillM3: Math.round(w.fillM3) }], answer: `${fmtN(w.cutM3)} m³ cut and ${fmtN(w.fillM3)} m³ filled along the streets.` };
+  }
+  return null;
+}
 // Turn a question into a structured query (or a suggestion) and answer it. Returns { understood, answer, rows, ... }.
 export function ask(cityLike, text) {
   const t = String(text ?? '').trim().toLowerCase().replace(/\s*[?.!]+$/, '').replace(/\s+/g, ' ')
@@ -458,7 +505,8 @@ export function ask(cityLike, text) {
     const s = suggest(city, 'metro-station');
     return { understood: { suggest: 'metro-station' }, rows: s.candidates.map(({ pos, ...c }) => c), answer: s.text + (city.infra.transit.stations.length ? '' : ' (This city has no metro yet.)') };
   }
-  throw new Error(`I didn't understand that. Try one of: ${[...ASK_EXAMPLES, ...ASK_MAGIC_EXAMPLES].join(' · ')} — or send a structured query.`);
+  const land = askTerrain(city, t); if (land) return land;
+  throw new Error(`I didn't understand that. Try one of: ${[...ASK_EXAMPLES, ...ASK_MAGIC_EXAMPLES, ...ASK_TERRAIN_EXAMPLES].join(' · ')} — or send a structured query.`);
 }
 
 // ---------------------------------------------------------------- metrics for the inverse problem
