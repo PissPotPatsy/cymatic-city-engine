@@ -35,17 +35,27 @@ under *Moved* (`test/baseline-179.test.mjs` pins ten cities).
 - **Adapters:** 13 of the 24 dungeon maps already in the Octave game cannot be finished (a lamp or bones block a one-cell
   gallery); 42 maps from 14 cities now have a way out. Also refused: spheres, bad windows, mods the game would refuse.
   **The games need their packs regenerated** (`mods/cymatic/*.json`, `js/resonance/oakhaven-plan.js`).
+- A megastructure with the ley and catacombs stopped the build where a corridor was over 500 m long.
 - The page: Run pressed while a city was still building was dropped; pressed chips were unreadable.
 
 ### Moved
-- Every city has one more network check, `layer-clearance`. Cities with a stray street piece under a building, a crowded
+- Every city has one more network check, `layer-clearance`. **"Off means off" holds for every plan, but not for every
+  network:** of 23 random profiles without a Phase 9 key, 19 got different pipes; in the six examined 1.7.9 had conflicts
+  there. Cities with a stray street piece under a building, a crowded
   lift station or sewers under steep relief get new pipes there. Of the ten pinned cities two moved: the sphere town and
   the three-voice town.
 - Growth follows the street graph, so where the links moved the build order did too (the pinned 432 + 540 Hz town). No plan
   moved. `test/time.test.mjs` was re-recorded for that and for the added check, and says so.
 
 ### Reviews
-- 1.7.9 and Phase 8: `docs/reviews/PHASE8-REVIEW.md`. Phase 9: `docs/reviews/PHASE9-REVIEW.md`.
+- **1.7.9 and Phase 8** (`docs/reviews/PHASE8-REVIEW.md`): 1.7.9 passes with fixes; Phase 8 failed as delivered (the dungeons)
+  and passes with them. 29 mutants.
+- **Phase 9** (`docs/reviews/PHASE9-REVIEW.md`), after the merge: not ready as handed over. Two crashes, pump chambers the
+  clearance rule could not see, links over rivers that were not bridges and four smaller faults, all fixed with a test. 26
+  mutants, 23 caught, 3 survivors without a city that shows them. Its two blocking items: the growth pins are re-recorded with
+  the reason; the network build, slowed by the clearance rule in every city, is back within about 10 % of 1.7.9 (the overlap
+  search reads flat arrays and leaves out pairs that are plainly apart; same bytes). The two timing tests now take the best
+  of three runs; their limits are unchanged. Open: ROADMAP.md.
 
 ## Phase 8: the Octave games (2026-12-04, with 1.7.9)
 

@@ -119,7 +119,7 @@ The gaps each phase recorded, built as additions you turn on. **Rule for every i
 
 **Shipped in 1.8.0**, all of it, with 9l Levels. As built: `docs/PHASE9-SPEC.md`.
 
-**Left over.** Local streets still cross lakes that nothing stands on (about 138 km of bridges in the default relief city). Parking and signal delay fail in some cities with those stages on. Catacomb entrances are not in the layer registry: 33 of the default city's 42 stand where a sewer passes. Gallery depths under a lift station are rounded, not rounded up (5 mm). Streets folded into zigzags can leave a lift station no clear place (a low-gravity town at 299 Hz). The standards cited in the river, wall and traffic code need checking against the documents.
+**Left over.** The clearance rule compares depths below each piece's own ground, not real heights, so on steep slopes it can miss an overlap (a megastructure on 30 m relief: a utility tunnel 4.66 m into a foundation, reported clear); fixing it moves the bytes of cities on slopes. Sewers under some deep lakes go past the 8 m limit, and the checks say so. Local streets still cross lakes that nothing stands on (about 138 km of bridges in the default relief city). Parking and signal delay fail in some cities with those stages on. Catacomb entrances are not in the layer registry: 33 of the default city's 42 stand where a sewer passes. Gallery depths under a lift station are rounded, not rounded up (5 mm). Streets folded into zigzags can leave a lift station no clear place (a low-gravity town at 299 Hz). The standards cited in the river, wall and traffic code need checking against the documents.
 
 | Stage | Turned on by | What it adds | Proof |
 |---|---|---|---|

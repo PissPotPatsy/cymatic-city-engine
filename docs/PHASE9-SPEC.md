@@ -125,6 +125,7 @@ unless said otherwise.
 - **9i.** 77 paraphrases read, 47 questions still refused, 6 refused as ambiguous.
 - **9j.** 12 towns searched by chord in 20 s.
 - **9l.** Ten levels, 30 layers with those of the other stages.
-- **Off is off:** `test/baseline-179.test.mjs`. The two cities that moved did so for bug fixes (its header says which).
+- **Off is off** for every plan (`test/baseline-179.test.mjs`). Networks also moved where 1.7.9 had pipes in conflict: 19 of 23
+  random profiles in the review. The two cities that moved did so for bug fixes (its header says which).
 - **Call P** (pictures before each merge): the stages were merged into one local branch first and shown together; nothing was
   published or pushed before that.
