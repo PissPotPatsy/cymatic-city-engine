@@ -32,6 +32,13 @@ function clip(ax, ay, bx, by, r) {
   return [ax + t0 * dx, ay + t0 * dy, ax + t1 * dx, ay + t1 * dy];
 }
 
+// Does a segment come nearer than d to a rectangle? They cross, or the least distance is from an end or a corner.
+function segNearRect(a, b, r, d) {
+  if (clip(a[0], a[1], b[0], b[1], r)) return true;
+  const off = ([x, y]) => { const ex = Math.max(r[0] - x, 0, x - r[2]), ey = Math.max(r[1] - y, 0, y - r[3]); return Math.sqrt(ex * ex + ey * ey); };
+  return off(a) < d || off(b) < d || [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]].some(([x, y]) => segDist(x, y, a[0], a[1], b[0], b[1]) < d);
+}
+
 /*
  * opts:
  *   size: [W, H]          the zone in pixels (Oakhaven is 3000 × 2200)
@@ -46,9 +53,12 @@ function clip(ax, ay, bx, by, r) {
  *   trees: [{ x, y, type, size }], stats }.
  */
 export function toResonanceZone(layout, opts = {}) {
+  if (layout.meta.plate === 'sphere') throw new Error('A zone is flat: a city on a sphere has no plan to lay into it');
   const [W, H] = opts.size ?? [3000, 2200], [ox, oy] = opts.origin ?? [W / 2, H / 2], [cx, cz] = opts.centre ?? [0, 0];
   const s = opts.pxPerM ?? 5, B = opts.bounds ?? [0, 0, W, H];
   const hmin = opts.houses?.min ?? 170, hmax = opts.houses?.max ?? 320, hcount = opts.houses?.count ?? 24, gap = opts.houses?.gap ?? 30;
+  if (!(s > 0 && s < Infinity)) throw new Error('pxPerM is a scale above 0');
+  if (!(hmin >= 1 && hmax >= hmin && hmax < Infinity)) throw new Error('house widths run from min (1 pixel or more) to max');
   const toZ = (x, z) => [ox + (x - cx) * s, oy + (z - cz) * s];
   const rects = (opts.keepOut ?? []).filter((k) => k.rect).map((k) => k.rect);
   const lanes = (opts.keepOut ?? []).filter((k) => k.road);
@@ -61,8 +71,7 @@ export function toResonanceZone(layout, opts = {}) {
     const [ax, ay] = toZ(r.a[0], r.a[2]), [bx, by] = toZ(r.b[0], r.b[2]);
     const c = clip(ax, ay, bx, by, B);
     if (!c) continue;
-    const mx = (c[0] + c[2]) / 2, my = (c[1] + c[3]) / 2;
-    if (kept(c[0], c[1]) || kept(c[2], c[3]) || kept(mx, my)) continue;
+    if (rects.some((r) => clip(c[0], c[1], c[2], c[3], r))) continue;
     const len = Math.sqrt((c[2] - c[0]) * (c[2] - c[0]) + (c[3] - c[1]) * (c[3] - c[1]));
     if (len < 4) continue;
     roads.push({ pts: [[Math.round(c[0]), Math.round(c[1])], [Math.round(c[2]), Math.round(c[3])]], width: Math.round(Math.max(36, Math.min(120, r.w * s))), kind: ROAD_KIND[r.kind] ?? 'dirt', plan: r.kind });
@@ -78,7 +87,8 @@ export function toResonanceZone(layout, opts = {}) {
     const box = [x - w / 2, y - 100, x + w / 2, y + 30], room = [box[0] - gap, box[1] - gap, box[2] + gap, box[3] + gap];
     if (box[0] < B[0] || box[2] > B[2] || box[1] < B[1] || box[3] > B[3]) return null;
     if (rects.some((r) => rectsMeet(room, r)) || taken.some((t) => rectsMeet(room, t))) return null;
-    for (let px = box[0]; px <= box[2] + 0.1; px += w / 4) for (const py of [box[1], box[1] + 65, box[3]]) if (nearRoad(px, py, 6) || onLane(px, py, 10)) return null;
+    if (roads.some((r) => segNearRect(r.pts[0], r.pts[1], box, r.width / 2 + 6))) return null;
+    if (lanes.some((l) => l.road.some((p, i) => i > 0 && segNearRect(l.road[i - 1], p, box, l.width / 2 + 10)))) return null;
     return box;
   };
   const styleOf = (b) => (b && (b.landmark || b.zone === 'core') ? 'stone' : b && b.zone === 'mixed' ? 'lime' : 'timber');
