@@ -134,6 +134,9 @@ for (const name of ['town, steep relief with lakes', 'city, valleys', 'city, rel
     for (let x = Math.min(...xs); x <= Math.max(...xs); x += step) for (let q = Math.min(...zs); q <= Math.max(...zs); q += step) if (inLake(l, x, q)) { n++; deep = Math.max(deep, l.level - z(x, q)); }
     assert.ok(Math.abs(deep - l.depth) < 0.1 * l.depth + 0.05, `depth ${l.depth} measured ${deep}`);
     assert.ok(Math.abs(n * step * step - l.areaM2) < 0.12 * l.areaM2 + 4 * step * step, `area ${l.areaM2} measured ${n * step * step}`);
+    // the floor the networks pass under: strips that cover the lake, none over the ground it stands for
+    let covered = 0; for (const b of l.bed) { const long = d2(b.from[0], b.from[2], b.to[0], b.to[2]); covered += long * b.width; for (let u = 0; u <= long; u += 3) for (const v of [-0.45, 0, 0.45]) { const x = b.from[0] + u, q = b.from[2] + v * b.width; if (inLake(l, x, q)) assert.ok(b.from[1] <= z(x, q) + 0.02, `a floor at ${b.from[1].toFixed(2)} over ground at ${z(x, q).toFixed(2)}`); } }
+    assert.ok(covered >= l.areaM2 && covered < 1.5 * l.areaM2 + 20 * step * step);
     const { points, triangles } = ringTriangles(l.outline, l.holes); let a = 0; for (const [i, j, k] of triangles) { const [A, B, C] = [points[i], points[j], points[k]], t = ((B[0] - A[0]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[0] - A[0])) / 2; assert.ok(t > 0); a += t; }
     assert.ok(Math.abs(a - l.areaM2) < 1e-6 * l.areaM2, 'its triangles cover it once');
   }
