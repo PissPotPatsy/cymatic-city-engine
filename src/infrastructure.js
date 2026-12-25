@@ -269,8 +269,17 @@ export function buildStreetGraph(layout) {
   const mainNodes = [];
   nodes.forEach((n, i) => { if (comp[i] === main) { mainHash.add(n.pos, i); mainNodes.push(i); } });
   let connectors = 0;
+  // Utilities run under these links, so a link keeps off the buildings: a piece whose shortest link to the main one
+  // would pass under a footprint waits, then takes the shortest link that passes under none, to the main piece or to
+  // any piece joined to it by then. Only one that no clear link reaches keeps its shortest.
+  // A megastructure's links are corridors through the building itself, hundreds of metres long: those stay as they are.
+  const corridors = layout.meta.arcology ?? layout.meta.preset === 'megastructure';
+  const LINK_W = 4, underBuilding = corridors ? () => false : footprintTest(layout, LINK_W / 2);
   const members = Array.from({ length: nc }, () => []);
   nodes.forEach((_, i) => members[comp[i]].push(i));
+  const link = ([i, j]) => { pushEdge(i, j, corridors ? 'corridor' : 'service', LINK_W); connectors++; };
+  const joined = new PointHash(mainHash.cell), joinPiece = (c) => { for (const i of members[c]) joined.add(nodes[i].pos, i); };
+  let waiting = [];
   for (let c = 0; c < nc; c++) {
     if (c === main) continue;
     let bestPair = null;
@@ -285,8 +294,23 @@ export function buildStreetGraph(layout) {
       const i = members[c].reduce((m, k) => (dist(nodes[k].pos, nodes[j].pos) < dist(nodes[m].pos, nodes[j].pos) ? k : m), members[c][0]);
       bestPair = [i, j, dist(nodes[i].pos, nodes[j].pos)];
     }
-    pushEdge(bestPair[0], bestPair[1], (layout.meta.arcology ?? layout.meta.preset === 'megastructure') ? 'corridor' : 'service', 4); connectors++;
+    if (underBuilding(nodes[bestPair[0]].pos, nodes[bestPair[1]].pos)) { waiting.push({ c, shortest: bestPair }); continue; }
+    link(bestPair); joinPiece(c);
   }
+  if (waiting.length) joinPiece(main);
+  for (let moved = true; waiting.length && moved;) {
+    moved = false;
+    const still = [];
+    for (const w of waiting) {
+      const reach = Math.min(LINK_REACH, Math.max(4 * w.shortest[2], 2 * spacing)), cands = [];
+      for (const i of members[w.c]) for (const [j, d] of joined.near(nodes[i].pos, reach, Math.ceil(reach / joined.cell))) cands.push([i, j, d]);
+      cands.sort((x, y) => x[2] - y[2] || x[0] - y[0] || x[1] - y[1]);
+      const clear = cands.find(([i, j]) => !underBuilding(nodes[i].pos, nodes[j].pos));
+      if (clear) { link(clear); joinPiece(w.c); moved = true; } else still.push(w);
+    }
+    waiting = still;
+  }
+  for (const w of waiting) link(w.shortest);
   const adj2 = nodes.map(() => []);
   edges.forEach((e, i) => { adj2[e.a].push(i); adj2[e.b].push(i); nodes[e.a].deg++; nodes[e.b].deg++; });
   return { nodes, edges, adj: adj2, connectors };
@@ -845,6 +869,13 @@ export function buildInfrastructure(layout) {
       const axis = dirs[0]?.v ?? [1, 0, 0];
       cands.push({ i, k: 0, pos: P, axis });
       for (const d of dirs) for (let k = step; k <= d.max + 1e-9; k += step) cands.push({ i, k, pos: add(P, scale3(d.v, k)), axis: d.v });
+      // last, stepped off the pipe's centre line by up to half a well (it still stands over its own sewer): a narrow
+      // street's cable leaves no room on the centre line. Taken only where it comes closer than every place on it.
+      const up = sphere ? P : [0, 1, 0];
+      for (const d of dirs) {
+        const s0 = [d.v[1] * up[2] - d.v[2] * up[1], d.v[2] * up[0] - d.v[0] * up[2], d.v[0] * up[1] - d.v[1] * up[0]], side = scale3(s0, 1 / (len3(s0) || 1));
+        for (let k = 0; k <= d.max + 1e-9; k += step) for (const o of [0.5, -0.5, 1, -1, 1.5, -1.5]) cands.push({ i, k, pos: add(add(P, scale3(d.v, k)), scale3(side, o)), axis: d.v });
+      }
     });
     const liftOf = (c) => ({ ...sewer.liftStations[c.i], well: { pos: c.pos, axis: c.axis } });
     const layer = networkLayers(graph, { pipes: sewer.pipes, liftStations: cands.map(liftOf) }).find((L) => L.name === 'lift');
@@ -969,21 +1000,19 @@ export function buildInfrastructure(layout) {
     return { stations, tunnels, depth };
   })();
 
-  // ---- the underworld (Phase 7c): catacombs, and the clearance rule over every layer, old and new
+  // ---- the underworld (Phase 7c), when asked for, and the clearance rule over every layer, in every city
   const uw = meta.magic?.underworld ?? null;
   let underworld = null, layerSummary = null;
-  if (uw) {
-    const above = [...networkLayers(graph, { pipes: sewer.pipes, mains: water.mains, feeders: power.feeders, transmission: power.transmission, utilidors, liftStations: sewer.liftStations }), foundationLayer(layout)];
-    const [metro, station] = networkLayers(graph, { tunnels: transit.tunnels, stations: transit.stations });
-    underworld = {};
-    if (uw.catacombs) underworld.catacombs = buildCatacombs(layout, uw.catacombs, { graph, nearestNode, dijkstra, above, metro, station });
-    const all = [...above, metro, station, ...(underworld.catacombs ? [catacombLayer(graph, underworld.catacombs.galleries)] : [])];
-    if (uw.deeps) {
-      underworld.deeps = buildDeeps(layout, uw.deeps, octaveBelow(meta), { graph, above: all, tunnelEdges: transit.tunnels.map((t) => t.edge) });
-      all.push(...deepLayers(underworld.deeps));
-    }
-    layerSummary = layerClearance(layout, graph, all);
+  const above = [...networkLayers(graph, { pipes: sewer.pipes, mains: water.mains, feeders: power.feeders, transmission: power.transmission, utilidors, liftStations: sewer.liftStations }), foundationLayer(layout)];
+  const [metro, station] = networkLayers(graph, { tunnels: transit.tunnels, stations: transit.stations });
+  if (uw) underworld = {};
+  if (uw?.catacombs) underworld.catacombs = buildCatacombs(layout, uw.catacombs, { graph, nearestNode, dijkstra, above, metro, station });
+  const all = [...above, metro, station, ...(underworld?.catacombs ? [catacombLayer(graph, underworld.catacombs.galleries)] : [])];
+  if (uw?.deeps) {
+    underworld.deeps = buildDeeps(layout, uw.deeps, octaveBelow(meta), { graph, above: all, tunnelEdges: transit.tunnels.map((t) => t.edge) });
+    all.push(...deepLayers(underworld.deeps));
   }
+  layerSummary = layerClearance(layout, graph, all);
 
   // ---- stats and checks
   const km = (arr, f = (x) => x.length) => arr.reduce((s, x) => s + f(x), 0) / 1000;
@@ -1073,8 +1102,8 @@ export function buildInfrastructure(layout) {
     check('tunnel-clearance', 'Metro', town ? 'none (town)' : 'none', 'info', 'Towns do not get a metro');
   }
   checks.push(separationCheck(waterSewerPairs(graph, sewer.pipes, water.mains, carriedEdge)));
-  if (layerSummary) {
-    checks.push(layerCheck(layerSummary));
+  checks.push(layerCheck(layerSummary));
+  if (underworld) {
     if (underworld.catacombs) checks.push(egressCheck(underworld.catacombs));
     if (underworld.deeps) checks.push(deepAccessCheck(underworld.deeps));
     const c = underworld.catacombs;
@@ -1086,6 +1115,31 @@ export function buildInfrastructure(layout) {
   if (ley) stats.ley = { nexuses: ley.nexuses.length, lines: ley.lines.length, supplyMW: ley.supplyMW, demandMW: ley.demandMW, undeliveredMW: ley.undeliveredMW, plantMW: ley.plantMW };
   return { graph, laterals, sewer, water, power, transit, utilidors, stats, checks, ...(ley ? { ley } : null),
     ...(underworld ? { underworld, layers: layerSummary.layers, layerConflicts: { count: layerSummary.conflictCount, pairs: layerSummary.pairs, byPair: layerSummary.byPair, worst: layerSummary.conflicts } } : null) };
+}
+
+// Does a strip from A to B, `half` to either side, pass under any building? The buildings are held in a grid by the
+// cells their bounding circles touch, so a query reads only the cells along the strip.
+const LINK_REACH = 400; // m: how far a stray piece looks for a link that keeps off the buildings
+function footprintTest(layout, half) {
+  const cell = 30, sphere = layout.meta.plate === 'sphere', grid = new Map(), flat = (P) => (sphere ? P : [P[0], 0, P[2]]);
+  const key = (x, y, z) => ((x + 4096) * 8192 + (y + 4096)) * 8192 + (z + 4096), at = (v) => Math.floor(v / cell);
+  layout.buildings.forEach((b, bi) => {
+    // (a quarter cell more, since the strip is sampled every half cell)
+    const C = flat(b.pos), r = Math.sqrt(b.w * b.w + b.d * b.d) / 2 + half + cell / 4;
+    for (let x = at(C[0] - r); x <= at(C[0] + r); x++) for (let y = sphere ? at(C[1] - r) : 0; y <= (sphere ? at(C[1] + r) : 0); y++) for (let z = at(C[2] - r); z <= at(C[2] + r); z++) {
+      const k = key(x, y, z), l = grid.get(k); if (l) l.push(bi); else grid.set(k, [bi]);
+    }
+  });
+  return (P, Q) => {
+    const A = flat(P), B = flat(Q), n = Math.max(1, Math.ceil(dist(A, B) / (cell / 2)));
+    let last = null;
+    for (let i = 0; i <= n; i++) {
+      const X = add(A, scale3(sub(B, A), i / n)), k = key(at(X[0]), sphere ? at(X[1]) : 0, at(X[2]));
+      if (k === last) continue; last = k;
+      if ((grid.get(k) ?? []).some((bi) => footprintMeets(layout, P, Q, layout.buildings[bi], half))) return true;
+    }
+    return false;
+  };
 }
 
 // ---------------------------------------------------------------- export helpers

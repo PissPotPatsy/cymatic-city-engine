@@ -12,6 +12,13 @@ Diffs: `ba6fd13..90c9ff7` (1.7.9) and `90c9ff7..origin/claude/phase8-spec` (Phas
   be walked in the game (finding 1). The grid is what it claims to be: 4 of 36,160 and 26 of 49,476 cells differ from
   the shipped grids, as stated.
 
+## Afterwards (1.8.0)
+
+The open findings 8 to 11 were taken up when this branch was merged: 8 and 9 with the reviewer's patches as proposed, 10 by
+joining a stray piece through the shortest link that passes under no building (to the main piece or to one already joined
+to it), 11 by reporting `layer-clearance` in every city. The reviewer's own check then finds nothing short in the failing
+cases it lists, and the three-voice town 432 + 540 + 648 Hz went from 413 conflicts to none. 12 and 13 are in ROADMAP.md.
+
 ## Findings
 
 | # | Severity | What | State |

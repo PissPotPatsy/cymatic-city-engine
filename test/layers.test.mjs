@@ -89,6 +89,28 @@ test('the existing layers of every stock city clear each other (7c, run on the p
   }
 });
 
+// Phase 8 review, findings 8 to 10. In 1.7.9 the first had 89 conflicts, the second 413, the third 6; the fourth had 32
+// that the rule did not see, because streets on a sphere are chords that sag by different amounts.
+test('stray street pieces are joined clear of the buildings, and a sphere\'s crossings are seen', () => {
+  for (const p of [{ frequency: 562.2, seed: 225, preset: 'town' }, { chord: [432, 540, 648], preset: 'town' }, { frequency: 432, plate: 'sphere', preset: 'town' }, { chord: [532.7, 665.9], seed: 827, plate: 'sphere' }]) {
+    const { I } = built(p), c = check(I, 'layer-clearance');
+    assert.equal(c.status, 'pass', `${JSON.stringify(p)}: ${c.value}`);
+    // joined into one piece all the same
+    const seen = new Set([0]), stack = [0];
+    while (stack.length) for (const ei of I.graph.adj[stack.pop()]) for (const v of [I.graph.edges[ei].a, I.graph.edges[ei].b]) if (!seen.has(v)) { seen.add(v); stack.push(v); }
+    assert.equal(seen.size, I.graph.nodes.length, `${JSON.stringify(p)}: the street graph is in pieces`);
+  }
+});
+test('two streets that cross on a sphere are compared, however differently they sag', () => {
+  // two chords 40 m and 200 m long, crossing at the pole of a 500 m sphere: the long one hangs 10 m lower
+  const R = 500, on = (x, z) => [x, Math.sqrt(R * R - x * x - z * z), z];
+  const graph = { nodes: [on(-20, 0), on(20, 0), on(0, -100), on(0, 100)].map((pos) => ({ pos })), edges: [{ a: 0, b: 1, w: 6 }, { a: 2, b: 3, w: 6 }] };
+  const el = (edge, a, b) => ({ edge, a, b, offset: 0, width: 0.4, top: [2, 2], bottom: [2.4, 2.4] });
+  const layers = [{ name: 'x', kind: 'street', clearance: 0.3, elements: [el(0, 0, 1)] }, { name: 'y', kind: 'street', clearance: 0.3, elements: [el(1, 2, 3)] }];
+  const r = layerClearance({ meta: { plate: 'sphere', world: { sphereRadius: R } } }, graph, layers);
+  assert.equal(r.conflictCount, 1, 'the crossing is missed');
+});
+
 test('the rule holds for every pair, by a brute force that shares none of the builder\'s geometry', () => {
   for (const p of [{ frequency: 300, preset: 'town', magic: CAT }, { frequency: 432, preset: 'megastructure', magic: CAT }]) {
     const { L, I } = built(p), layers = [...layerRegistry(L, I), catacombLayer(I.graph, I.underworld.catacombs.galleries)];
@@ -273,7 +295,8 @@ test('egress: no gallery point is farther than 250 m from an entrance, by a sepa
 test('off is nothing: no underworld gives the same networks and no layers; {} and catacombs: false are off', () => {
   const plain = built({ frequency: 300, preset: 'town' });
   assert.equal(plain.I.underworld, undefined); assert.equal(plain.I.layers, undefined);
-  assert.ok(!plain.I.checks.some((c) => c.id === 'layer-clearance' || c.id === 'catacomb-egress'));
+  assert.ok(!plain.I.checks.some((c) => c.id === 'catacomb-egress'));
+  assert.equal(check(plain.I, 'layer-clearance').status, 'pass', 'the rule is reported in every city');
   const strip = (I) => JSON.stringify({ ...I, stats: { ...I.stats }, graph: undefined });
   for (const magic of [{ underworld: {} }, { underworld: { catacombs: false } }, { underworld: false }, { underworld: { catacombs: false, deeps: false } }]) {
     const { L, I } = built({ frequency: 300, preset: 'town', magic });

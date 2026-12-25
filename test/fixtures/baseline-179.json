@@ -18,7 +18,7 @@
   },
   "sphere": {
     "plan": "4b1dce09c61634b9",
-    "networks": "e9e0e5ec61d1227e"
+    "networks": "7f5c1420e61ec61b"
   },
   "mega": {
     "plan": "a177e22f80e81777",
@@ -43,10 +43,10 @@
   },
   "chord3": {
     "plan": "8e47ae2a150ada20",
-    "networks": "637ba23b13ff351c",
-    "geojson": "5419d1d7fead5270",
-    "people": "d275453cfdb3601a",
-    "growth": "83e52b3ac782dddf"
+    "networks": "3bbcea05b3346340",
+    "geojson": "b7e6951bda3723f3",
+    "people": "68f500005f4f48d2",
+    "growth": "0bfc2b9f60257f82"
   },
   "magic": {
     "plan": "b1f4659a64def194",
