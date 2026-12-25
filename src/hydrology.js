@@ -362,6 +362,7 @@ function watersOf(plate, { N, cell, E, fill, lakeOf, rivers, lakes }) {
     for (let c = 0; c < N * N; c++) if (lakeOf[c] >= 0) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) put((c % N) + a, Math.floor(c / N) + b, lakes[lakeOf[c]].level);
     const neg = new Float64Array(N * N), zero = new Float64Array(N * N), heap = cellHeap(neg, zero), out = new Uint8Array(N * N);
     for (let c = 0; c < N * N; c++) { neg[c] = -top[c]; if (top[c] > -Infinity) heap.push(c); }
+    if (!heap.size) return () => -Infinity; // no water to stand over
     while (heap.size) {
       const c = heap.pop(); if (out[c]) continue; out[c] = 1;
       const i = Math.floor(c / N), j = c % N;

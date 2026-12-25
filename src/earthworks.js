@@ -165,20 +165,25 @@ export function gradeStreets(roads, site, spec) {
     }
   });
   // cut and fill of a set of node heights: the street's own section, and the side slopes where there is no wall
+  const n4 = spans.length, eA = Int32Array.from(spans, (s) => pieces[s.i].a), eB = Int32Array.from(spans, (s) => pieces[s.i].b), at = Float64Array.from(spans, (s) => s.t), area = Float64Array.from(spans, (s) => pieces[s.i].w * s.len), under = Float64Array.from({ length: 3 * n4 }, (_, k) => spans[Math.floor(k / 3)].g[k % 3]);
   const volumes = (H) => {
     let cutM3 = 0, fillM3 = 0;
-    for (const s of spans) {
-      const p = pieces[s.i], h = H[p.a] + (H[p.b] - H[p.a]) * s.t, d = s.g.map((g) => h - g);
-      const put = (v) => { if (v > 0) fillM3 += v; else cutM3 -= v; };
-      for (const [k, share] of [[0, 0.25], [1, 0.5], [2, 0.25]]) put(d[k] * share * p.w * s.len);
-      for (const k of [0, 2]) if (Math.abs(d[k]) <= spec.wallAt) put((Math.sign(d[k]) * d[k] * d[k] * EARTHWORKS.slope * s.len) / 2);
+    for (let k = 0; k < n4; k++) {
+      const h = H[eA[k]] + (H[eB[k]] - H[eA[k]]) * at[k];
+      for (let q = 0; q < 3; q++) {
+        const d = h - under[3 * k + q], side = q !== 1 && Math.abs(d) <= spec.wallAt ? (Math.abs(d) * d * EARTHWORKS.slope * spans[k].len) / 2 : 0, v = d * (q === 1 ? 0.5 : 0.25) * area[k] + side;
+        if (v > 0) fillM3 += v; else cutM3 -= v;
+      }
     }
     return { cutM3, fillM3 };
   };
   const heights = (mix) => up.map((u, n) => Math.max(u + (down[n] - u) * mix, decks[n]));
-  let lo = 0, hi = 1;
-  for (let k = 0; k < 24; k++) { const m = (lo + hi) / 2, v = volumes(heights(m)); if (v.cutM3 < v.fillM3) lo = m; else hi = m; }
-  const mix = volumes(heights(1)).cutM3 < volumes(heights(1)).fillM3 ? 1 : (lo + hi) / 2;
+  // the blend at which they are equal; where every street already keeps its limit the two gradings are one
+  let mix = 1;
+  if (up.some((u, n) => u - down[n] > 1e-9)) {
+    const most = volumes(heights(1));
+    if (most.cutM3 > most.fillM3) { let lo = 0, hi = 1; for (let k = 0; k < 24; k++) { const m = (lo + hi) / 2, v = volumes(heights(m)); if (v.cutM3 < v.fillM3) lo = m; else hi = m; } mix = (lo + hi) / 2; }
+  }
   const H = heights(mix), moved = volumes(H), plain = up.map((u, n) => u + (down[n] - u) * mix);
 
   const out = pieces.map((p) => {
@@ -220,9 +225,9 @@ export function gradeStreets(roads, site, spec) {
 
   // measured on the finished streets
   const steepest = { arterial: 0, local: 0 }, class_ = (k) => (EARTHWORKS.arterials.includes(k) ? 'arterial' : 'local');
-  let over = 0, was = 0;
+  let over = 0, was = 0, overBefore = 0;
   out.forEach((r, i) => { const g = Math.abs(r.b[1] - r.a[1]) / pieces[i].len, c = class_(r.kind); steepest[c] = Math.max(steepest[c], g); if (g > pieces[i].limit + 1e-6) over++; });
-  if (site.before) for (const r of roads) { const L = DM.hypot(r.b[0] - r.a[0], r.b[2] - r.a[2]); if (L > 0) was = Math.max(was, Math.abs(site.before(r.b) - site.before(r.a)) / L); }
+  if (site.before) for (const r of roads) { const L = DM.hypot(r.b[0] - r.a[0], r.b[2] - r.a[2]); if (!(L > 0)) continue; const g = Math.abs(site.before(r.b) - site.before(r.a)) / L; was = Math.max(was, g); if (g > gradeLimit(r.kind) + 1e-6) overBefore++; }
   // a bridge end is a node where a bridge meets a street on the ground: its approaches, and the deck above the water
   const wet = new Uint8Array(nodes.length), ends = new Set(); let steepRamp = 0, steepEnds = 0;
   pieces.forEach((p) => { if (p.bridge) { wet[p.a] = 1; wet[p.b] = 1; } });
@@ -230,7 +235,7 @@ export function gradeStreets(roads, site, spec) {
   const stats = {
     cutM3: moved.cutM3, fillM3: moved.fillM3, importM3: moved.fillM3 - moved.cutM3,
     maxCut: spans.length ? out.reduce((m, r) => Math.max(m, -r.dz[0], -r.dz[1]), 0) : 0, maxFill: out.reduce((m, r) => (r.bridge ? m : Math.max(m, r.dz[0], r.dz[1])), 0),
-    steepestBefore: was, steepestArterial: steepest.arterial, steepestLocal: steepest.local, limits: { arterial: EARTHWORKS.arterial, local: EARTHWORKS.local }, over,
+    steepestBefore: was, overBefore, steepestArterial: steepest.arterial, steepestLocal: steepest.local, limits: { arterial: EARTHWORKS.arterial, local: EARTHWORKS.local }, over,
     ramps: ramps.length, rampKm: ramps.reduce((s, r) => s + r.length, 0) / 1000, bridgeEnds: ends.size, steepEnds, steepestApproach: steepRamp,
     walls: walls.length, wallKm: walls.reduce((s, w) => s + w.length, 0) / 1000, wallAt: spec.wallAt, tallestWall: walls.reduce((m, w) => Math.max(m, w.height), 0), concreteM3: walls.reduce((s, w) => s + w.concreteM3, 0),
     overturning: walls.length ? walls.reduce((m, w) => Math.min(m, w.overturning), Infinity) : null, sliding: walls.length ? walls.reduce((m, w) => Math.min(m, w.sliding), Infinity) : null,
@@ -242,7 +247,7 @@ export function earthworksChecks(s) {
   const pc = (x) => `${(100 * x).toFixed(1)} %`, n = (x) => Math.round(x).toLocaleString('en-US');
   const stand = s.walls === 0 || (s.overturning >= EARTHWORKS.overturning - 1e-9 && s.sliding >= EARTHWORKS.sliding - 1e-9);
   return [
-    { id: 'street-grade', label: 'Steepest street', value: `arterials ${pc(s.steepestArterial)}, local streets ${pc(s.steepestLocal)}${s.over ? `; ${n(s.over)} pieces over their limit` : ''} (${pc(s.steepestBefore)} before the earthworks)`,
+    { id: 'street-grade', label: 'Steepest street', value: `arterials ${pc(s.steepestArterial)}, local streets ${pc(s.steepestLocal)}${s.over ? `; ${n(s.over)} pieces over their limit` : ''} (${pc(s.steepestBefore)} before the earthworks, ${n(s.overBefore)} over)`,
       status: s.over ? 'fail' : 'pass', basis: `Every street graded: arterials to ${100 * s.limits.arterial} %, local streets to ${100 * s.limits.local} %` },
     { id: 'bridge-ramps', label: 'Bridge approaches', value: `${n(s.bridgeEnds)} bridge ends, ${s.rampKm.toFixed(1)} km of ramps; ${s.steepEnds ? `${n(s.steepEnds)} approaches too steep` : `steepest at ${(100 * s.steepestApproach).toFixed(0)} % of its limit`}`,
       status: s.steepEnds ? 'fail' : 'pass', basis: 'Every street that leaves a bridge comes down at its own grade limit or less' },
@@ -272,7 +277,8 @@ export function gradedGround(layout, ground) {
     for (const i of map.get(`${Math.floor(x / size)},${Math.floor(y / size)}`) ?? []) {
       const r = layout.roads[i], dx = r.b[0] - r.a[0], dz = r.b[2] - r.a[2], t = Math.max(0, Math.min(1, ((x - r.a[0]) * dx + (y - r.a[2]) * dz) / (dx * dx + dz * dz || 1)));
       const d = Math.max(0, DM.hypot(x - r.a[0] - dx * t, y - r.a[2] - dz * t) - r.w / 2);
-      if (d < best) { best = d; h = r.a[1] + (r.b[1] - r.a[1]) * t; }
+      const here = r.a[1] + (r.b[1] - r.a[1]) * t;
+      if (d < best || (d === best && here < h)) { best = d; h = here; } // where streets overlap, under the lowest
     }
     if (best === 0) return h - 0.1;
     if (best > reach) return g;

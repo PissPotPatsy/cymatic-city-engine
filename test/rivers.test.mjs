@@ -225,6 +225,14 @@ test('deterministic, plain data, and a megastructure leaves its waters open', ()
   for (const c of [...L.checks, ...L.infra.checks]) assert.notEqual(c.status, 'fail', `${c.id}: ${c.value}`);
 });
 
+test('a plate whose rain all runs to its canals has no river, and is a whole city still', () => {
+  const p = { preset: 'town', plate: 'square', frequency: 250, terrain: { mode: 'valleys', canals: true } }, bare = city(p), L = withNets({ ...p, terrain: { ...p.terrain, rivers: true } });
+  assert.equal(L.rivers.length, 0); assert.equal(L.lakes.length, 0);
+  for (const r of L.roads) assert.ok(Number.isFinite(r.a[1]) && Number.isFinite(r.b[1]));
+  assert.equal(L.stats.terrain.maxGrade, bare.stats.terrain.maxGrade); assert.equal(L.stats.terrain.bridges, bare.stats.terrain.bridges);
+  for (const c of [...L.checks, ...L.infra.checks]) assert.notEqual(c.status, 'fail', `${c.id}: ${c.value}`);
+});
+
 test('growth keeps its rivers: every year has the waters of the plan and passes its checks', () => {
   const L = city({ ...PLANS['town, steep relief with lakes'], terrain: { mode: 'relief', relief: 9, rivers: true } });
   for (const k of simulate(L, { years: 80, keyframes: 3 }).keyframes) {
