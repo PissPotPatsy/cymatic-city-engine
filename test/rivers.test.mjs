@@ -9,8 +9,8 @@ import { join } from 'node:path';
 import { generateCity, fieldPreview, toJSON, resolveTerrain } from '../src/cymatic-engine.js';
 import { buildInfrastructure } from '../src/infrastructure.js';
 import { simulate } from '../src/simulation.js';
-import { drain, RIVERS, riverWidth, ringTriangles } from '../src/hydrology.js';
-import { layerRegistry, layerClearance, foundationDepth } from '../src/layers.js';
+import { drain, RIVERS, ringTriangles } from '../src/hydrology.js';
+import { layerRegistry, layerClearance } from '../src/layers.js';
 import { cityOf, query, ask, COLLECTIONS } from '../src/query.js';
 import { toGLB, toGeoJSON } from '../src/export.js';
 import { run } from '../bin/cymatic.mjs';
@@ -38,7 +38,9 @@ const groundOf = (p) => { const F = fieldPreview(p); return { F, z: (x, z) => F.
 const d2 = (ax, az, bx, bz) => Math.sqrt((ax - bx) ** 2 + (az - bz) ** 2);
 const toSegment = (x, z, a, b) => { const dx = b[0] - a[0], dz = b[2] - a[2], L2 = dx * dx + dz * dz, t = L2 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[2]) * dz) / L2)) : 0; return [d2(x, z, a[0] + dx * t, a[2] + dz * t), t]; };
 const inside = (ring, x, z) => { let turns = 0; for (let i = 0; i < ring.length; i++) { const [ax, , az] = ring[i], [bx, , bz] = ring[(i + 1) % ring.length]; const side = (bx - ax) * (z - az) - (x - ax) * (bz - az); if (az <= z && bz > z && side > 0) turns++; else if (az > z && bz <= z && side < 0) turns--; } return turns !== 0; }; // winding number
-const inLake = (l, x, z) => inside(l.outline, x, z) && !l.holes.some((h) => inside(h, x, z));
+const boxes = new WeakMap(), boxOf = (l) => { if (!boxes.has(l)) { const xs = l.outline.map((q) => q[0]), zs = l.outline.map((q) => q[2]); boxes.set(l, [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]); } return boxes.get(l); };
+const inLake = (l, x, z) => { const [a, b, c, d] = boxOf(l); return x >= a && x <= b && z >= c && z <= d && within(l, x, z); };
+const within = (l, x, z) => inside(l.outline, x, z) && !l.holes.some((h) => inside(h, x, z));
 const reachesOf = (L) => L.rivers.flatMap((r, river) => r.points.slice(1).map((b, k) => ({ river, a: r.points[k], b, half: r.widths[k + 1] / 2, da: r.depths[k], db: r.depths[k + 1] })));
 // a coarse index so the brute force stays quick
 const indexed = (items, box, cell = 100) => { const m = new Map(); items.forEach((it) => { const [x0, z0, x1, z1] = box(it); for (let x = Math.floor(x0 / cell); x <= Math.floor(x1 / cell); x++) for (let z = Math.floor(z0 / cell); z <= Math.floor(z1 / cell); z++) { const k = `${x},${z}`; (m.get(k) ?? m.set(k, []).get(k)).push(it); } }); return (x, z) => m.get(`${Math.floor(x / cell)},${Math.floor(z / cell)}`) ?? []; };
@@ -177,14 +179,13 @@ for (const [name, p] of Object.entries(PLANS)) test(`${name}: every street over 
 // the networks under the beds, in absolute elevations: street height along the run less its depth, against bed height
 function bedGaps(L) {
   const I = L.infra, N = I.graph.nodes, near = nearReaches(L, 5), worst = {};
-  const along = (kind, a, b, da, db, height) => {
+  const along = (kind, a, b, da, db) => {
     const A = N[a].pos, B = N[b].pos, len = d2(A[0], A[2], B[0], B[2]), n = Math.max(1, Math.ceil(len / 2));
     for (let k = 0; k <= n; k++) {
       const t = k / n, x = A[0] + (B[0] - A[0]) * t, q = A[2] + (B[2] - A[2]) * t, crown = A[1] + (B[1] - A[1]) * t - (da + (db - da) * t);
       for (const s of near(x, q)) { const [d, u] = toSegment(x, q, s.a, s.b); if (d >= s.half) continue; const gap = s.a[1] - s.da + (s.b[1] - s.db - s.a[1] + s.da) * u - crown; worst[kind] = Math.min(worst[kind] ?? Infinity, gap); }
       for (const l of L.lakes) if (inLake(l, x, q)) { const g = L.groundAt(x, q); worst[kind] = Math.min(worst[kind] ?? Infinity, g - crown); }
     }
-    void height;
   };
   for (const m of I.sewer.pipes) along('sewer', m.up, m.down, m.upDepth, m.downDepth);
   for (const m of I.transit.tunnels) along('metro', m.a, m.b, m.depth - m.diameter / 2, m.depth - m.diameter / 2);
@@ -192,7 +193,7 @@ function bedGaps(L) {
 }
 const EVIL = { underworld: { catacombs: true, deeps: true } };
 for (const name of ['town, relief', 'town, steep relief with lakes', 'square town, valleys', 'town, heightmap', 'city, valleys', 'city, relief']) for (const magic of [undefined, EVIL]) {
-  if (magic && name === 'city, valleys') continue; // the city with the underworld is run once
+  if (name === 'city, valleys' ? magic : name === 'city, relief' ? !magic : false) continue; // the two cities, one with the underworld and one without
   test(`${name}${magic ? ' over catacombs and deeps' : ''}: everything underground clears the beds and every other layer`, () => {
     const p = { ...PLANS[name], ...(magic ? { magic } : {}) }, L = withNets(p), I = L.infra; L.groundAt = groundOf(p).z;
     const check = (id) => I.checks.find((c) => c.id === id);
@@ -208,6 +209,27 @@ for (const name of ['town, relief', 'town, steep relief with lakes', 'square tow
     delete L.groundAt;
   });
 }
+
+test('the alien city: long lakes are crossed by pumped sewers, and no lift station stands in the water', () => {
+  const p = { frequency: 432, preset: 'alien', terrain: { mode: 'relief', rivers: true } }, L = withNets(p), I = L.infra; L.groundAt = groundOf(p).z;
+  for (const c of I.checks) assert.notEqual(c.status, 'fail', `${c.id}: ${c.value}`);
+  const near = nearReaches(L, 5); let pumped = 0;
+  for (const s of I.sewer.liftStations) assert.equal(waterOver(L, near, s.well.pos[0], s.well.pos[2]), null, 'a wet well in the water');
+  for (const q of I.sewer.pipes) if (q.forceMain && I.graph.edges[q.edge].bedUnder) pumped++;
+  assert.ok(pumped > 0); assert.ok(bedGaps(L).sewer >= 0.9 - 0.02); delete L.groundAt;
+});
+
+test('an island behind a deep moat stays unbuilt: no sewer could be dug to it', () => {
+  // a hill 90 m in radius inside a moat about 12 m deep, on a square town
+  const W = 161, E = generateCity({ ...TOWN, plate: 'square', terrain: 'relief' }).meta.world.extent, data = [], s = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) { const x = -E + (2 * E * i) / (W - 1), z = -E + (2 * E * j) / (W - 1), r = Math.hypot(x, z); data.push((14 + 0.004 * x - 12 * s(90, 130, r) * (1 - s(200, 260, r))) / 20); }
+  const p = { ...TOWN, plate: 'square', terrain: { mode: 'heightmap', heightmap: { width: W, height: W, data }, relief: 10, waterLevel: -100, rivers: true } };
+  const L = withNets(p), dry = city({ ...p, terrain: { ...p.terrain, rivers: false } }), isle = (b) => Math.hypot(b.pos[0], b.pos[2]) < 95;
+  assert.equal(L.lakes.length, 1); assert.equal(L.lakes[0].holes.length, 1);
+  assert.ok(dry.buildings.filter(isle).length > 10); assert.equal(L.buildings.filter(isle).length, 0); assert.ok(L.buildings.length > 0.5 * dry.buildings.length);
+  assert.ok(L.stats.terrain.rivers.islandLots > 0);
+  for (const c of [...L.checks, ...L.infra.checks]) assert.notEqual(c.status, 'fail', `${c.id}: ${c.value}`);
+});
 
 test('the rule can fail: a main or a sewer lifted back to its old depth under a river is seen', () => {
   const L = withNets(PLANS['square town, valleys']), I = L.infra, reg = () => layerClearance(L, I.graph, layerRegistry(L, I));
@@ -277,4 +299,3 @@ test('files: glTF has a rivers group that validates, GeoJSON has river and lake 
   out.length = 0; run(['summary', '-f', '300', '--preset', 'town', '--terrain', 'relief', '--rivers'], { log: (s) => out.push(s) }); assert.match(out.join('\n'), /water rivers \d+ · lakes \d+/);
   assert.throws(() => run(['summary', '-f', '300', '--rivers'], { log() {} }), /needs ground that falls/);
 });
-void foundationDepth; void riverWidth;

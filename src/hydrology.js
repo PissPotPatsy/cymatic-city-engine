@@ -232,17 +232,25 @@ export function buildWaters(plate, spec) {
         const m = a * N + b; if (valid[m] && !done[m] && level[m] > z[m] && !(z[m] < plate.waterLevel)) { done[m] = 1; cells.push(m); }
       }
     }
-    if (deep > spec.minLakeDepth) { cells.sort((a, b) => a - b); for (const c of cells) lakeOf[c] = lakeCells.length; lakeCells.push({ cells, deep }); }
+    if (deep > spec.minLakeDepth) { cells.sort((a, b) => a - b); for (const c of cells) lakeOf[c] = lakeCells.length; lakeCells.push({ cells }); }
     else for (const c of cells) fill[c] = level[c] - z[c];
   }
-  lakeCells.forEach(({ cells, deep }, k) => {
-    const L = level[cells[0]];
+  // a lake's floor is read nine times a cell: a valley's crease runs between cell centres. `low` is the lowest reading,
+  // `bed` a floor nothing between the readings lies under (half the steepest step between two of them, each way).
+  const low = new Map(), bed = new Map(), sub = cell / 3;
+  for (const { cells } of lakeCells) for (const c of cells) {
+    const [x, y] = at(c), g = []; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) g.push(plate.z(x + j * sub, y + i * sub));
+    let along = 0, across = 0; for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) { along = Math.max(along, Math.abs(g[3 * i + j + 1] - g[3 * i + j])); across = Math.max(across, Math.abs(g[3 * j + 3 + i] - g[3 * j + i])); }
+    const least = Math.min(...g); low.set(c, least); bed.set(c, least - (along + across) / 2);
+  }
+  lakeCells.forEach(({ cells }, k) => {
+    const L = level[cells[0]], deep = L - cells.reduce((m, c) => Math.min(m, low.get(c)), Infinity);
     let spill = -1; for (const c of cells) if (to[c] >= 0 && lakeOf[to[c]] !== k && (spill < 0 || through[to[c]] > through[spill])) spill = to[c];
     const rings = outlineOf(N, cells, (c) => (lakeOf[c] === k ? L - z[c] : L - level[c]), at).map((r) => ({ r, a: ringArea(r) })).sort((p, q) => Math.abs(q.a) - Math.abs(p.a));
     const lift = (r) => r.map(([x, y]) => [x, L, y]);
     const rows = bedRows(rings.map((q) => q.r), cell, (x, y) => { // the lowest ground of the cells round a point
       const i = Math.max(1, Math.min(N - 2, Math.floor((y + E) / cell))), j = Math.max(1, Math.min(N - 2, Math.floor((x + E) / cell))); let g = L;
-      for (const [di, dj] of [...STEPS, [0, 0]]) { const m = (i + di) * N + j + dj; if (lakeOf[m] === k) g = Math.min(g, z[m]); }
+      for (const [di, dj] of [...STEPS, [0, 0]]) { const m = (i + di) * N + j + dj; if (lakeOf[m] === k) g = Math.min(g, bed.get(m)); }
       return g;
     });
     const S = at(spill), area = rings.reduce((s, q, i) => s + (i ? -1 : 1) * Math.abs(q.a), 0);
