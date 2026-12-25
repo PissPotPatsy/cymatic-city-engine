@@ -739,11 +739,15 @@ export function buildInfrastructure(layout) {
       // the crown falls at least slope × length + rise along the run, so a crossing at fraction f is cleared when the
       // run starts at its depth less that fall to it
       const pts = crossAt(u) ?? [], fallTo = slope * e.len + rise;
-      const crossUp = pts.reduce((m, [f, req]) => Math.max(m, req - fallTo * f), 0), crossAll = pts.reduce((m, [, req]) => Math.max(m, req), 0);
+      const crossAll = pts.reduce((m, [, req]) => Math.max(m, req), 0);
+      let crossUp = pts.reduce((m, [f, req]) => Math.max(m, req - fallTo * f), 0), crossDown = 0;
+      // where the ground drops away along the run, a crossing far down it would start the run deeper than the limit:
+      // both ends go to the deepest crossing instead, and the straight run between them clears every one
+      if (crossUp > SEWER.maxDepth) crossUp = crossDown = crossAll;
       let upDepth = Math.max(coverAt(u), nodeDepth[u], crossUp);
       let lift = false, forceMain = false, pipeSlope = slope;
       // depth at the downstream end for a gravity run at the minimum slope, never shallower than the cover
-      const downFor = (ud) => Math.max(coverAt(p), ud + slope * e.len + rise);
+      const downFor = (ud) => Math.max(coverAt(p), crossDown, ud + slope * e.len + rise);
       if (downFor(upDepth) > SEWER.maxDepth) {
         lift = true; liftStations.push({ node: u, pos: graph.nodes[u].pos, fromDepth: upDepth, flow: peak });
         upDepth = Math.max(coverAt(u), crossUp);
@@ -984,7 +988,7 @@ export function buildInfrastructure(layout) {
   // ---- stats and checks
   const km = (arr, f = (x) => x.length) => arr.reduce((s, x) => s + f(x), 0) / 1000;
   const waterDemandM3Day = water.towers.reduce((s, t) => s + t.demandM3Day, 0);
-  const maxSewerDepth = sewer.pipes.reduce((m, p) => Math.max(m, p.downDepth), 0);
+  const maxSewerDepth = sewer.pipes.reduce((m, p) => Math.max(m, p.upDepth, p.downDepth), 0);
   const minSlopeRatio = sewer.pipes.filter((p) => !p.forceMain).reduce((m, p) => Math.min(m, p.slope / sewerMinSlope(p.diameter, gOf(p.up))), Infinity);
   const maxVel = water.mains.reduce((m, x) => Math.max(m, x.velocity), 0);
   let minHead = Infinity, maxHead = -Infinity;
