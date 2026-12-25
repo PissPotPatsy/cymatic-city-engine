@@ -14,6 +14,7 @@ import { buildInfrastructure, TRANSIT, POWER, dijkstra } from './infrastructure.
 import { impact as failImpact, buildCity } from './simulation.js';
 import { people as runPeople } from './people.js';
 import { galleryDistances, farthestPoint } from './underworld.js';
+import { paraphrase, overreach, refusal, closestTo } from './paraphrase.js';
 import { DM } from './detmath.js';
 
 const dist = (a, b) => DM.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -340,8 +341,23 @@ export const ASK_MAGIC_EXAMPLES = [
   'How deep are the catacombs?',
   'How deep are the deeps?',
 ];
+// `paraphrase: true` (Phase 9i): a question the templates do not take is read more loosely, as the plain question it
+// amounts to (`readAs` in the answer), or refused with the closest plain questions (`closest` on the error).
+function askLoosely(cityLike, text) {
+  const city = cityOf(cityLike), why = overreach(text);
+  if (why) throw refusal({ reason: 'unknown', why, closest: closestTo(text) });
+  try { return { ...ask(city, text), readAs: String(text).trim() }; } catch (e) { if (e.code !== 'not-understood') throw e; }
+  const r = paraphrase(text);
+  if (!r.ok) throw refusal(r);
+  if (r.question === 'how many buildings are there') { // the one question with no plain template
+    const q = { from: 'buildings', aggregate: { count: 'count' } }, a = query(city, q), n = a.rows[0].count;
+    return { understood: q, rows: a.rows, answer: `${n.toLocaleString('en-US')} ${plural(n, 'building', 'buildings')}.`, readAs: r.question };
+  }
+  return { ...ask(city, r.question), readAs: r.question };
+}
 // Turn a question into a structured query (or a suggestion) and answer it. Returns { understood, answer, rows, ... }.
-export function ask(cityLike, text) {
+export function ask(cityLike, text, opts = {}) {
+  if (opts?.paraphrase) return askLoosely(cityLike, text);
   const t = String(text ?? '').trim().toLowerCase().replace(/\s*[?.!]+$/, '').replace(/\s+/g, ' ')
     .replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\b/g, (w) => String(NUMBER_WORDS[w]));
   const city = cityOf(cityLike);
@@ -458,7 +474,7 @@ export function ask(cityLike, text) {
     const s = suggest(city, 'metro-station');
     return { understood: { suggest: 'metro-station' }, rows: s.candidates.map(({ pos, ...c }) => c), answer: s.text + (city.infra.transit.stations.length ? '' : ' (This city has no metro yet.)') };
   }
-  throw new Error(`I didn't understand that. Try one of: ${[...ASK_EXAMPLES, ...ASK_MAGIC_EXAMPLES].join(' · ')} — or send a structured query.`);
+  throw Object.assign(new Error(`I didn't understand that. Try one of: ${[...ASK_EXAMPLES, ...ASK_MAGIC_EXAMPLES].join(' · ')} — or send a structured query.`), { code: 'not-understood' });
 }
 
 // ---------------------------------------------------------------- metrics for the inverse problem
@@ -684,8 +700,8 @@ export function agentTools() {
       input_schema: { type: 'object', properties: { from: { type: 'string', enum: COLLECTIONS }, where: { type: 'array', items: { type: 'object', properties: { field: { type: 'string' }, op: { type: 'string', enum: QUERY_OPS }, value: {} }, required: ['field', 'op', 'value'] } }, fail: { type: 'object', properties: { kind: { type: 'string', enum: ['tower', 'waterplant', 'water', 'treatment', 'lift', 'sewer', 'plant', 'substation', 'power', 'transmission', 'transit', 'station', 'ward'] }, index: { type: 'integer', minimum: 0, description: '0-based' } }, required: ['kind', 'index'] }, groupBy: { type: 'string' }, aggregate: { type: 'object', additionalProperties: { type: 'string' } }, orderBy: { type: 'array', items: { type: 'object', properties: { field: { type: 'string' }, dir: { type: 'string', enum: ['asc', 'desc'] } } } }, limit: { type: 'integer' }, fields: { type: 'array', items: { type: 'string' } } }, required: ['from'] },
       run: (q, state) => { if (!state.city) throw new Error('Generate a city first'); const r = query(state.city, q); return { rows: r.rows.slice(0, 200), count: r.count, total: r.total, failure: r.failure ?? null }; } },
     { name: 'ask_city', description: `Ask the current city a question in plain English (template parser). Examples: ${ASK_EXAMPLES.join(' | ')}; with wards or the ley: ${ASK_MAGIC_EXAMPLES.join(' | ')}`,
-      input_schema: { type: 'object', properties: { question: { type: 'string' } }, required: ['question'] },
-      run: ({ question }, state) => { if (!state.city) throw new Error('Generate a city first'); const r = ask(state.city, question); return { answer: r.answer, understood: r.understood, rows: (r.rows ?? []).slice(0, 50) }; } },
+      input_schema: { type: 'object', properties: { question: { type: 'string' }, loose: { type: 'boolean', description: 'read synonyms and other word orders of the same questions; `readAs` says how it was read (default false)' } }, required: ['question'] },
+      run: ({ question, loose }, state) => { if (!state.city) throw new Error('Generate a city first'); const r = ask(state.city, question, { paraphrase: loose === true }); return { answer: r.answer, understood: r.understood, ...(r.readAs ? { readAs: r.readAs } : null), rows: (r.rows ?? []).slice(0, 50) }; } },
     { name: 'suggest_metro_station', description: 'Where a new metro station would bring the most residents and jobs within 1.2 km of the metro, at the minimum spacing, with the street length to the nearest station.',
       input_schema: { type: 'object', properties: { top: { type: 'integer' } } },
       run: ({ top }, state) => { if (!state.city) throw new Error('Generate a city first'); const s = suggest(state.city, 'metro-station', { top }); return { text: s.text, candidates: s.candidates.map(({ pos, ...c }) => c), uncovered: s.uncovered, total: s.total }; } },

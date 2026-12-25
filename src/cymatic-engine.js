@@ -1639,7 +1639,7 @@ export function generateCity(input = {}) {
     patternSharpness: resp.sharpness,
     eras: voices ? voices.map((_, i) => buildings.filter((b) => b.era === i).length) : null,
     ...(wardInfo ? { wards: wardInfo.stats } : null),
-    ...(heard && (shell || heard.length >= VOICES_REPORTED_FROM) ? { voiceStreetKm: voiceStreetKm(rd.roads, heard, (r) => len3(sub(r.b, r.a))) } : null),
+    ...(heard && (shell || heard.length >= VOICES_REPORTED_FROM) ? { voiceStreetKm: voiceStreetKm(rd.roads, heard) } : null),
   };
   const gates = shell ? gateList(rd.roads) : null;
   if (shell) stats.shell = { gates: gates.length, longestGap: longestGap(shell, rd.gates), shellBuildings: buildings.filter((b) => b.part === 'shell').length, interiorBuildings: buildings.filter((b) => b.part === 'interior').length };

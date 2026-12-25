@@ -1,5 +1,6 @@
 // The voices of a city in the order they settle (Phase 9g, 9h), and the check that each of them lays streets.
 // Pure and plain: a profile's or a layout's meta in, plain data out.
+import { DM } from './detmath.js';
 
 // The voices a street's or a building's `era` counts through: the chord's; in a megastructure with a shell chord,
 // the interior's voices first and the shell's after them; null for a city of one plain frequency.
@@ -9,12 +10,12 @@ export function eraVoices(meta) {
   return [...(chord ?? [{ hz: meta.frequency, weight: 1 }]), ...meta.shellChord];
 }
 
-// Metres of street each voice laid, in kilometres. Chords of up to three voices report nothing (they keep the bytes
+// Kilometres of street each voice laid. Chords of up to three voices report nothing (they keep the bytes
 // they had before Phase 9), so this is asked for four voices or more, and for every city with a shell chord.
 export const VOICES_REPORTED_FROM = 4;
-export function voiceStreetKm(roads, voices, lengthOf) {
+export function voiceStreetKm(roads, voices) {
   const m = new Array(voices.length).fill(0);
-  for (const r of roads) if (r.era != null) m[r.era] += lengthOf(r);
+  for (const r of roads) if (r.era != null) m[r.era] += DM.hypot(r.b[0] - r.a[0], r.b[1] - r.a[1], r.b[2] - r.a[2]);
   return m.map((x) => x / 1000);
 }
 // A voice without streets is reported by name. It is a warning, not a failure: a voice this faint moves the plate

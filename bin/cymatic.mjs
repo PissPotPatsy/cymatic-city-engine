@@ -69,6 +69,7 @@ export function parseArgs(argv, readStdin = () => readFileSync(0, 'utf8')) {
       case '--name': out.flags.name = val(); break;
       case '--mod-id': out.flags.modId = val(); break;
       case '--city-name': out.flags.cityName = val(); break;
+      case '--loose': out.flags.loose = true; break;
       case '--q': out.flags.q = val(); break;
       case '--out': case '-o': out.flags.out = val(); break;
       case '--infra': out.flags.infra = true; break;
@@ -153,7 +154,7 @@ commands
   checks    every check with its value and basis   --infra adds the networks' checks
   metrics   named metrics: ${Object.keys(METRICS).join(', ')}
   query     structured query: --q '<json>'   (see src/query.js FIELDS)
-  ask       plain-English question (template parser)
+  ask       plain-English question (template parser)   --loose reads synonyms and other word orders of the same questions
   generate  --out file.glb | .gltf | .geojson | .city.json | .obj | .json | .octave-grid.js | .octave-mod.json
             (export is the same command)
             --infra adds the networks; --format names the format when the extension does not
@@ -196,6 +197,7 @@ export function run(argv, io = {}) {
       return 0;
     }
   }
+  if (a.flags.loose && a.command !== 'ask') throw new Error(`--loose belongs to ask, not ${a.command}`);
   if (a.positional.length && a.command !== 'ask' && a.command !== 'metrics') throw new Error(`Unexpected argument "${a.positional[0]}" (cymatic help)`);
   // The year: --year, else the profile's own (a year of growth saved from the page names itself). The horizon the
   // same way, else 100.
@@ -245,9 +247,9 @@ export function run(argv, io = {}) {
     case 'ask': {
       const question = a.positional.join(' ');
       if (!question) throw new Error('ask needs a question');
-      const r = ask(city, question);
-      const out = { answer: r.answer, understood: r.understood, rows: (r.rows ?? []).slice(0, 50) };
-      print(out, `${r.answer}\n(understood as ${JSON.stringify(r.understood)})`);
+      const r = ask(city, question, { paraphrase: !!a.flags.loose });
+      const out = { answer: r.answer, ...(r.readAs ? { readAs: r.readAs } : null), understood: r.understood, rows: (r.rows ?? []).slice(0, 50) };
+      print(out, `${r.answer}${r.readAs ? `\n(read as "${r.readAs}")` : ''}\n(understood as ${JSON.stringify(r.understood)})`);
       break;
     }
     case 'generate': case 'export': {
