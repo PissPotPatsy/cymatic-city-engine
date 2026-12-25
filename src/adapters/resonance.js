@@ -46,6 +46,7 @@ function clip(ax, ay, bx, by, r) {
  *   trees: [{ x, y, type, size }], stats }.
  */
 export function toResonanceZone(layout, opts = {}) {
+  if (layout.meta.plate === 'sphere') throw new Error('A zone is flat: a city on a sphere has no plan to lay into it');
   const [W, H] = opts.size ?? [3000, 2200], [ox, oy] = opts.origin ?? [W / 2, H / 2], [cx, cz] = opts.centre ?? [0, 0];
   const s = opts.pxPerM ?? 5, B = opts.bounds ?? [0, 0, W, H];
   const hmin = opts.houses?.min ?? 170, hmax = opts.houses?.max ?? 320, hcount = opts.houses?.count ?? 24, gap = opts.houses?.gap ?? 30;

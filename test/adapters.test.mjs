@@ -162,6 +162,14 @@ test('a grid\'s key says what each class becomes, and a window or size that mean
   assert.equal(octaveGridFile(g, { name: 'A', note: 'one\nalert(1)' }).split('\n')[0].endsWith('one alert(1)'), true, 'a note stays a comment');
 });
 
+test('a city on a sphere is refused: its two halves would be laid over each other (Phase 8 review)', async () => {
+  const { toResonanceZone } = await import('../src/adapters/resonance.js');
+  const c = cityOf({ frequency: 432, plate: 'sphere', preset: 'town', magic: UNDER });
+  assert.throws(() => toOctaveGrid(c.layout, { w: 9, h: 9 }), /sphere/);
+  assert.throws(() => toOctaveMod(c, { id: 'a_sphere' }), /sphere/);
+  assert.throws(() => toResonanceZone(c.layout), /sphere/);
+});
+
 test('Resonance: Oakhaven\'s master plan keeps off what the zone keeps, and nothing overlaps', async () => {
   const { toResonanceZone } = await import('../src/adapters/resonance.js');
   const L = generateCity({ frequency: 174, fundamentalHz: 48, seed: 1, preset: 'city' });

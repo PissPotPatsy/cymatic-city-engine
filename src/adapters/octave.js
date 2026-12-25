@@ -173,6 +173,7 @@ export function unrle(s) {
 export function toOctaveGrid(layout, opts = {}) {
   const o = { ...(opts.preset ? OCTAVE_GRID_PRESETS[opts.preset] : {}), ...opts };
   if (opts.preset && !OCTAVE_GRID_PRESETS[opts.preset]) throw new Error(`Unknown grid preset ${opts.preset}`);
+  flatPlan(layout);
   const [X0, X1, Y0, Y1] = o.window ?? [-1, 1, -1, 1];
   if (![X0, X1, Y0, Y1].every(Number.isFinite) || !(X1 > X0 && Y1 > Y0)) throw new Error('A window is x0, x1, y0, y1 in city radii, with x1 above x0 and y1 above y0');
   const W = o.w ?? Math.round((X1 - X0) * o.cellsPerRadius), H = o.h ?? Math.round((Y1 - Y0) * o.cellsPerRadius);
@@ -301,6 +302,7 @@ function named(s, n, what) {
   if (!t || /\b(?:javascript|vbscript)\s*:/i.test(t)) throw new Error(`The game cannot show this ${what}: ${JSON.stringify(s)}`);
   return t;
 }
+const flatPlan = (layout) => { if (layout.meta.plate === 'sphere') throw new Error('The game\'s maps are flat: a city on a sphere has no plan to cut'); };
 
 /*
  * One dungeon around a stair: the catacombs (or the deeps) in an 80 m square centred on it.
@@ -372,6 +374,7 @@ export function octaveDungeon(infra, { kind = 'catacombs', at, others = [], id, 
  */
 export function toOctaveMod(city, opts = {}) {
   const infra = city.infra, u = infra.underworld ?? {};
+  flatPlan(city.layout);
   const id = opts.id, cityName = named(opts.cityName ?? 'the city', 40, 'city name'), version = opts.version ?? '1.0.0';
   if (!/^[a-z][a-z0-9_]{2,23}$/.test(id ?? '')) throw new Error('A mod id is 3-24 characters: a-z, 0-9, _, starting with a letter');
   if (!/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(version)) throw new Error('A mod version looks like 1.0.0');
