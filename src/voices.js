@@ -25,6 +25,6 @@ export function voiceCheck(voices, km) {
     id: 'voice-streets', label: 'Voices that lay streets',
     value: `${km.length - silent.length} of ${km.length}${silent.length ? `: ${silent.join(', ')}` : `, the least ${Math.min(...km).toFixed(1)} km`}`,
     status: silent.length ? 'warn' : 'pass',
-    basis: 'Streets each voice lays on the plan, where its envelope is within 15 % of the strongest; a silent voice is too faint to win any ground: raise its weight',
+    basis: 'Streets each voice lays on the plan, where its envelope is within 15 % of the strongest; a silent voice is too faint to win any ground: raise its weight, or lower the others\'',
   };
 }

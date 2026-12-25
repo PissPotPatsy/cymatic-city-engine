@@ -7,6 +7,7 @@
 import { DM } from './detmath.js';
 import { resolveLey, findNexuses } from './ley.js';
 import { LAYER_RULES } from './layers.js';
+import { SHELL, shellGeometry, shellField, partAt, rhoOf, clipToPart, placeGates, longestGap, wallStreet, gateStreets, gateList, wallCheck } from './shell.js';
 import { eraVoices, voiceStreetKm, voiceCheck, VOICES_REPORTED_FROM } from './voices.js';
 
 export const ENGINE_VERSION = '1.7.9';
@@ -275,7 +276,8 @@ function makeChordField(voices) {
   };
 }
 // Resolve the field(s) for a parameter set: one voice or a chord.
-function resolveFields(p) {
+function resolveFields(p, within = null) {
+  if (p.shellChord) return resolveShellFields(p);
   const modes = enumerateModes(p);
   if (!p.chord) {
     const resp = drivenResponse(modes, p.frequency, p.Q);
@@ -285,7 +287,7 @@ function resolveFields(p) {
   const voices = p.chord.map(({ hz, weight }) => {
     const resp = drivenResponse(modes, hz, p.Q);
     const field = makeField(p.plate, resp.active);
-    const grid = sampleGrid(dom, field); // normalises the voice to its own peak
+    const grid = sampleGrid(dom, field, within); // normalises the voice to its own peak (on its own side of a shell's wall)
     // envelope radius: half the voice's own nodal spacing (area / length of its sand lines)
     let nodal = 0;
     for (const [a, b] of marchingSquares(grid, 0)) nodal += len3(sub(gridPt(dom, grid, b), gridPt(dom, grid, a)));
@@ -297,6 +299,21 @@ function resolveFields(p) {
   const wsum = voices.reduce((s, v) => s + v.weight, 0);
   const resp = { active: voices[0].resp.active, psi: voices[0].resp.psi, sharpness: voices.reduce((s, v) => s + v.weight * v.resp.sharpness, 0) / wsum };
   return { field, resp, voices };
+}
+// A megastructure with a shell chord: two chords, each heard on its own side of the wall and scaled to its own peak
+// there. `voices` holds the interior's and then the shell's, the order their eras run in.
+function resolveShellFields(p) {
+  const dom = makeDomain(p), shell = shellGeometry(dom.shape, dom.extent, p.preset);
+  const part = (name, chord) => {
+    const within = (u, v) => (name === 'interior' ? rhoOf(shell.shape, u, v) <= shell.inner : rhoOf(shell.shape, u, v) >= shell.outer);
+    const r = resolveFields({ ...p, shellChord: null, chord }, within);
+    sampleGrid(dom, r.field, within);
+    return { name, ...r };
+  };
+  const inner = part('interior', p.chord ?? [{ hz: p.frequency, weight: 1 }]), outer = part('shell', p.shellChord);
+  const parts = [{ ...inner, era0: 0 }, { ...outer, era0: inner.voices.length }], n = inner.voices.length + outer.voices.length;
+  const resp = { ...inner.resp, sharpness: (inner.voices.length * inner.resp.sharpness + outer.voices.length * outer.resp.sharpness) / n };
+  return { field: shellField(shell, inner.field, outer.field), ground: shellField(shell, inner.field, outer.field, SHELL.groundBlend), resp, voices: [...inner.voices, ...outer.voices], shell: { ...shell, parts } };
 }
 
 // ---------------------------------------------------------------- presets and materials
@@ -406,19 +423,28 @@ export function resolveParams(input = {}) {
     return clamp(f, lo, hi);
   };
   // a chord: two to six drive frequencies sounding together; the first voice is the frequency the city is named for
-  let chord = null;
-  if (input.chord != null) {
-    if (!Array.isArray(input.chord) || input.chord.length < 1 || input.chord.length > MAX_VOICES) throw new Error(`A chord is a list of 1 to ${MAX_VOICES} frequencies`);
-    chord = input.chord.map((v, i) => {
-      const hz = num(typeof v === 'object' && v !== null ? v.hz : v, `Voice ${i + 1}`);
-      const weight = typeof v === 'object' && v !== null && v.weight != null ? num(v.weight, `Voice ${i + 1} weight`) : 1;
-      if (!(weight >= 0.01) || weight > 1) throw new Error(`Voice ${i + 1} weight must be between 0.01 and 1`);
-      return { hz: checkHz(hz, `Voice ${i + 1}`), weight };
+  const readChord = (list, name, voice) => {
+    if (!Array.isArray(list) || list.length < 1 || list.length > MAX_VOICES) throw new Error(`${name} is a list of 1 to ${MAX_VOICES} frequencies`);
+    const chord = list.map((v, i) => {
+      const hz = num(typeof v === 'object' && v !== null ? v.hz : v, `${voice} ${i + 1}`);
+      const weight = typeof v === 'object' && v !== null && v.weight != null ? num(v.weight, `${voice} ${i + 1} weight`) : 1;
+      if (!(weight >= 0.01) || weight > 1) throw new Error(`${voice} ${i + 1} weight must be between 0.01 and 1`);
+      return { hz: checkHz(hz, `${voice} ${i + 1}`), weight };
     });
     // two voices within 1 % of each other drive the same modes: they would lay the same streets twice
     for (let i = 0; i < chord.length; i++) for (let j = 0; j < i; j++) {
-      if (Math.abs(chord[i].hz - chord[j].hz) < 0.01 * Math.min(chord[i].hz, chord[j].hz)) throw new Error(`Voices ${j + 1} and ${i + 1} (${chord[j].hz} and ${chord[i].hz} Hz) are within 1 % of each other; a chord needs distinct voices`);
+      if (Math.abs(chord[i].hz - chord[j].hz) < 0.01 * Math.min(chord[i].hz, chord[j].hz)) throw new Error(`${voice}s ${j + 1} and ${i + 1} (${chord[j].hz} and ${chord[i].hz} Hz) are within 1 % of each other; a chord needs distinct voices`);
     }
+    return chord;
+  };
+  let chord = input.chord != null ? readChord(input.chord, 'A chord', 'Voice') : null;
+  // a megastructure's outer shell may follow a chord of its own (Phase 9h); the frequency or chord is then the interior's
+  let shellChord = null;
+  if (input.shellChord != null) {
+    if (!preset.arcology || (preset.base ?? presetKey) !== 'megastructure') throw new Error(`shellChord is for megastructures (preset "megastructure", or a custom preset based on it); this is "${presetKey === 'custom' ? preset.label : presetKey}"`);
+    if (plate === 'sphere') throw new Error('shellChord: a sphere has no rim for a shell to stand at; use the circle or the square plate');
+    shellChord = readChord(input.shellChord, 'shellChord', 'Shell voice');
+    if (shellChord.length === 1) shellChord[0].weight = 1; // alone, its weight means nothing
   }
   let frequency;
   if (chord && chord.length === 1) { frequency = chord[0].hz; chord = null; } // a chord of one is the plain frequency
@@ -439,6 +465,7 @@ export function resolveParams(input = {}) {
     inverse: !!input.inverse,
     terrain: resolveTerrain(input.terrain),
     chord,
+    ...(shellChord ? { shellChord } : null),
     magic: resolveMagic(input.magic, clamp(num(input.gravity ?? preset.gravity, 'Gravity'), 0.05, 5)),
   };
 }
@@ -702,7 +729,7 @@ function gradWorld(dom, field, u, v) {
 }
 
 // ---------------------------------------------------------------- grid + marching squares
-function sampleGrid(dom, field) {
+function sampleGrid(dom, field, within = null) {
   const ni = dom.kind === 'plane' ? 220 : 120, nj = dom.kind === 'plane' ? 220 : 240;
   const W = nj + 1, n = (ni + 1) * W;
   const S = new Float64Array(n), Qd = new Float64Array(n), valid = new Uint8Array(n);
@@ -716,7 +743,7 @@ function sampleGrid(dom, field) {
       if (!dom.inside(u, v)) continue;
       const [s, q] = field.raw(u, v);
       S[id] = s; Qd[id] = q; valid[id] = 1;
-      maxA = Math.max(maxA, DM.hypot(s, q));
+      if (!within || within(u, v)) maxA = Math.max(maxA, DM.hypot(s, q));
     }
   }
   const k = maxA > 0 ? 1 / maxA : 1;
@@ -822,11 +849,13 @@ export function distToSegment(P, A, B) {
 }
 
 // ---------------------------------------------------------------- districts (sign regions)
-function labelDistricts(g) {
+// `partOf` (a shell's wall) keeps a district on one side of it
+function labelDistricts(g, partOf = null) {
   const { ni, nj, W, S, valid, wrap } = g;
   const label = new Int32Array((ni + 1) * W).fill(-1);
   const sizes = [], signs = [];
   const cols = wrap ? nj : nj + 1;
+  const side = partOf ? Uint8Array.from({ length: (ni + 1) * W }, (_, id) => (partOf(...g.coord(Math.floor(id / W), id % W)) === 'shell' ? 1 : 0)) : null;
   const stack = [];
   for (let i = 0; i <= ni; i++) {
     for (let j = 0; j < cols; j++) {
@@ -843,7 +872,7 @@ function labelDistricts(g) {
           if (a < 0 || a > ni) continue;
           if (wrap) b = (b + nj) % nj; else if (b < 0 || b > nj) continue;
           const nid = a * W + b;
-          if (valid[nid] && label[nid] < 0 && (S[nid] > 0) === sgn) { label[nid] = L; stack.push(nid); }
+          if (valid[nid] && label[nid] < 0 && (S[nid] > 0) === sgn && (!side || side[nid] === side[id0])) { label[nid] = L; stack.push(nid); }
         }
       }
       sizes.push(size); signs.push(sgn ? 1 : -1);
@@ -942,6 +971,21 @@ function buildRoads(p, dom, field, g, opts = {}) {
   }
 
   return { roads, nodalSpacing, ringLevels, spokeSpacing, targetLength, wBoulevard };
+}
+
+// The streets of a megastructure with a shell chord: each part's voices lay their boulevards as they would on a plate
+// of their own, cut at the wall; a street runs along each side of the wall, and the gates join the two.
+function buildShellRoads(p, dom, shell) {
+  const laid = shell.parts.map(({ name, voices, era0 }) => {
+    const parts = voices.map((v, i) => buildRoads(p, dom, v.field, v.grid, { era: era0 + i, wall: name === 'shell', ownWall: (P) => { const [u, w] = dom.toNorm(P); return dominantEnvelope(voices, u, w) === i; }, keep: (u, w) => inTerritory(voices, i, u, w) }));
+    const cut = clipToPart(shell, name, parts.flatMap((x) => x.roads), dom.toNorm, dom.toWorld);
+    return { name, parts, ...cut, eraOf: (u, w) => era0 + dominantEnvelope(voices, u, w) };
+  });
+  const gates = placeGates(shell, laid[0].meets);
+  const roads = laid.flatMap((x) => dropFragments([...x.roads, ...wallStreet(shell, x.name, [...x.meets, ...gates], x.eraOf, dom.toWorld)], FRAGMENT_MIN));
+  roads.push(...gateStreets(shell, gates, laid[1].eraOf, dom.toWorld));
+  const all = laid.flatMap((x) => x.parts);
+  return { ...all[0], roads, gates, nodalSpacing: Math.min(...all.map((x) => x.nodalSpacing)), targetLength: 0 };
 }
 
 function traceSpokes(dom, field, seeds, dsep, pr, keep = null) {
@@ -1202,14 +1246,16 @@ export function generateCity(input = {}) {
   const t0 = Date.now();
   const p = resolveParams(input);
   const pr = p.preset;
-  const { field, resp, voices } = resolveFields(p);
+  const { field, resp, voices, shell, ground } = resolveFields(p);
   const dom = makeDomain(p);
   const grid = sampleGrid(dom, field);
-  const districts = labelDistricts(grid);
+  const partOf = shell ? (u, v) => partAt(shell, u, v) : null;
+  const districts = labelDistricts(grid, partOf);
   // ley (magic): the nexuses and their outputs come from the field alone, so they are found here and ride in meta
   const leyFound = p.magic?.ley ? findNexuses(p.magic.ley, grid, dom, field.at) : null;
   let rd;
-  if (!voices) rd = buildRoads(p, dom, field, grid);
+  if (shell) rd = buildShellRoads(p, dom, shell);
+  else if (!voices) rd = buildRoads(p, dom, field, grid);
   else {
     // each voice lays its own streets (nodal boulevards, rings, spokes) as one era of the city, but only where it
     // shapes the plate (its territory, plus a narrow overlap band so the networks cross and join); its street
@@ -1220,7 +1266,8 @@ export function generateCity(input = {}) {
     rd.nodalSpacing = Math.min(...parts.map((x) => x.nodalSpacing));
   }
   // which voice built a lot: the one that moves the plate most there
-  const eraAt = voices ? (u, v) => dominantVoice(voices, u, v) : null;
+  const eraAt = shell ? (u, v) => { const x = shell.parts[partOf(u, v) === 'shell' ? 1 : 0]; return x.era0 + dominantVoice(x.voices, u, v); }
+    : voices ? (u, v) => dominantVoice(voices, u, v) : null;
   const maxW = Math.max(...Object.values(pr.widths));
   const access = pr.arcology ? Infinity : pr.streetSpacing * 0.8; // every building within reach of a street
   const planar = dom.kind === 'plane';
@@ -1277,7 +1324,7 @@ export function generateCity(input = {}) {
   };
 
   // terrain is decided before the lots: an arcology's terraces are measured from the ground under them
-  const terrain = makeTerrain(p, field, dom, rd.nodalSpacing, grid);
+  const terrain = makeTerrain(p, ground ?? field, dom, rd.nodalSpacing, ground ? sampleGrid(dom, ground) : grid);
   if (pr.arcology) {
     // One continuous terraced structure; nodal lines are open canyons, antinodes rise highest.
     // On a sphere the terraces form a shell; keep it under a quarter of the radius so it stays a crust, not spikes.
@@ -1307,7 +1354,7 @@ export function generateCity(input = {}) {
       buildings.push({
         pos: P, up, fwd, w: foot, d: foot, h, floors: Math.round(h / pr.floorH), zone: zoneOf(amp),
         shape: 'terrace', polarity: S >= 0 ? 1 : -1, amp, district: districtAt(u, v), landmark: false,
-        ...(eraAt ? { era: eraAt(u, v) } : {}), ...warded(wi),
+        ...(eraAt ? { era: eraAt(u, v) } : {}), ...(partOf ? { part: partOf(u, v) } : null), ...warded(wi),
       });
     }
     // Terracing: no cell may rise more than `rise` above any neighbour (an open cell counts as 0 m),
@@ -1592,9 +1639,13 @@ export function generateCity(input = {}) {
     patternSharpness: resp.sharpness,
     eras: voices ? voices.map((_, i) => buildings.filter((b) => b.era === i).length) : null,
     ...(wardInfo ? { wards: wardInfo.stats } : null),
-    ...(heard && heard.length >= VOICES_REPORTED_FROM ? { voiceStreetKm: voiceStreetKm(rd.roads, heard, (r) => len3(sub(r.b, r.a))) } : null),
+    ...(heard && (shell || heard.length >= VOICES_REPORTED_FROM) ? { voiceStreetKm: voiceStreetKm(rd.roads, heard, (r) => len3(sub(r.b, r.a))) } : null),
   };
+  const gates = shell ? gateList(rd.roads) : null;
+  if (shell) stats.shell = { gates: gates.length, longestGap: longestGap(shell, rd.gates), shellBuildings: buildings.filter((b) => b.part === 'shell').length, interiorBuildings: buildings.filter((b) => b.part === 'interior').length };
   const checks = plausibilityChecks(p, stats);
+  const describeVoice = (v) => ({ hz: v.hz, weight: v.weight, note: noteName(v.hz), dominant: modeLabel(v.resp.active[0]), sharpness: v.resp.sharpness, modes: v.resp.active.map((m) => ({ label: modeLabel(m), f: m.f, weight: m.weight, detuneHz: m.detuneHz })) });
+  const chordVoices = !shell ? voices : p.chord ? shell.parts[0].voices : null; // a plain interior is a frequency, not a chord
   const dominant = resp.active[0];
   return {
     meta: {
@@ -1609,7 +1660,8 @@ export function generateCity(input = {}) {
       world: { shape: dom.shape, extent: dom.extent, area: dom.area, Rs: dom.Rs ?? null },
       ringLevels: rd.ringLevels, spokeSpacing: rd.spokeSpacing, boulevardWidth: rd.wBoulevard,
       azimuthal: p.azimuthal, sharpness: resp.sharpness,
-      chord: voices ? voices.map((v) => ({ hz: v.hz, weight: v.weight, note: noteName(v.hz), dominant: modeLabel(v.resp.active[0]), sharpness: v.resp.sharpness, modes: v.resp.active.map((m) => ({ label: modeLabel(m), f: m.f, weight: m.weight, detuneHz: m.detuneHz })) })) : null,
+      chord: chordVoices ? chordVoices.map(describeVoice) : null,
+      ...(shell ? { shellChord: shell.parts[1].voices.map(describeVoice), shell: { shape: shell.shape, inner: shell.inner, outer: shell.outer, middle: shell.middle, streetWidth: shell.width, thickness: shell.thickness } } : null),
       terrain: { mode: terrain.mode, relief: terrain.relief, waterLevel: Number.isFinite(terrain.waterLevel) ? terrain.waterLevel : null, freeboard: terrain.shore, canals: p.terrain.canals, heightmap: p.terrain.heightmap ? { width: p.terrain.heightmap.width, height: p.terrain.heightmap.height } : null },
       ...magicMeta(wardInfo, p.magic?.ley, leyFound, p.magic?.underworld),
     },
@@ -1619,6 +1671,7 @@ export function generateCity(input = {}) {
     stats,
     checks,
     ...(wardInfo ? { wards: wardInfo.wards } : null),
+    ...(gates ? { gates } : null),
     timingMs: Date.now() - t0, // excluded from toJSON so identical inputs give identical files
     // not serializable: lets a viewer paint the plate field onto the ground
     field: { at: (u, v) => field.at(u, v), toNorm: dom.toNorm, toWorld: dom.toWorld },
@@ -1727,6 +1780,7 @@ function plausibilityChecks(p, s) {
     s.minRoadClearance >= 0 ? 'pass' : 'fail', 'Footprints clear every road; overlap between lots is ruled out by lot spacing');
   add('sharpness', 'Pattern sharpness', `${(s.patternSharpness * 100).toFixed(0)}%`,
     s.patternSharpness >= 0.8 ? 'pass' : 'warn', 'Share of plate motion in the standing pattern; between modes the nodal lines blur');
+  if (s.shell) out.push(wallCheck(s.shell));
   if (s.voiceStreetKm) out.push(voiceCheck(eraVoices(p), s.voiceStreetKm));
   return out;
 }
@@ -1734,8 +1788,9 @@ function plausibilityChecks(p, s) {
 // ---------------------------------------------------------------- export
 // Wavefront OBJ of buildings (prisms) and roads (flat strips). y is up, units are metres.
 export function toOBJ(layout) {
+  const shellNote = layout.meta.shellChord ? `, shell ${layout.meta.shellChord.map((v) => `${v.hz} Hz × ${v.weight}`).join(' + ')}` : '';
   const lines = [`# Cymatic City Engine ${ENGINE_VERSION}`,
-    `# ${layout.meta.chord ? `chord ${layout.meta.chord.map((v) => `${v.hz} Hz × ${v.weight}`).join(' + ')}` : `${layout.meta.frequency} Hz (${layout.meta.note})`} on ${layout.meta.plateLabel}, preset ${layout.meta.presetLabel}, seed ${layout.meta.seed}`];
+    `# ${layout.meta.chord ? `chord ${layout.meta.chord.map((v) => `${v.hz} Hz × ${v.weight}`).join(' + ')}` : `${layout.meta.frequency} Hz (${layout.meta.note})`}${shellNote} on ${layout.meta.plateLabel}, preset ${layout.meta.presetLabel}, seed ${layout.meta.seed}`];
   let vi = 1;
   const emit = (verts, faces, name) => {
     lines.push(`o ${name}`);
@@ -1853,14 +1908,14 @@ export function octaveBelow(meta) {
 // Field only (no city) — for painting the plate under the city and the 2D sand figure.
 export function fieldPreview(input = {}) {
   const p = resolveParams(input);
-  const { field, voices } = resolveFields(p);
+  const { field, voices, ground } = resolveFields(p);
   const dom = makeDomain(p);
   const grid = sampleGrid(dom, field);
   // the nodal spacing the city would have (for the automatic relief), from the zero contour length; a chord's city
   // takes the smallest spacing of its voices, so the preview does too
   const spacingOf = (g) => { let nodal = 0; for (const [a, b] of marchingSquares(g, 0)) { const A = gridPt(dom, g, a), B = gridPt(dom, g, b); nodal += len3(sub(B, A)); } return nodal > 0 ? dom.area / nodal : Infinity; };
   const nodalSpacing = voices ? Math.min(...voices.map((v) => spacingOf(v.grid))) : spacingOf(grid);
-  const terrain = makeTerrain(p, field, dom, nodalSpacing, grid);
+  const terrain = makeTerrain(p, ground ?? field, dom, nodalSpacing, ground ? sampleGrid(dom, ground) : grid);
   return {
     at: field.at, toNorm: dom.toNorm, toWorld: dom.toWorld, inside: dom.inside,
     kind: dom.kind, shape: dom.shape, extent: dom.extent, Rs: dom.Rs ?? null, lo: dom.lo, hi: dom.hi,

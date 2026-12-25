@@ -39,7 +39,7 @@ export function cityOf(x) {
 // Each collection lists its fields; fields marked `needs` pull in a model only when a query touches them.
 const FIELDS = {
   buildings: {
-    index: 'position in layout.buildings', district: 'district id', zone: 'core | mixed | residential | green', era: 'chord voice (0-based) or null',
+    index: 'position in layout.buildings', district: 'district id', zone: 'core | mixed | residential | green', era: 'chord voice (0-based) or null', part: 'shell | interior, or null without a shell chord',
     floors: 'floors', h: 'height (m)', w: 'width (m)', d: 'depth (m)', amp: 'plate amplitude under it (0–1)', landmark: 'district landmark',
     x: 'east (m)', z: 'south (m)', elevation: 'ground elevation (m)', ward: 'ward holding it (0-based) or null',
     residents: { doc: 'residents', needs: 'infra' }, jobs: { doc: 'jobs', needs: 'infra' }, node: { doc: 'street node it connects to', needs: 'infra' },
@@ -48,7 +48,7 @@ const FIELDS = {
     status: { doc: 'with `fail`: lost | degraded | ok', needs: 'fail' },
   },
   streets: {
-    index: 'graph edge index', kind: 'boulevard | ring | spoke | wall | service | corridor', w: 'width (m)', length: 'length (m)', era: 'chord voice or null', bridge: 'over water',
+    index: 'graph edge index', kind: 'boulevard | ring | spoke | wall | service | corridor', w: 'width (m)', length: 'length (m)', era: 'chord voice or null', part: 'shell | interior, or null without a shell chord', gate: 'gate through the shell wall (0-based) or null', bridge: 'over water',
     flow: { doc: 'peak-hour cars, both ways', needs: 'people' }, vc: { doc: 'volume / capacity at the peak', needs: 'people' }, speed: { doc: 'peak speed (km/h)', needs: 'people' },
     lanes: { doc: 'lanes provided', needs: 'people' }, lanesNeeded: { doc: 'lanes the peak flow needs', needs: 'people' },
   },
@@ -95,7 +95,7 @@ function rowsOf(city, coll, needs, failed) {
     const P = needs.has('people') ? city.people : null;
     const feeder = needs.has('infra') ? city.infra.power.nodeFeeder : null, tapOf = needs.has('infra') ? tapsOf(city.infra) : null;
     return L.buildings.map((b, i) => {
-      const r = { index: i, district: b.district, zone: b.zone, era: b.era ?? null, floors: b.floors, h: b.h, w: b.w, d: b.d, amp: b.amp, landmark: !!b.landmark, x: b.pos[0], z: b.pos[2], elevation: b.elevation ?? 0, ward: b.ward ?? null };
+      const r = { index: i, district: b.district, zone: b.zone, era: b.era ?? null, part: b.part ?? null, floors: b.floors, h: b.h, w: b.w, d: b.d, amp: b.amp, landmark: !!b.landmark, x: b.pos[0], z: b.pos[2], elevation: b.elevation ?? 0, ward: b.ward ?? null };
       const l = lat?.get(i), node = l ? l.node : -1;
       if (needs.has('infra')) {
         r.residents = l ? l.residents : 0; r.jobs = l ? l.jobs : 0; r.node = node;
@@ -110,7 +110,7 @@ function rowsOf(city, coll, needs, failed) {
   if (coll === 'streets') {
     const G = city.infra.graph, P = needs.has('people') ? city.people : null;
     return G.edges.map((e, i) => {
-      const r = { index: i, kind: e.kind, w: e.w, length: e.len, era: e.era ?? null, bridge: !!e.bridge };
+      const r = { index: i, kind: e.kind, w: e.w, length: e.len, era: e.era ?? null, part: e.part ?? null, gate: e.gate ?? null, bridge: !!e.bridge };
       if (P) { const T = P.traffic; r.flow = T.edgeFlow[i]; r.vc = T.vc[i]; r.speed = T.speedKmh[i]; r.lanes = T.lanes[i]; r.lanesNeeded = T.lanesNeeded[i]; }
       return r;
     });
@@ -490,6 +490,11 @@ export const METRICS = {
 };
 const STAGES = ['physics', 'plan', 'infra', 'people'];
 function physicsOf(p) {
+  if (p.shellChord) { // named for its interior; as sharp as the mean over all its voices
+    const inner = physicsOf({ ...p, shellChord: null }), shell = physicsOf({ ...p, shellChord: null, chord: p.shellChord });
+    const n = Array.isArray(p.chord) ? p.chord.length : 1, m = p.shellChord.length;
+    return { ...inner, sharpness: (n * inner.sharpness + m * shell.sharpness) / (n + m) };
+  }
   if (Array.isArray(p.chord) && p.chord.length) { // named for its first voice; as sharp as the weighted mean of its voices
     const vs = p.chord.map((v) => (v && typeof v === 'object' ? { hz: Number(v.hz), weight: v.weight ?? 1 } : { hz: Number(v), weight: 1 }));
     const each = vs.map((v) => physicsOf({ ...p, chord: null, frequency: v.hz })), wsum = vs.reduce((s, v) => s + v.weight, 0);
@@ -528,7 +533,7 @@ export function metricsOf(profile, names, opts = {}) {
   }
   return Object.fromEntries([...want].map((n) => [n, out[n]]));
 }
-const resolvedProfile = (p) => ({ plate: p.plate ?? 'circle', fundamentalHz: p.fundamentalHz ?? PLATES[p.plate ?? 'circle'].defaultFundamental, driveOffset: p.driveOffset ?? ((p.plate ?? 'circle') === 'square' ? 0 : 0.37), azimuthal: p.azimuthal, frequency: p.frequency ?? 432, Q: p.Q ?? 100, chord: p.chord });
+const resolvedProfile = (p) => ({ plate: p.plate ?? 'circle', fundamentalHz: p.fundamentalHz ?? PLATES[p.plate ?? 'circle'].defaultFundamental, driveOffset: p.driveOffset ?? ((p.plate ?? 'circle') === 'square' ? 0 : 0.37), azimuthal: p.azimuthal, frequency: p.frequency ?? 432, Q: p.Q ?? 100, chord: p.chord, shellChord: p.shellChord });
 
 // How far a value is from satisfying a constraint, relative to the constraint's scale (0 = satisfied).
 function violation(v, c) {

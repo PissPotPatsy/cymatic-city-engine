@@ -15,7 +15,7 @@
 //                    (.glb .gltf .geojson .city.json .obj .json; GeoJSON needs --origin lat,lon)
 //   cymatic tools                                    the agent tools and their sizes
 //
-// A profile is a JSON string, a path to a .json file, or shorthand flags (-f/--frequency, --chord 432,540,
+// A profile is a JSON string, a path to a .json file, or shorthand flags (-f/--frequency, --chord 432,540, --shell-chord 648,
 // --plate, --preset, --seed, --Q, --terrain, --gravity, --material, --fantasy). Flags override the JSON.
 // --json prints machine-readable output instead of text. Exit code 1 on error, 2 when a check fails and --strict.
 import { readFileSync, writeFileSync, realpathSync } from 'node:fs';
@@ -41,9 +41,11 @@ export function parseArgs(argv, readStdin = () => readFileSync(0, 'utf8')) {
   while (args.length) {
     const a = args.shift();
     const val = () => { if (!args.length) throw new Error(`${a} needs a value`); return args.shift(); };
+    const voices = (name) => val().split(',').map((s) => { const [hz, w] = s.split(':'); return w === undefined ? num(hz, name) : { hz: num(hz, name), weight: num(w, name) }; });
     switch (a) {
       case '-f': case '--frequency': shorthand.frequency = num(val(), 'frequency'); break;
-      case '--chord': shorthand.chord = val().split(',').map((s) => { const [hz, w] = s.split(':'); return w === undefined ? num(hz, 'chord') : { hz: num(hz, 'chord'), weight: num(w, 'chord') }; }); break;
+      case '--chord': shorthand.chord = voices('chord'); break;
+      case '--shell-chord': shorthand.shellChord = voices('shell-chord'); break;
       case '--plate': shorthand.plate = val(); break;
       case '--preset': shorthand.preset = val(); break;
       case '--seed': shorthand.seed = num(val(), 'seed'); break;
@@ -103,13 +105,14 @@ export function summarize(city, flags = {}) {
   const L = city.layout, m = L.meta, s = L.stats;
   const out = {
     engine: ENGINE_VERSION,
-    input: m.chord && m.chord.length > 1 ? { chord: m.chord.map((v) => v.hz) } : { frequency: m.frequency, note: m.note },
+    input: { ...(m.chord && m.chord.length > 1 ? { chord: m.chord.map((v) => v.hz) } : { frequency: m.frequency, note: m.note }), ...(m.shellChord ? { shellChord: m.shellChord.map((v) => v.hz) } : null) },
     plate: m.plate, preset: m.preset, seed: m.seed, dominant: m.dominant ?? null,
     stats: { buildings: s.buildings, population: s.population, jobs: s.jobs, districts: s.districts, tallestM: s.maxHeight, streetKm: r1(s.roadLengthKm), densityPerHa: r1(s.densityPerHa), greenPct: r1((s.greenShare ?? 0) * 100) },
     checks: { total: L.checks.length, notPassing: (flags.all ? L.checks : notPassing(L.checks)).map(({ id, status, value }) => ({ id, status, value })) },
   };
   // wards: what the city holds only by magic (absent when no ward resolves)
   if (s.wards) out.wards = { count: s.wards.count, buildings: s.wards.buildings, residents: s.wards.residents, dependent: s.wards.dependent, dependentResidents: s.wards.dependentResidents };
+  if (L.gates) out.gates = L.gates.length; // a megastructure with a shell chord
   if (flags.infra || flags.people) {
     const I = city.infra.stats;
     out.infra = { liftStations: I.liftStations, substations: I.substations, metroStations: I.stations, waterTanks: I.towers, excavationMm3: r1(I.excavationM3 / 1e6) };
@@ -125,8 +128,8 @@ export function summarize(city, flags = {}) {
 
 function summaryText(S) {
   const lines = [];
-  const what = S.input.chord ? `chord ${S.input.chord.join(' + ')} Hz` : `${S.input.frequency} Hz (${S.input.note})`;
-  lines.push(`${what} · ${S.plate} · ${S.preset} · seed ${S.seed} · engine ${S.engine}`);
+  const what = S.input.chord ? `chord ${S.input.chord.join(' + ')} Hz` : `${S.input.frequency} Hz (${S.input.note})`, shell = S.input.shellChord ? ` · shell ${S.input.shellChord.join(' + ')} Hz, ${S.gates} gates` : '';
+  lines.push(`${what}${shell} · ${S.plate} · ${S.preset} · seed ${S.seed} · engine ${S.engine}`);
   lines.push(Object.entries(S.stats).map(([k, v]) => `${k} ${fmt(v)}`).join(' · '));
   const checkLine = (label, c) => {
     if (!c.notPassing.length) return `${label}: all ${c.total} pass`;
@@ -168,7 +171,8 @@ time        --year Y [--horizon H] works with every city command: the city as it
 streams     a profile of - is read from standard input; --out - with --format writes the file to standard output
             (the one-line report then goes to standard error)
 
-profile     JSON string or file.json, or -f/--frequency, --chord 432,540[:w], --plate circle|square|sphere,
+profile     JSON string or file.json, or -f/--frequency, --chord 432,540[:w] (one to six voices), --plate circle|square|sphere,
+            --shell-chord 648[:w],… (a megastructure's outer shell follows its own chord),
             --preset town|city|megastructure|alien, --seed, --Q, --gravity, --material, --terrain flat|relief|valleys, --fantasy
 output      text by default; --json for machine-readable; --strict exits 2 when any check fails (with --infra, the networks' too)`;
 

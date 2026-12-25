@@ -3,6 +3,7 @@
 // when an asset fails; N-1 resilience). Constants and formulas are in docs/research-notes/simulation_standards.md.
 import { generateCity, mulberry32, CORE_FLOORS, MIN_CORE_SIDE, checksFor, wardReport } from './cymatic-engine.js';
 import { buildInfrastructure, wardGravity, SEWER, TRANSIT } from './infrastructure.js';
+import { eraVoices } from './voices.js';
 import { DM } from './detmath.js';
 
 const G0 = 9.80665;
@@ -131,7 +132,7 @@ export function schedule(layout, opts = {}) {
   // founding nucleus: the strongest antinode nearest the drive point
   const dp = drivePointWorld(meta), E = meta.world.extent;
   // in a chord the first voice is the old city: the nucleus is drawn from it and later voices settle after it
-  const chord = Array.isArray(layout.meta.chord) && layout.meta.chord.length > 1;
+  const chord = eraVoices(layout.meta) !== null; // with a shell, the interior's voices and then the shell's
   const eraOf = (b) => (chord ? b.era ?? 0 : 0);
   let fb = 0, fs = -Infinity;
   layout.buildings.forEach((b, i) => { const s = b.amp - dist(b.pos, dp) / E + (b.landmark ? 0.3 : 0) - (eraOf(b) ? 10 : 0); if (s > fs) { fs = s; fb = i; } });
@@ -247,7 +248,7 @@ export function frameAt(layout, sched, year) {
     else roads.push(rd);
   });
   const trees = layout.trees;
-  const sub = { meta: { ...meta, year, horizon: sched.years }, roads, buildings, trees, stats: { ...layout.stats }, checks: [] };
+  const sub = { meta: { ...meta, year, horizon: sched.years }, roads, buildings, trees, stats: { ...layout.stats }, checks: [], ...(layout.gates ? { gates: layout.gates.filter((g) => roads.some((r) => r.gate === g.index)) } : null) };
   const inf = buildInfrastructure(sub);
   sub.infra = inf;
   const roadLen = roads.reduce((a, rd) => a + dist(rd.a, rd.b), 0), roadArea = roads.reduce((a, rd) => a + dist(rd.a, rd.b) * rd.w, 0);
@@ -330,7 +331,7 @@ export function simulate(layout, opts = {}) {
   // when each voice of a chord broke ground
   let eraStarts = null;
   if (chord) {
-    eraStarts = layout.meta.chord.map((v, e) => { let first = Infinity; history.forEach((h) => { if (eraOf(layout.buildings[h.building]) === e) first = Math.min(first, h.built); }); return { era: e, hz: v.hz, year: Number.isFinite(first) ? first : null }; });
+    eraStarts = eraVoices(layout.meta).map((v, e) => { let first = Infinity; history.forEach((h) => { if (eraOf(layout.buildings[h.building]) === e) first = Math.min(first, h.built); }); return { era: e, hz: v.hz, year: Number.isFinite(first) ? first : null }; });
     for (const ev of events) for (const es of eraStarts) if (es.year != null && es.era > 0 && es.year <= ev.year && es.year > (events[events.indexOf(ev) - 1]?.year ?? -1)) ev.note += `, voice ${es.era + 1} (${Math.round(es.hz)} Hz) breaks ground`;
   }
   return { years, founding: sched.founding, history, keyframes, events, eraStarts };
