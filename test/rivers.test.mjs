@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { generateCity, fieldPreview, toJSON, resolveTerrain } from '../src/cymatic-engine.js';
 import { buildInfrastructure } from '../src/infrastructure.js';
 import { simulate } from '../src/simulation.js';
-import { drain, RIVERS, ringTriangles } from '../src/hydrology.js';
+import { drain, RIVERS, ringTriangles, buildWaters } from '../src/hydrology.js';
 import { layerRegistry, layerClearance } from '../src/layers.js';
 import { cityOf, query, ask, COLLECTIONS } from '../src/query.js';
 import { toGLB, toGeoJSON } from '../src/export.js';
@@ -232,6 +232,19 @@ test('an island behind a deep moat stays unbuilt: no sewer could be dug to it', 
   assert.ok(dry.buildings.filter(isle).length > 10); assert.equal(L.buildings.filter(isle).length, 0); assert.ok(L.buildings.length > 0.5 * dry.buildings.length);
   assert.ok(L.stats.terrain.rivers.islandLots > 0);
   for (const c of [...L.checks, ...L.infra.checks]) assert.notEqual(c.status, 'fail', `${c.id}: ${c.value}`);
+});
+
+// Phase 9 review: the field was spread with a queue whose keys changed under it, so some cells were settled too low and
+// the approach beside them fell up to 2 m in one 6 m cell.
+test('an approach never comes down faster than the ramp grade, wherever bridges stand', () => {
+  const E = 800, z = (x, y) => 9 * Math.sin(x / 130) * Math.cos(y / 110) + 0.01 * x, rim = (x, y) => { const k = E / Math.hypot(x, y); return [x * k, y * k]; };
+  const W = buildWaters({ extent: E, waterLevel: -1e9, shore: 2, inside: (x, y) => Math.hypot(x, y) <= E, z, toRim: rim }, { share: 0.002, minLakeDepth: 1 }), tops = new Map();
+  let r = 155; const next = () => (r = (r * 16807) % 2147483647) / 2147483647;
+  for (let k = 0; k < 400; k++) { const x = 1000 * (next() - 0.5), y = 1000 * (next() - 0.5); tops.set({ a: [x, 0, y], b: [x + 8, 0, y] }, 20 * next() - 5); }
+  const deck = W.deckField(tops), c = W.cell, at = (i) => -E + (i + 0.5) * c; let steepest = 0;
+  for (let j = 0; j + 1 < RIVERS.grid; j++) for (let i = 0; i + 1 < RIVERS.grid; i++) { const h = deck(at(i), at(j)); steepest = Math.max(steepest, Math.abs(h - deck(at(i + 1), at(j))) / c, Math.abs(h - deck(at(i), at(j + 1))) / c); }
+  assert.ok(steepest <= RIVERS.ramp + 1e-9, `an approach falls at ${(100 * steepest).toFixed(1)} %`);
+  for (const [road, h] of tops) for (const P of [road.a, road.b]) assert.ok(deck(P[0], P[2]) >= h + 2 - 1e-9, 'a deck under its freeboard');
 });
 
 // Phase 9 review: the links that join stray pieces are laid by the networks, after the plan has made its bridges.
