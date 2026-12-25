@@ -27,6 +27,10 @@ export const LEVELS = [
   ] },
   { id: 'street', label: 'Street level', layers: [
     layer('streets', 'Streets, bridges', 'every street piece', (L) => L.roads, () => [0, 0], false),
+    layer('gates', 'Gates in the wall', 'where a street passes from the shell to the interior', (L) => L.gates ?? [], () => [0, 0], false),
+    layer('walls', 'Retaining walls', 'where a street is cut into the ground or raised on fill', (L) => L.earthworks?.walls ?? [], (w) => (w.kind === 'cut' ? [0, -w.height] : [w.height, 0]), false),
+    layer('rivers', 'Rivers', 'from their springs to the rim', (L) => L.rivers ?? [], (r) => down(0, Math.max(...r.depths)), false),
+    layer('lakes', 'Lakes', 'hollows filled to the lip', (L) => L.lakes ?? [], (l) => down(0, l.depth), false),
     layer('trees', 'Trees', 'parks and street trees', (L) => L.trees, () => [0, 0], false),
     layer('waterworks', 'Water works, tanks', 'the treatment plant and the elevated tanks', (L, I) => [{ height: 0 }, ...I.water.towers], (t) => standing(t.height)),
     layer('powerworks', 'Power stations', 'plants and substations', (L, I) => [...I.power.plants, ...I.power.substations], () => [0, 0]),

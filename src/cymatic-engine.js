@@ -1365,7 +1365,7 @@ export function generateCity(input = {}) {
       const amp = p.inverse ? 1 - A : A;
       const c = hash.clearance(P);
       if (c < foot * 0.71 + 1) { roadLots++; cellOf.push(-1); continue; }
-      if (terrain.waters && !terrain.waters.clear(P, [1, 0, 0], foot, foot, 0)) { riverLots++; cellOf.push(-1); continue; } // rivers and lakes stay open
+      if (terrain.waters && !terrain.waters.clear(P, [1, 0, 0], foot, foot, 1)) { riverLots++; cellOf.push(-1); continue; } // rivers and lakes stay open, and the ground within 1 m of their level (a foundation there would stand in the bed)
       if (amp < 0.06) { greenLots++; trees.push({ pos: P, up: upAt(dom, P), s: 1 + rng() }); cellOf.push(-1); continue; }
       const wi = lotWard ? lotWard[li] : -1;
       let want = pr.designHeight * DM.pow(amp * (0.94 + 0.12 * rng()), 1.15), top = hTop, cap = H, mat = hMat;

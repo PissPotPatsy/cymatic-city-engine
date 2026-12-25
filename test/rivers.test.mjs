@@ -253,6 +253,13 @@ test('deterministic, plain data, and a megastructure leaves its waters open', ()
   for (const c of [...L.checks, ...L.infra.checks]) assert.notEqual(c.status, 'fail', `${c.id}: ${c.value}`);
 });
 
+test('no foundation of a megastructure stands in a bed, with a chord or with a shell of its own', () => {
+  for (const p of [{ frequency: 432, shellChord: [648] }, { chord: [432, 648] }]) { // 11 and 19 conflicts with no margin at the shore
+    const { infra } = withNets({ ...p, preset: 'megastructure', terrain: { mode: 'relief', rivers: true } }), c = infra.checks.find((x) => x.id === 'layer-clearance');
+    assert.equal(c.status, 'pass', `${JSON.stringify(p)}: ${c.value}`);
+  }
+});
+
 test('a plate whose rain all runs to its canals has no river, and is a whole city still', () => {
   const p = { preset: 'town', plate: 'square', frequency: 250, terrain: { mode: 'valleys', canals: true } }, bare = city(p), L = withNets({ ...p, terrain: { ...p.terrain, rivers: true } });
   assert.equal(L.rivers.length, 0); assert.equal(L.lakes.length, 0);

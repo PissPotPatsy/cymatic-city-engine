@@ -688,8 +688,8 @@ function applyTheme() {
   for (const k of Object.keys(NET)) { NET_BASE[k] ??= { ...NET[k] }; NET[k].color = t.colors?.[k] ?? NET_BASE[k].color; NET[k].label = t.names[k] ?? NET_BASE[k].label; }
   for (const chip of $("layer-chips").children) {
     const key = chip.dataset.layer, base = LAYERS.find((l) => l[0] === key);
-    const label = { water: NET.water.label, sewer: NET.sewer.label, power: NET.power.label, transit: NET.transit.label, utilidor: NET.utilidor.label, laterals: NET.lateral.label, ley: NET.ley.label, catacombs: NET.catacombs.label, deeps: NET.deeps.label, buildings: t.names.building ? `${t.names.building}s` : "Buildings", roads: base[1] }[key];
-    chip.lastChild.textContent = label; chip.style.setProperty("--c", key === "buildings" || key === "roads" ? base[2] : NET[{ laterals: "lateral" }[key] ?? key].color);
+    const label = { land: "Rivers, lakes", water: NET.water.label, sewer: NET.sewer.label, power: NET.power.label, transit: NET.transit.label, utilidor: NET.utilidor.label, laterals: NET.lateral.label, ley: NET.ley.label, catacombs: NET.catacombs.label, deeps: NET.deeps.label, buildings: t.names.building ? `${t.names.building}s` : "Buildings", roads: base[1] }[key];
+    chip.lastChild.textContent = label; chip.style.setProperty("--c", key === "buildings" || key === "roads" || key === "land" ? base[2] : NET[{ laterals: "lateral" }[key] ?? key].color);
   }
   $("theme").value = params.theme;
 }
@@ -882,21 +882,21 @@ const NET = {
   deeps: { label: "Deeps", color: "#6f8296", emissive: "#141c24" },
 };
 const LAYERS = [
-  ["buildings", "Buildings", "#e4d3b4"], ["roads", "Streets", "#efe2c2"], ["water", "Water", NET.water.color], ["sewer", "Sewer", NET.sewer.color],
+  ["buildings", "Buildings", "#e4d3b4"], ["roads", "Streets", "#efe2c2"], ["land", "Rivers, lakes", "#3f8fae"], ["water", "Water", NET.water.color], ["sewer", "Sewer", NET.sewer.color],
   ["power", "Power", NET.power.color], ["transit", "Metro", NET.transit.color], ["utilidor", "Utility tunnels", NET.utilidor.color], ["laterals", "Service lines", NET.lateral.color],
   ["ley", "Ley", NET.ley.color], ["catacombs", "Catacombs", NET.catacombs.color], ["deeps", "Deeps", NET.deeps.color],
 ];
-const MAGIC_LAYERS = ["ley", "catacombs", "deeps"];
+const MAGIC_LAYERS = ["ley", "catacombs", "deeps", "land"]; // chips shown only for a city that has them
 // The levels and layers come from the engine (src/levels.js). Which layers are shown is one set of ids; a chip is a
 // group of them, and every mesh carries the id of its layer.
 const CHIP_LAYERS = {
-  buildings: ["skyscrapers", "highrise", "midrise", "lowrise", "trees"], roads: ["streets"], water: ["water", "waterworks"], sewer: ["sewers", "manholes", "lifts", "sewageworks"],
+  buildings: ["skyscrapers", "highrise", "midrise", "lowrise", "trees"], roads: ["streets", "gates", "walls"], land: ["rivers", "lakes"], water: ["water", "waterworks"], sewer: ["sewers", "manholes", "lifts", "sewageworks"],
   power: ["power", "transmission", "powerworks"], transit: ["metro", "stations"], utilidor: ["utilidors"], laterals: ["service"], ley: ["nexuses", "leylines"], catacombs: ["galleries", "entrances"], deeps: ["deeproads", "shafts"],
 };
 const LAYER_OF_KIND = {
   road: "streets", lateral: "service", power: "power", transmission: "transmission", water: "water", tower: "waterworks", waterplant: "waterworks", plant: "powerworks", substation: "powerworks",
   sewer: "sewers", manhole: "manholes", lift: "lifts", treatment: "sewageworks", foundation: "foundations", utilidor: "utilidors", catacombs: "galleries", entrance: "entrances", transit: "metro", station: "stations",
-  deep: "deeproads", shaft: "shafts", nexus: "nexuses", leyline: "leylines",
+  river: "rivers", lake: "lakes", gate: "gates", deep: "deeproads", shaft: "shafts", nexus: "nexuses", leyline: "leylines",
 };
 const LEVEL_OF = Object.fromEntries(LEVELS.flatMap((l) => l.layers.map((x) => [x.id, l.id])));
 const ABOVE = ["sky", "rooftops", "street"]; // levels the surface view shows
@@ -964,9 +964,9 @@ function show(L) {
   // paint the plate from the settings this city was built with, not whatever the sliders say now
   const m0 = L.meta;
   const F = fieldPreview({ frequency: m0.frequency, plate: m0.plate, preset: m0.preset, Q: m0.Q, fundamentalHz: m0.fundamentalHz,
-    driveOffset: m0.driveOffset, azimuthal: m0.azimuthal, gravity: m0.gravity, material: m0.material, terrain: previewTerrain(m0.terrain), ...(m0.chord ? { chord: m0.chord.map(({ hz, weight }) => ({ hz, weight })) } : {}) }); // the ground and the plate's colours follow the whole chord
+    driveOffset: m0.driveOffset, azimuthal: m0.azimuthal, gravity: m0.gravity, material: m0.material, terrain: previewTerrain(m0.terrain), ...(m0.chord ? { chord: m0.chord.map(({ hz, weight }) => ({ hz, weight })) } : {}), ...(m0.shellChord ? { shellChord: m0.shellChord.map(({ hz, weight }) => ({ hz, weight })) } : {}) }); // the ground and the plate's colours follow the whole chord
   const T = F.terrain, hilly = T.mode !== "flat", waterLevel = Number.isFinite(T.waterLevel) ? T.waterLevel : -Infinity;
-  groundSampler = F.kind === "plane" ? (x, z) => T.z(...F.toNorm([x, 0, z])) : null; // the glTF export lays its ground with this
+  groundSampler = F.kind === "plane" ? gradedGround(L, (x, z) => T.z(...F.toNorm([x, 0, z]))) : null; // with the cuts and fills along graded streets; the glTF export lays its ground with this
   disposeWorld();
   const style = L.meta.presetSpec?.style ?? PRESETS[L.meta.preset]?.style ?? "city";
   const pal = { ...PALETTES[style], ...(THEMES[params.theme]?.palette ?? {}) };
@@ -990,7 +990,7 @@ function show(L) {
       const { S, A } = F.at(u, v);
       tmp.copy(plateC).lerp(S >= 0 ? posC : negC, Math.min(1, A * 1.3)).lerp(sandC, Math.exp(-((A / 0.07) ** 2)) * 0.8);
       if (hilly) {
-        const z = T.z(u, v);
+        const z = groundSampler ? groundSampler(P[0], P[2]) : T.z(u, v);
         // displace the vertex onto the ground; the plate rim outside the city keeps its level
         if (sphere) { const k = (F.Rs - 0.8 + z) / Math.hypot(P[0], P[1], P[2]); gp.setXYZ(i, P[0] * k, P[1] * k, P[2] * k); }
         else gp.setY(i, z);
@@ -1058,6 +1058,8 @@ function show(L) {
     piers.userData = { layer: "streets" };
     world.add(piers); layerMeshes.roads.push(piers);
   }
+
+  showLand(L);
 
   // buildings, grouped by shape
   layerMeshes.buildings = [];
@@ -1156,6 +1158,36 @@ function show(L) {
   invalidate();
 }
 
+// Rivers, lakes, retaining walls and the gates of a shell: what the land and the wall add to the streets.
+function showLand(L) {
+  const put = (layer, kind, record, geom, mat) => { (layerMeshes.land ??= []).push(geom); const m = new THREE.InstancedMesh(geom, mat, 1); m.setMatrixAt(0, new THREE.Matrix4()); m.setColorAt(0, new THREE.Color("#ffffff")); m.userData = { kind, records: [record], layer }; world.add(m); pickTargets.push(m); };
+  const mesh = (verts, index) => { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(verts.flat(), 3)); g.setIndex(index); g.computeVertexNormals(); return g; };
+  const waterMat = (color) => mkMat({ color, transparent: true, opacity: 0.88, roughness: 0.15, metalness: 0.25, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  for (const r of L.rivers ?? []) {
+    const { left, right } = riverRibbon(r, 0.35), n = left.length, index = [];
+    for (let i = 0; i + 1 < n; i++) index.push(i, n + i, i + 1, i + 1, n + i, n + i + 1);
+    put("rivers", "river", r, mesh([...left, ...right], index), waterMat("#3f8fae"));
+  }
+  for (const l of L.lakes ?? []) {
+    const { points, triangles } = ringTriangles(l.outline, l.holes);
+    put("lakes", "lake", l, mesh(points.map((p) => [p[0], p[1] + 0.1, p[2]]), triangles.flat().reverse()), waterMat("#2f7596"));
+  }
+  if (L.earthworks?.walls.length) {
+    const verts = [], index = [];
+    for (const w of L.earthworks.walls) { const m = wallMesh(w), at = verts.length; verts.push(...m.verts); for (const [a, b, c, d] of m.faces) index.push(at + a, at + b, at + c, at + a, at + c, at + d); }
+    const m = new THREE.Mesh(mesh(verts, index), mkMat({ color: "#b3a58a", roughness: 0.95, side: THREE.DoubleSide, flatShading: true })); m.userData = { layer: "walls" }; world.add(m);
+  }
+  if (L.gates?.length) { // a portal over each street that passes the wall
+    const posts = new THREE.InstancedMesh(unitBox, mkMat({ color: "#e8c56a", emissive: "#4a3a12", roughness: 0.6 }), 3 * L.gates.length), m4 = new THREE.Matrix4();
+    L.gates.forEach((g, i) => {
+      const dir = norm3([g.outside[0] - g.inside[0], 0, g.outside[2] - g.inside[2]]), side = [-dir[2], 0, dir[0]], h = 12, out = g.width / 2 + 1;
+      for (const [k, s] of [[0, -1], [1, 1]]) { basisMatrix(m4, [g.pos[0] + side[0] * s * out, g.pos[1], g.pos[2] + side[2] * s * out], [0, 1, 0], dir, 3, h, 2, 0); posts.setMatrixAt(3 * i + k, m4); }
+      basisMatrix(m4, [g.pos[0], g.pos[1] + h, g.pos[2]], [0, 1, 0], dir, 3, 2.5, g.width + 4, 0); posts.setMatrixAt(3 * i + 2, m4);
+    });
+    posts.userData = { kind: "gate", records: L.gates, index: L.gates.flatMap((_, i) => [i, i, i]), layer: "gates" }; world.add(posts); pickTargets.push(posts);
+  }
+}
+
 // ------------------------------------------------------------ underground networks
 function pipeScale() { return +$("pipe-scale").value; }
 function showNetworks(L) {
@@ -1185,11 +1217,11 @@ function showNetworks(L) {
     add("laterals", lat, "lateral", I.laterals);
   }
   // structures
-  const struct = (layer, kind, records, geom, color, size, depthOf = () => 0) => {
+  const struct = (layer, kind, records, geom, color, size, depthOf = () => 0, posOf = (r) => r.pos) => {
     if (!records.length) return;
     const mesh = new THREE.InstancedMesh(geom, mkMat({ color, emissive: new THREE.Color(color).multiplyScalar(0.25), roughness: 0.5, metalness: 0.3 }), records.length);
     records.forEach((r, i) => {
-      const P = under(r.pos, depthOf(r)), up = L.meta.plate === "sphere" ? norm3(P) : [0, 1, 0];
+      const P = under(posOf(r), depthOf(r)), up = L.meta.plate === "sphere" ? norm3(P) : [0, 1, 0];
       const f = norm3(cross(up, Math.abs(up[0]) < 0.9 ? [1, 0, 0] : [0, 0, 1]));
       const [w, h, d] = size(r);
       basisMatrix(m4, P, up, f, w, h, d); mesh.setMatrixAt(i, m4);
@@ -1198,7 +1230,7 @@ function showNetworks(L) {
   };
   const lot = L.meta.presetSpec?.lot ?? PRESETS[L.meta.preset].lot;
   struct("sewer", "treatment", I.sewer.plants, unitBox, "#7a6a3e", (p) => [lot * 2.2, 6, lot * 1.6]);
-  struct("sewer", "lift", I.sewer.liftStations, unitDisc, "#c9a45c", (l) => [3.5, l.fromDepth, 3.5], (l) => l.fromDepth);
+  struct("sewer", "lift", I.sewer.liftStations, unitDisc, "#c9a45c", (l) => [3.5, Math.max(1.5, l.fromDepth - (l.well?.chamber ?? 0)), 3.5], (l) => Math.max(l.fromDepth, (l.well?.chamber ?? 0) + 1.5), (l) => l.well?.pos ?? l.pos); // the well stands where it is clear, not always at its node
   struct("sewer", "manhole", I.sewer.manholes.length < 25000 ? I.sewer.manholes : [], unitDisc, "#6f6250", (m) => [1.2, m.depth, 1.2], (m) => m.depth);
   struct("water", "tower", I.water.towers, unitTank, "#4fb5ea", (t) => [Math.max(8, Math.cbrt(t.storageM3) * 0.9), t.height, Math.max(8, Math.cbrt(t.storageM3) * 0.9)]);
   struct("water", "waterplant", [I.water.plant], unitBox, "#2f86b5", () => [lot * 2, 7, lot * 1.4]);
@@ -1771,6 +1803,9 @@ function describe(kind, r, L) {
       ] };
     }
     case "signal": return { title: "Signal", color: "#57c26d", pos: r.pos, size: 40, rows: [["Why here", r.reason === "arterial" ? "two arterials meet" : "a busy junction"], ["Cycle", `${fmt(r.cycle, 0)} s in ${r.greens.length} phases`], ["Cars an hour", fmt(r.flow, 0)], ["Mean wait", `${fmt(r.delay, 0)} s`], ["Saturation", `${fmt(100 * r.saturation, 0)} %`]] };
+    case "river": { const to = r.to; return { title: `River ${L.rivers.indexOf(r) + 1}`, color: "#3f8fae", pos: r.points[r.points.length >> 1], size: Math.max(120, r.length / 3), rows: [["Length", `${fmt(r.length, 0)} m`], ["Width", `${fmt(r.widths[0])} to ${fmt(r.widths.at(-1))} m`], ["Depth at its end", `${fmt(r.depths.at(-1))} m`], ["Falls", `${fmt(r.fall)} m`], ["Drains", `${fmt(100 * r.drains, 1)} % of the plate`], ["Rises", r.from.kind === "lake" ? `in lake ${r.from.index + 1}` : "at a spring"], ["Runs", to.kind === "rim" ? "off the rim" : to.kind === "water" ? "into the standing water" : `into ${to.kind} ${to.index + 1}`]] }; }
+    case "lake": return { title: `Lake ${L.lakes.indexOf(r) + 1}`, color: "#2f7596", pos: r.outline[0], size: Math.sqrt(r.areaM2), rows: [["Area", `${fmt(r.areaM2 / 1e4, 1)} ha`], ["Depth", `${fmt(r.depth)} m`], ["Surface", `${fmt(r.level)} m`], ["Drains", `${fmt(100 * r.drains, 1)} % of the plate`], ["Spills into", r.out == null ? "nothing" : `river ${r.out + 1}`]] };
+    case "gate": return { title: `Gate ${r.index + 1} of ${L.gates.length}`, color: "#e8c56a", pos: r.pos, size: 40, rows: [["Joins", "the outer shell and the interior"], ["Width", `${fmt(r.width)} m`], ["Passage", `${fmt(r.length, 0)} m`]] };
     case "foundation": return { title: "Foundation", color: "#a39c8c", pos: r.pos, size: Math.max(r.w, r.d), rows: [["Depth", `${fmt(foundationDepth(r))} m`], ["Footprint", `${fmt(r.w, 0)} × ${fmt(r.d, 0)} m`], ["Building above", `${fmt(r.h, 0)} m, ${r.floors} floors`]] };
     case "road": {
       const planLen = L.meta.plate === "sphere" ? dist3(r.a, r.b) : Math.hypot(r.b[0] - r.a[0], r.b[2] - r.a[2]);

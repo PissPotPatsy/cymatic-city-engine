@@ -16,6 +16,8 @@ const PAGE = {
   'simulation.js': ['simulate', 'cityAt', 'buildCity', 'addYear', 'flows', 'impact', 'resilience', 'PEAK_HOUR'],
   'people.js': ['people', 'TRAFFIC', 'LAND'],
   'voices.js': ['eraVoices'],
+  'hydrology.js': ['riverRibbon', 'ringTriangles'],
+  'earthworks.js': ['gradedGround', 'wallMesh'],
   'levels.js': ['LEVELS', 'cityLevels', 'layersAt', 'heightLayer', 'HEIGHT_CLASSES'],
   'query.js': ['cityOf', 'query', 'ask', 'suggest', 'search', 'metricsOf', 'satisfies', 'METRICS', 'COLLECTIONS', 'QUERY_OPS', 'ASK_EXAMPLES'],
   'export.js': ['toGLB', 'toGLTF', 'toGeoJSON', 'toCityJSON', 'geoProjector', 'EXPORT_COLORS'],
