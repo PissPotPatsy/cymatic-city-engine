@@ -136,6 +136,21 @@ test('a pump chamber reaches below its tunnel\'s crown, however shallow its sewe
   for (const w of wells) assert.ok(w.bottom >= w.top + LAYER_RULES.lift.sump, `well ${w.lift}: from ${w.top} m down to ${w.bottom} m`);
   assert.equal(check(I, 'layer-clearance').status, 'pass', check(I, 'layer-clearance').value);
 });
+// Phase 9 review: the banks were tried one whole side after the other, so a clear place 9 m off lost to one 12 m off.
+test('a wet well beside its sewer stands at the nearest clear place on either bank', () => {
+  const { L, I } = built({ chord: [300, 360, 432, 520], preset: 'town', gravity: 0.38, terrain: { mode: 'relief', rivers: true, earthworks: true } }), G = I.graph, S = I.sewer;
+  const others = layerRegistry(L, I).filter((x) => !['lift', 'metro', 'station'].includes(x.name)), beside = S.liftStations.filter((s) => s.well.aside); assert.ok(beside.length);
+  for (const s of beside) {
+    const P = G.nodes[s.node].pos, tried = [];
+    for (const p of S.pipes) if (p.up === s.node || p.down === s.node) {
+      const Q = G.nodes[p.up === s.node ? p.down : p.up].pos, v = Q.map((x, k) => x - P[k]), l = Math.hypot(...v);
+      for (const k of [3, 6, 9, 12]) if (k < s.well.shift) for (const side of [k, -k]) tried.push({ ...s, k, well: { ...s.well, pos: [P[0] - (v[2] / l) * side, P[1], P[2] + (v[0] / l) * side], axis: v.map((x) => x / l) } });
+    }
+    const wells = networkLayers(G, { pipes: S.pipes, liftStations: tried }).find((x) => x.name === 'lift'), hit = new Set(layerClearance(L, G, [wells, ...others], { keep: Infinity, focus: new Set([0]) }).conflicts.map((c) => c.elements[c.layers.indexOf('lift')]));
+    const nearer = tried.find((_, i) => !hit.has(i));
+    assert.equal(nearer?.k, undefined, `the well of node ${s.node} stands ${s.well.shift} m off, ${nearer?.k} m is clear`);
+  }
+});
 test('two streets that cross on a sphere are compared, however differently they sag', () => {
   // two chords 40 m and 200 m long, crossing at the pole of a 500 m sphere: the long one hangs 10 m lower
   const R = 500, on = (x, z) => [x, Math.sqrt(R * R - x * x - z * z), z];
