@@ -13,7 +13,7 @@ import { eraVoices, voiceStreetKm, voiceCheck, VOICES_REPORTED_FROM } from './vo
 import { resolveRivers, buildWaters, waterStats, waterChecks, isletsOf } from './hydrology.js';
 import { resolveEarthworks, piecesOf, gradeStreets, earthworksChecks } from './earthworks.js';
 
-export const ENGINE_VERSION = '1.7.9';
+export const ENGINE_VERSION = '1.8.0';
 const TAU = Math.PI * 2;
 const G0 = 9.80665;
 

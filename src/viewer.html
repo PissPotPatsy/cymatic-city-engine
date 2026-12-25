@@ -732,7 +732,7 @@ self.onmessage = (e) => {
       if (!target) throw new Error("No city yet");
       const B = bundleOf(target);
       const r = type === "ask" ? askCity(B, e.data.text, { paraphrase: !!e.data.loose }) : query(B, e.data.q);
-      self.postMessage({ id, gen, ok: true, A: { answer: r.answer ?? null, understood: r.understood ?? r.query, rows: (r.rows ?? []).slice(0, 200), count: r.count ?? (r.rows ?? []).length } });
+      self.postMessage({ id, gen, ok: true, A: { answer: r.answer ?? null, readAs: r.readAs ?? null, understood: r.understood ?? r.query, rows: (r.rows ?? []).slice(0, 200), count: r.count ?? (r.rows ?? []).length } });
     }
     else if (type === "search") {
       const r = search(e.data.spec, (i, n) => self.postMessage({ id, gen, progress: i, of: n }));
@@ -765,14 +765,15 @@ function ask(type, payload, onProgress) {
       else if (type === "simulate") { if (!LOCAL.city) throw new Error("No city to simulate yet"); LOCAL.sim = simulate(LOCAL.city, { years: payload.years, keyframes: payload.keyframes, onKeyframe: (i, K) => onProgress?.(i + 1, K) }); if (payload.at != null) addYear(LOCAL.sim, LOCAL.city, payload.at); resolve({ id, gen, sim: { years: LOCAL.sim.years, founding: LOCAL.sim.founding, events: LOCAL.sim.events, eraStarts: LOCAL.sim.eraStarts, keyframes: LOCAL.sim.keyframes.map((x) => ({ year: x.year, stats: x.stats, infraStats: x.infra.stats })) } }); }
       else if (type === "keyframe") { if (!LOCAL.sim) throw new Error("The simulation belongs to an earlier city"); const K = LOCAL.sim.keyframes[payload.k]; resolve({ id, gen, L: strip(K.layout), R: resilience(K.layout, K.infra), k: payload.k }); }
       else if (type === "people") { const target = payload.k != null && LOCAL.sim ? LOCAL.sim.keyframes[payload.k].layout : LOCAL.city; if (!target) throw new Error("No city yet"); const P = people(target, target.infra, { onProgress: (it, i, n) => onProgress?.(i, n, it) }); localBundle(target).adoptPeople(P); resolve({ id, gen, P }); }
-      else if (type === "ask" || type === "query") { const target = payload.k != null && LOCAL.sim ? LOCAL.sim.keyframes[payload.k].layout : LOCAL.city; if (!target) throw new Error("No city yet"); const B = localBundle(target), r = type === "ask" ? askCity(B, payload.text, { paraphrase: !!payload.loose }) : query(B, payload.q); resolve({ id, gen, A: { answer: r.answer ?? null, understood: r.understood ?? r.query, rows: (r.rows ?? []).slice(0, 200), count: r.count ?? (r.rows ?? []).length } }); }
+      else if (type === "ask" || type === "query") { const target = payload.k != null && LOCAL.sim ? LOCAL.sim.keyframes[payload.k].layout : LOCAL.city; if (!target) throw new Error("No city yet"); const B = localBundle(target), r = type === "ask" ? askCity(B, payload.text, { paraphrase: !!payload.loose }) : query(B, payload.q); resolve({ id, gen, A: { answer: r.answer ?? null, readAs: r.readAs ?? null, understood: r.understood ?? r.query, rows: (r.rows ?? []).slice(0, 200), count: r.count ?? (r.rows ?? []).length } }); }
       else if (type === "search") resolve({ id, gen, S: search(payload.spec, (i, n) => onProgress?.(i, n)) });
       else throw new Error("Unknown request " + type);
     } catch (err) { reject(err); }
   }, 30));
 }
+let building = false, peopleWanted = false; // a new city is on its way; Run was pressed before it came
 function regenerate(delay = 220) {
-  clearTimeout(pendingTimer);
+  clearTimeout(pendingTimer); building = true;
   syncControls();
   pendingTimer = setTimeout(async () => {
     $("busy").textContent = `Resonating at ${fmtHz(params.frequency)} Hz…`;
@@ -782,8 +783,8 @@ function regenerate(delay = 220) {
     const gen = ++genSeq, atYear = pendingYear;
     pendingYear = null;
     $("sim-run").disabled = true;
-    try { const r = await ask("generate", { p: engineParams() }); if (r.gen === genSeq) { baseLayout = r.L; resilienceOf.set(r.L, r.R); show(r.L); $("sim-run").disabled = false; if (atYear != null) runSimulation(atYear); } }
-    catch (err) { if (gen === genSeq) { fail(err.message); $("sim-run").disabled = !baseLayout; } }
+    try { const r = await ask("generate", { p: engineParams() }); if (r.gen === genSeq) { baseLayout = r.L; resilienceOf.set(r.L, r.R); show(r.L); building = false; if (peopleWanted) { peopleWanted = false; $("people-run").click(); } $("sim-run").disabled = false; if (atYear != null) runSimulation(atYear); } }
+    catch (err) { if (gen === genSeq) { building = peopleWanted = false; fail(err.message); $("sim-run").disabled = !baseLayout; } }
   }, delay);
 }
 function fail(msg) { $("busy").hidden = true; $("status").textContent = msg; }
@@ -2116,6 +2117,7 @@ function renderPeople(P) {
   }));
 }
 $("people-run").addEventListener("click", async () => {
+  if (building) { peopleWanted = true; $("people-progress").textContent = "Waiting for the new city…"; return; }
   if (!layout?.infra) return;
   $("people-run").disabled = true; $("people-progress").textContent = "Drawing the population…";
   const k = currentKeyframe >= 0 ? currentKeyframe : null, forLayout = layout;

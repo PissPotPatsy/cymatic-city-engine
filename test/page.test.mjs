@@ -269,3 +269,60 @@ test('the Levels menu: every level listed, the ticks are what is drawn, the stac
   assert.deepEqual(errors, []);
   await page.close();
 });
+
+test('the Phase 9 switches: each one sets its profile key, the city is the one Node builds, and its layers are drawn', async (t) => {
+  if (!browser) return t.skip(why);
+  const page = await browser.newPage({ viewport: { width: 1300, height: 850 }, reducedMotion: 'reduce' }), errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto(`${base}/dist/cymatic-city-standalone.html`);
+  await page.waitForFunction(() => !!window.cymatic?.layout?.infra, null, { timeout: 120000 });
+  const load = async (p, ready) => { await page.evaluate((x) => { window.__was = window.cymatic.layout; window.cymatic.applyProfile(x); }, p); await page.waitForFunction((r) => { const L = window.cymatic.layout; return L !== window.__was && !!L.infra && new Function('L', `return ${r}`)(L); }, ready, { timeout: 180000 }); };
+  const set = async (ids, ready) => { await page.evaluate((list) => { window.__was = window.cymatic.layout; for (const id of list) document.getElementById(id).click(); }, ids); await page.waitForFunction((r) => { const L = window.cymatic.layout; return L !== window.__was && !!L.infra && new Function('L', `return ${r}`)(L); }, ready, { timeout: 180000 }); };
+  const { cityOf } = await import('../src/query.js'), { cityLevels } = await import('../src/levels.js');
+  const same = async (what) => { // the page's profile, given to Node, is the page's city
+    const { profile, parts } = await page.evaluate(() => { const L = window.cymatic.layout; return { profile: window.cymatic.profile(), parts: JSON.stringify([L.roads, L.buildings, L.rivers ?? null, L.lakes ?? null, L.earthworks ?? null, L.gates ?? null, L.infra.sewer]) }; });
+    const c = cityOf(profile), L = c.layout;
+    assert.ok(parts === JSON.stringify([L.roads, L.buildings, L.rivers ?? null, L.lakes ?? null, L.earthworks ?? null, L.gates ?? null, c.infra.sewer]), `${what}: the page and Node build different cities`);
+    assert.deepEqual(await page.evaluate(() => window.cymatic.levels.list.map((l) => [l.id, l.count])), cityLevels(L, c.infra).map((l) => [l.id, l.count]), what);
+    return profile;
+  };
+
+  // the land
+  await load({ frequency: 432, preset: 'town', terrain: 'relief' }, 'L.meta.terrain.mode === "relief"');
+  assert.equal(await page.isVisible('#rivers-row') || await page.evaluate(() => !document.getElementById('rivers-row').hidden), true);
+  await set(['rivers'], '!!L.rivers'); await set(['earthworks'], '!!L.earthworks && !!L.rivers');
+  const land = await same('rivers and earthworks');
+  assert.ok(land.terrain.rivers && land.terrain.earthworks);
+  const vis = await page.evaluate(() => window.cymatic.levels.visible());
+  assert.ok(vis.includes('rivers') && vis.includes('lakes'), `rivers and lakes are drawn: ${vis}`);
+
+  // a shell with a chord of its own, on a megastructure and only there
+  await load({ frequency: 432, preset: 'megastructure', shellChord: [648] }, '!!L.gates');
+  assert.equal(await page.inputValue('#shell-chord'), '648');
+  assert.deepEqual((await same('shell')).shellChord.map((v) => v.hz ?? v), [648]);
+  assert.ok((await page.evaluate(() => window.cymatic.levels.visible())).includes('gates'));
+
+  // six voices survive the page
+  const six = [300, 360, 432, 520, 624, 750];
+  await load({ chord: six, preset: 'town' }, 'L.meta.chord?.length === 6');
+  assert.deepEqual((await same('six voices')).chord.map((v) => v.hz ?? v), six);
+
+  // traffic: signals, parking and every trip, run and shown
+  await load({ frequency: 300, preset: 'town' }, 'L.meta.frequency === 300 && !L.meta.chord');
+  for (const id of ['ext-signals', 'ext-parking', 'ext-trips']) await page.evaluate((x) => document.getElementById(x).click(), id);
+  await page.waitForFunction(() => { const t = window.cymatic.profile().traffic; return t?.signals && t?.parking && t?.trips && !!window.cymatic.layout.infra; }, null, { timeout: 120000 });
+  await page.click('#people-run');
+  await page.waitForFunction(() => window.cymatic.people?.signals && window.cymatic.people?.parking && window.cymatic.people?.allTrips, null, { timeout: 240000 });
+  const text = await page.textContent('#people-stats');
+  for (const w of ['Signals', 'Parking', 'Trips a day']) assert.ok(text.includes(w), `${w} is in the figures`);
+  const P = cityOf(await page.evaluate(() => window.cymatic.profile())).people;
+  assert.equal(await page.evaluate(() => window.cymatic.people.signals.junctions.length), P.signals.junctions.length);
+  assert.equal(await page.evaluate(() => window.cymatic.people.allTrips.perDay), P.allTrips.perDay);
+
+  // a question in other words
+  await page.fill('#ask-text', 'which building is the highest'); await page.click('#ask-run');
+  await page.waitForFunction(() => /\d/.test(document.getElementById('ask-answer').textContent), null, { timeout: 60000 });
+  assert.match(await page.textContent('#ask-answer'), /Read as/);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
