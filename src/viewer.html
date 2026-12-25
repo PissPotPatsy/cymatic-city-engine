@@ -127,7 +127,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .pill.warn { background: color-mix(in srgb, var(--warn) 22%, transparent); color: var(--warn); }
 .pill.fail { background: color-mix(in srgb, var(--bad) 22%, transparent); color: var(--bad); }
 .pill.info { background: color-mix(in srgb, var(--ink-dim) 18%, transparent); color: var(--ink-dim); }
-.checks .val { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.checks .val { max-width: 21ch; text-align: right; overflow-wrap: anywhere; font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .checks .basis { grid-column: 2 / -1; color: var(--ink-dim); }
 
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: var(--step--1); color: var(--ink-dim); }
@@ -469,7 +469,7 @@ textarea { font: 400 var(--step--1)/1.3 var(--mono); resize: vertical; }
         <div class="stats" id="people-stats"></div>
         <ul class="checks" id="people-checks"></ul>
         <label class="field" for="paint">Colour the city by
-          <select id="paint"><option value="none">The pattern (default)</option><option value="era">Chord voice (era) that built each street and lot</option><option value="traffic">Street traffic at the peak (v/c)</option><option value="value">Land value</option><option value="zoning">Zoning the market would produce</option></select>
+          <select id="paint"><option value="none">The pattern (default)</option><option value="era">Chord voice (era) that built each street and lot</option><option value="traffic">Street traffic at the peak (v/c)</option><option value="parking" hidden disabled>Parking: cars against spaces</option><option value="value">Land value</option><option value="zoning">Zoning the market would produce</option></select>
         </label>
         <h2>Ask the city</h2>
         <div class="inline">
@@ -1768,6 +1768,7 @@ function describe(kind, r, L) {
         ...(peopleResult ? (() => { const bi = L.buildings.indexOf(r); return bi < 0 ? [] : [["Land value", `${Math.round(100 * peopleResult.landValue[bi])} / 100`], ["Access to jobs", lat ? `${Math.round(100 * peopleResult.access[lat.node])} / 100` : "—"], ["Market zoning", peopleResult.emergentZone[bi] + (peopleResult.emergentZone[bi] === r.zone ? "" : ` (the wave says ${r.zone})`)]]; })() : []),
       ] };
     }
+    case "signal": return { title: "Signal", color: "#57c26d", pos: r.pos, size: 40, rows: [["Why here", r.reason === "arterial" ? "two arterials meet" : "a busy junction"], ["Cycle", `${fmt(r.cycle, 0)} s in ${r.greens.length} phases`], ["Cars an hour", fmt(r.flow, 0)], ["Mean wait", `${fmt(r.delay, 0)} s`], ["Saturation", `${fmt(100 * r.saturation, 0)} %`]] };
     case "foundation": return { title: "Foundation", color: "#a39c8c", pos: r.pos, size: Math.max(r.w, r.d), rows: [["Depth", `${fmt(foundationDepth(r))} m`], ["Footprint", `${fmt(r.w, 0)} × ${fmt(r.d, 0)} m`], ["Building above", `${fmt(r.h, 0)} m, ${r.floors} floors`]] };
     case "road": {
       const planLen = L.meta.plate === "sphere" ? dist3(r.a, r.b) : Math.hypot(r.b[0] - r.a[0], r.b[2] - r.a[2]);
@@ -2012,10 +2013,10 @@ const roadTraffic = (ri) => { // the busiest edge on a drawn road segment
 };
 const valueColor = new THREE.Color(), valueLo = new THREE.Color("#2f3a40"), valueHi = new THREE.Color("#ffd27a"), disagree = new THREE.Color("#e36b5e");
 const ZONE_COLOR = { core: "#ffb347", mixed: "#d9c27a", residential: "#7fa6b8", green: "#4d8a4a" };
-const ERA_COLOR = ["#e3905f", "#63a9be", "#b7d36b"];
+const ERA_COLOR = ["#e3905f", "#63a9be", "#b7d36b", "#c58be0", "#ecd06a", "#7f8ee6"]; // a chord has up to six voices
 function applyPaint() {
   const mode = $("paint").value;
-  const needsPeople = mode === "traffic" || mode === "value" || mode === "zoning";
+  const needsPeople = ["traffic", "value", "zoning", "parking"].includes(mode);
   if (!layout || mode === "none" || (needsPeople && !peopleResult) || (mode === "era" && !layout.meta.chord)) { restoreColors(["road", "building"]); invalidate(); return; }
   for (const m of pickTargets) {
     const kind = m.userData.kind;
@@ -2029,6 +2030,7 @@ function applyPaint() {
       ensureInstanceColor(m);
       const idx = m.userData.index;
       if (mode === "era") idx.forEach((bi, j) => m.setColorAt(j, valueColor.set(ERA_COLOR[layout.buildings[bi].era ?? 0] ?? "#999")));
+      else if (mode === "parking" && peopleResult.parking) idx.forEach((bi, j) => m.setColorAt(j, utilColor("#6d7f86", peopleResult.parking.occupancy[bi] ?? 0)));
       else if (mode === "value") idx.forEach((bi, j) => m.setColorAt(j, valueColor.copy(valueLo).lerp(valueHi, Math.pow(peopleResult.landValue[bi], 0.8))));
       else if (mode === "zoning") idx.forEach((bi, j) => { const z = peopleResult.emergentZone[bi]; valueColor.set(ZONE_COLOR[z] ?? "#888"); if (z !== layout.buildings[bi].zone) valueColor.lerp(disagree, 0.45); m.setColorAt(j, valueColor); });
       else m.instanceColor.array.set(m.userData.baseColors);
@@ -2038,6 +2040,17 @@ function applyPaint() {
   invalidate();
 }
 $("paint").addEventListener("change", applyPaint);
+// a signal stands at each junction the commute asked for one, green to red by its wait (0 to 80 s a car)
+function showSignals(P) {
+  const js = P.signals?.junctions ?? []; if (!js.length || !layout) return;
+  const size = 10, geom = new THREE.SphereGeometry(0.5, 10, 8), pole = new THREE.CylinderGeometry(0.08, 0.08, 1, 6).translate(0, -0.9, 0);
+  for (const [g, c] of [[geom, null], [pole, "#c9c3b2"]]) {
+    const m = new THREE.InstancedMesh(g, mkMat({ color: c ?? "#ffffff", roughness: 0.5, emissive: c ? "#000000" : "#222222" }), js.length), m4 = new THREE.Matrix4();
+    js.forEach((x, i) => { const up = sphereWorld ? norm3(x.pos) : [0, 1, 0], P0 = x.pos.map((v, k) => v + up[k] * size * 1.4), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...up)); m4.compose(new THREE.Vector3(...P0), q, new THREE.Vector3(size, size, size)); m.setMatrixAt(i, m4); if (!c) m.setColorAt(i, new THREE.Color("#57c26d").lerp(new THREE.Color("#ff4d3d"), Math.min(1, x.delay / 80))); });
+    m.userData = { layer: "streets", ...(c ? {} : { kind: "signal", records: js }) }; world.add(m); if (!c) pickTargets.push(m);
+  }
+  updateCut(); applyView();
+}
 function renderPeople(P) {
   const s = P.stats, ms = s.modeShare;
   const tiles = [
@@ -2046,6 +2059,12 @@ function renderPeople(P) {
     ["Streets over capacity", `${s.congestedKm.toFixed(1)} of ${s.streetKm.toFixed(0)} km`, s.congestedKm > 0.1 * s.streetKm ? "bad" : s.congestedKm > 0 ? "warn" : "ok"], ["Busiest street", `${Math.round(100 * s.maxVC)} % v/c`, s.maxVC > 1 ? "bad" : s.maxVC > 0.85 ? "warn" : "ok"],
     ["Metro riders / day", fmtInt(s.metroDaily), ""], ["Market zoning agrees", `${Math.round(100 * s.zoneAgreement)} %`, ""],
   ];
+  const sg = s.signals, pk = s.parking, tr = s.trips;
+  if (sg) tiles.push(["Signals", `${fmtInt(sg.count)} junctions`, ""], ["Wait at a signal", `${sg.meanDelaySec.toFixed(1)} s a car`, sg.meanDelaySec > 55 ? "bad" : sg.meanDelaySec > 35 ? "warn" : "ok"]);
+  if (pk) tiles.push(["Parking", `${fmtInt(pk.spaces)} spaces, ${Math.round(100 * pk.occupancy)} % full`, pk.occupancy > 0.95 ? "bad" : pk.occupancy > 0.85 ? "warn" : "ok"], ["Search for a space", `${pk.meanSearchMin.toFixed(1)} min`, pk.meanSearchMin > 5 ? "warn" : ""]);
+  if (tr && P.allTrips) tiles.push(["Trips a day, all kinds", fmtInt(P.allTrips.perDay), ""], ["Their mean", `${P.allTrips.meanKm.toFixed(1)} km · ${P.allTrips.meanMin.toFixed(0)} min`, ""]);
+  { const o = $("paint").querySelector('option[value="parking"]'); o.hidden = o.disabled = !pk; if (!pk && $("paint").value === "parking") $("paint").value = "none"; }
+  showSignals(P);
   $("people-stats").replaceChildren(...tiles.map(([k, v, cls]) => { const d = document.createElement("div"); d.className = "stat"; const a = document.createElement("span"); a.textContent = k; const b = document.createElement("b"); b.textContent = v; if (cls) b.className = cls; d.append(a, b); return d; }));
   $("people-checks").replaceChildren(...P.checks.map((c) => {
     const li = document.createElement("li");
