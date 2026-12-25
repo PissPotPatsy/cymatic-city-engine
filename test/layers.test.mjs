@@ -456,4 +456,8 @@ test('a lift station\'s well: from the street to its sump, entered by its own se
   const other = G.nodes.findIndex((_, n) => n !== e.a && n !== e.b);
   assert.equal(layerClearance(L, G, [sewer, well(e.a)]).conflictCount, 0);
   assert.equal(layerClearance(L, G, [sewer, well(other)]).conflictCount, 1);
+  // one that slid along its sewers is entered by those and by no other (Phase 9 review: every sewer passed)
+  const slid = (along) => { const w = well(other); w.elements[0].along = along; return w; }, elsewhere = G.edges.findIndex((x, i) => i !== E);
+  assert.equal(layerClearance(L, G, [sewer, slid([elsewhere, E])]).conflictCount, 0);
+  assert.equal(layerClearance(L, G, [sewer, slid([elsewhere])]).conflictCount, 1);
 });
