@@ -354,3 +354,20 @@ test('metro stations are boxes in the registry, along their line, slid clear of 
   const rc = layerClearance(L, I.graph, centred);
   assert.ok(rc.byPair['foundation/station']?.conflicts > 0, `centred on its node, the box meets a foundation: ${JSON.stringify(rc.byPair)}`);
 });
+
+test('a lift station\'s well: from the street to its sump, entered by its own sewers only (Phase 8 review)', () => {
+  const { L, I } = built({ frequency: 300, preset: 'town' }), G = I.graph, lift = layerRegistry(L, I).find((x) => x.name === 'lift');
+  assert.ok(lift.elements.length > 0 && lift.elements.length === I.sewer.liftStations.length);
+  lift.elements.forEach((w, i) => {
+    const ls = I.sewer.liftStations[i], out = I.sewer.pipes.find((p) => p.up === ls.node);
+    assert.equal(w.top, 0); assert.deepEqual([w.length, w.width], [3, 3]);
+    assert.ok(Math.abs(w.bottom - (ls.fromDepth + out.diameter + 1.5)) <= 0.0051, `the well reaches 1.5 m below its sewer's invert: ${w.bottom}, sewer in at ${ls.fromDepth}`);
+  });
+  // a well over a sewer: its own enters it, any other runs through it
+  const E = G.edges.findIndex((e) => e.len > 40 && !e.bridge), e = G.edges[E], A = G.nodes[e.a].pos, B = G.nodes[e.b].pos;
+  const sewer = { name: 'sewer', kind: 'street', clearance: LAYER_RULES.clearance.sewer, elements: [{ edge: E, a: e.a, b: e.b, offset: 0, width: 0.5, top: [3, 3], bottom: [3.5, 3.5] }] };
+  const well = (node) => ({ name: 'lift', kind: 'box', clearance: LAYER_RULES.clearance.lift, elements: [{ node, pos: A.map((x, k) => (x + B[k]) / 2), axis: B.map((x, k) => x - A[k]), length: 3, width: 3, top: 0, bottom: 6 }] });
+  const other = G.nodes.findIndex((_, n) => n !== e.a && n !== e.b);
+  assert.equal(layerClearance(L, G, [sewer, well(e.a)]).conflictCount, 0);
+  assert.equal(layerClearance(L, G, [sewer, well(other)]).conflictCount, 1);
+});
