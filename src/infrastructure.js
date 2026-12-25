@@ -905,7 +905,7 @@ export function buildInfrastructure(layout) {
   // chamber of the tunnel.
   if (sewer.liftStations.length) {
     const shallow = [...networkLayers(graph, { pipes: sewer.pipes, mains: water.mains, feeders: power.feeders, transmission: power.transmission, utilidors }), foundationLayer(layout), ...beds];
-    const step = LAYER_RULES.lift.size / 2, cands = [], sideOf = (v, u) => { const s0 = [v[1] * u[2] - v[2] * u[1], v[2] * u[0] - v[0] * u[2], v[0] * u[1] - v[1] * u[0]]; return scale3(s0, 1 / (len3(s0) || 1)); };
+    const step = LAYER_RULES.lift.size / 2, cands = [], aside = [], stepped = [], sideOf = (v, u) => { const s0 = [v[1] * u[2] - v[2] * u[1], v[2] * u[0] - v[0] * u[2], v[0] * u[1] - v[1] * u[0]]; return scale3(s0, 1 / (len3(s0) || 1)); };
     const tunnelOn = new Map(utilidors.map((u) => [u.edge, u]));
     const pipesAt = new Map();
     for (const p of sewer.pipes) for (const n of [p.up, p.down]) (pipesAt.get(n) ?? pipesAt.set(n, []).get(n)).push(p);
@@ -917,13 +917,13 @@ export function buildInfrastructure(layout) {
       cands.push({ i, k: 0, pos: P, axis });
       for (const d of dirs) for (let k = step; k <= d.max + 1e-9; k += step) cands.push({ i, k, pos: add(P, scale3(d.v, k)), axis: d.v });
       // where the sewer itself lies under a river, the well stands on the bank beside it, at the end of a side inlet (120 m at most; the nearest place that is clear)
-      if (beds.length) for (const d of dirs) for (const s of [1, -1]) for (let k = 2 * step; k <= 120; k += 2 * step) cands.push({ i, k, aside: true, pos: add(P, [-d.v[2] * s * k, 0, d.v[0] * s * k]), axis: d.v });
+      if (beds.length) for (const d of dirs) for (const s of [1, -1]) for (let k = 2 * step; k <= 120; k += 2 * step) aside.push({ i, k, aside: true, pos: add(P, [-d.v[2] * s * k, 0, d.v[0] * s * k]), axis: d.v });
       // last, stepped off the pipe's centre line by up to half a well (it still stands over its own sewer): a narrow
       // street's cable leaves no room on the centre line. Taken only where it comes closer than every place on it.
       const up = sphere ? P : [0, 1, 0];
       for (const d of dirs) {
         const side = sideOf(d.v, up);
-        for (let k = 0; k <= d.max + 1e-9; k += step) for (const o of [0.5, -0.5, 1, -1, 1.5, -1.5]) cands.push({ i, k, pos: add(add(P, scale3(d.v, k)), scale3(side, o)), axis: d.v });
+        for (let k = 0; k <= d.max + 1e-9; k += step) for (const o of [0.5, -0.5, 1, -1, 1.5, -1.5]) stepped.push({ i, k, pos: add(add(P, scale3(d.v, k)), scale3(side, o)), axis: d.v });
       }
     });
     const liftOf = (c) => ({ ...sewer.liftStations[c.i], well: { ...sewer.liftStations[c.i].well, pos: c.pos, axis: c.axis, ...(c.along ? { along: c.along } : null), ...(c.aside ? { aside: true } : null) } });
@@ -934,7 +934,9 @@ export function buildInfrastructure(layout) {
       for (const c of layerClearance(layout, graph, [layer, ...shallow], { keep: Infinity, focus: new Set([0]) }).conflicts) { const k = c.layers[0] === 'lift' ? c.elements[0] : c.elements[1]; short[k] = Math.max(short[k], c.need - c.gap); }
       cs.forEach((c, j) => { const b = best.get(c.i); if (b === undefined || short[j] < b[1] - 1e-9) best.set(c.i, [c, short[j]]); });
     };
-    place(cands);
+    // a round only looks at the stations the rounds before it left short (a later place is taken only where it is closer)
+    const stillShort = (cs) => { const l = cs.filter((c) => best.get(c.i)[1] > 0); if (l.length) place(l); };
+    place(cands); stillShort(aside); stillShort(stepped);
     // where nothing on its own pipes is clear, on along the sewers they lead to, nearest first
     const farther = [];
     for (const [i, [, short]] of best) {
