@@ -170,6 +170,28 @@ test('a city on a sphere is refused: its two halves would be laid over each othe
   assert.throws(() => toResonanceZone(c.layout), /sphere/);
 });
 
+test('Resonance: no house stands on a street and no street runs through a kept place, by exact distances; sizes are checked (Phase 8 review)', async () => {
+  const { toResonanceZone } = await import('../src/adapters/resonance.js');
+  // the distance from a segment to a box, sampled every pixel or finer
+  const gap = ([a, b], r) => { const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1])) + 1; let m = Infinity; for (let i = 0; i <= n; i++) { const x = a[0] + (b[0] - a[0]) * i / n, y = a[1] + (b[1] - a[1]) * i / n; m = Math.min(m, Math.hypot(Math.max(r[0] - x, 0, x - r[2]), Math.max(r[1] - y, 0, y - r[3]))); } return m; };
+  const keepOut = [{ rect: [1170, 930, 1830, 1370] }, { rect: [810, 840, 1230, 1110] }, { rect: [600, 400, 640, 1400] }, { road: [[1500, 260], [1500, 1120]], width: 40 }];
+  for (const [p, pxPerM] of [[{ frequency: 90, preset: 'town' }, 4], [{ frequency: 300, preset: 'town' }, 3.5]]) {
+    const z = toResonanceZone(generateCity(p), { pxPerM, keepOut, houses: { min: 150, max: 320, count: 40 } });
+    assert.ok(z.houses.length > 5, JSON.stringify(z.stats));
+    for (const h of z.houses) {
+      const b = [h.x - h.w / 2, h.baseY - 100, h.x + h.w / 2, h.baseY + 30];
+      for (const r of z.roads) assert.ok(gap(r.pts, b) >= r.width / 2, `${JSON.stringify(p)}: the house at ${h.x}, ${h.baseY} stands ${(r.width / 2 - gap(r.pts, b)).toFixed(0)} px into a street`);
+      assert.ok(gap(keepOut[3].road, b) >= 20, 'nor on a kept street');
+    }
+    for (const r of z.roads) for (const k of keepOut) if (k.rect) assert.ok(gap(r.pts, [k.rect[0] + 1, k.rect[1] + 1, k.rect[2] - 1, k.rect[3] - 1]) > 0, `${JSON.stringify(p)}: a street through the kept place ${k.rect}`);
+  }
+  const L = generateCity({ frequency: 300, preset: 'town' });
+  assert.throws(() => toResonanceZone(L, { houses: { min: 0 } }), /house widths/); // never returned
+  assert.throws(() => toResonanceZone(L, { houses: { min: 300, max: 200 } }), /house widths/);
+  assert.throws(() => toResonanceZone(L, { pxPerM: 0 }), /pxPerM/);
+  assert.deepEqual(toResonanceZone({ ...L, roads: [], buildings: [], trees: [] }).stats, { roads: 0, houses: 0, lamps: 0, trees: 0, pxPerM: 5 });
+});
+
 test('Resonance: Oakhaven\'s master plan keeps off what the zone keeps, and nothing overlaps', async () => {
   const { toResonanceZone } = await import('../src/adapters/resonance.js');
   const L = generateCity({ frequency: 174, fundamentalHz: 48, seed: 1, preset: 'city' });
@@ -178,6 +200,7 @@ test('Resonance: Oakhaven\'s master plan keeps off what the zone keeps, and noth
   const z = toResonanceZone(L, opts);
   assert.ok(z.roads.length > 50 && z.houses.length >= 3, JSON.stringify(z.stats));
   assert.deepEqual(toResonanceZone(L, opts), z, 'same plan, same zone');
+  assert.equal(hash(JSON.stringify(z)), 'a7d8dddf7d47e45c');
   const box = (h) => [h.x - h.w / 2, h.baseY - 100, h.x + h.w / 2, h.baseY + 30];
   const meet = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
   z.houses.forEach((h, i) => {
