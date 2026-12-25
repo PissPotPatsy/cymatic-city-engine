@@ -97,13 +97,15 @@ class Heap {
 }
 class PointHash {
   constructor(cell) { this.cell = cell; this.map = new Map(); }
-  key(P) { const c = this.cell; return `${Math.floor(P[0] / c)},${Math.floor(P[1] / c)},${Math.floor(P[2] / c)}`; }
+  // a cell as one integer (17 bits an axis)
+  at(x, y, z) { return ((x + 65536) * 131072 + (y + 65536)) * 131072 + (z + 65536); }
+  key(P) { const c = this.cell; return this.at(Math.floor(P[0] / c), Math.floor(P[1] / c), Math.floor(P[2] / c)); }
   add(P, val) { const k = this.key(P); (this.map.get(k) ?? this.map.set(k, []).get(k)).push([P, val]); }
   // all values within r (r ≤ cell · rings)
   near(P, r, rings = 1) {
     const c = this.cell, x0 = Math.floor(P[0] / c), y0 = Math.floor(P[1] / c), z0 = Math.floor(P[2] / c), out = [];
     for (let x = x0 - rings; x <= x0 + rings; x++) for (let y = y0 - rings; y <= y0 + rings; y++) for (let z = z0 - rings; z <= z0 + rings; z++) {
-      const arr = this.map.get(`${x},${y},${z}`); if (!arr) continue;
+      const arr = this.map.get(this.at(x, y, z)); if (!arr) continue;
       for (const [Q, v] of arr) { const d = dist(P, Q); if (d <= r) out.push([v, d]); }
     }
     return out;

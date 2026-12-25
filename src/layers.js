@@ -188,6 +188,8 @@ export function planShapes(layout, graph, layers) {
   const G = graph, sphere = layout.meta.plate === 'sphere';
   const plan = (P) => (sphere ? P : [P[0], 0, P[2]]);
   const upAt = (P) => (sphere ? unit(P) : [0, 1, 0]);
+  const rights = new Map(); // each street's right, once
+  const rightOf = (ei) => { let r = rights.get(ei); if (!r) { const E = G.edges[ei], ea = plan(G.nodes[E.a].pos); rights.set(ei, r = unit(cross(sub(plan(G.nodes[E.b].pos), ea), upAt(ea)))); } return r; };
   return layers.map((L) => L.elements.map((el) => {
     if (L.kind === 'box') { // { pos, axis, length, width }: a box along `axis`
       const up = upAt(el.pos), f = unit(sub(el.axis, scale(up, dot(el.axis, up))));
@@ -198,11 +200,10 @@ export function planShapes(layout, graph, layers) {
       return { box: { C: plan(b.pos), f, r: unit(cross(f, up)), hf: b.w / 2, hr: b.d / 2 } }; // w along fwd, d along its right
     }
     if (L.kind === 'segment') return { P: plan(el.from), Q: plan(el.to), half: el.width / 2 };
-    const E = G.edges[el.edge], A = plan(G.nodes[el.a].pos), B = plan(G.nodes[el.b].pos);
+    const A = plan(G.nodes[el.a].pos), B = plan(G.nodes[el.b].pos);
     if (!el.offset) return { P: A, Q: B, half: el.width / 2 };
     // the slot is measured to the right of the edge's own a → b, whichever way the element runs
-    const ea = plan(G.nodes[E.a].pos), eb = plan(G.nodes[E.b].pos), right = unit(cross(sub(eb, ea), upAt(ea)));
-    const o = scale(right, el.offset);
+    const o = scale(rightOf(el.edge), el.offset);
     return { P: add3(A, o), Q: add3(B, o), half: el.width / 2 };
   }));
 }
@@ -217,28 +218,37 @@ export const bandGap = ([t1, b1], [t2, b2]) => Math.max(t2 - b1, t1 - b2);
 // ends (bands are linear between); at a junction, at the junction; elsewhere, at the closest approach.
 // A utility that meets a utility tunnel enters it there (the tunnel carries it): that is not visited.
 // grid cells as integers: plates span a few kilometres, so ±1024 cells of 60 m on each axis is ample
-const CELLS = 2048, HALF = 1024;
+const CELLS = 2048, HALF = 1024, OVERLAP_CELL = 60;
 const cellKey = (x, y, z) => ((x + HALF) * CELLS + (y + HALF)) * CELLS + (z + HALF);
 // `focus` (optional): only pairs that involve one of these layers are visited.
-export function overlaps(layout, graph, layers, visit, focus = null) {
+// `apart(li, ei, lj, ej)` (optional): true when the two are far enough apart in depth wherever they meet; such a pair is
+// visited without its places (`null`), which take most of the time to work out.
+export function overlaps(layout, graph, layers, visit, focus = null, apart = null) {
   const shapes = planShapes(layout, graph, layers);
-  const cell = 60, grid = new Map(), K = 4194304, sphere = layout.meta.plate === 'sphere';
-  const boundsOf = (s) => {
-    if (s.box) { const r = Math.sqrt(s.box.hf * s.box.hf + s.box.hr * s.box.hr); return [sub(s.box.C, [r, r, r]), add3(s.box.C, [r, r, r])]; }
-    // (on a sphere, by the chord's sag too: length² / 8r)
-    const h = s.half + (sphere ? dot(sub(s.Q, s.P), sub(s.Q, s.P)) / (8 * Math.sqrt(dot(s.P, s.P))) : 0);
-    return [[Math.min(s.P[0], s.Q[0]) - h, Math.min(s.P[1], s.Q[1]) - h, Math.min(s.P[2], s.Q[2]) - h], [Math.max(s.P[0], s.Q[0]) + h, Math.max(s.P[1], s.Q[1]) + h, Math.max(s.P[2], s.Q[2]) + h]];
+  const cell = OVERLAP_CELL, grid = new Map(), sphere = layout.meta.plate === 'sphere';
+  // every element has one number, layer after layer: its layer, its cells and its bounds are read by it
+  const first = [0]; for (const l of shapes) first.push(first[first.length - 1] + l.length);
+  const total = first[first.length - 1], layerAt = new Int32Array(total), cells = new Int32Array(6 * total), bounds = new Float64Array(6 * total);
+  shapes.forEach((l, li) => layerAt.fill(li, first[li], first[li] + l.length));
+  const setBounds = (s, g) => {
+    const o = 6 * g;
+    if (s.box) { const r = Math.sqrt(s.box.hf * s.box.hf + s.box.hr * s.box.hr); for (let k = 0; k < 3; k++) { bounds[o + k] = s.box.C[k] - r; bounds[o + 3 + k] = s.box.C[k] + r; } }
+    else {
+      // (on a sphere, by the chord's sag too: length² / 8r)
+      const h = s.half + (sphere ? dot(sub(s.Q, s.P), sub(s.Q, s.P)) / (8 * Math.sqrt(dot(s.P, s.P))) : 0);
+      for (let k = 0; k < 3; k++) { bounds[o + k] = Math.min(s.P[k], s.Q[k]) - h; bounds[o + 3 + k] = Math.max(s.P[k], s.Q[k]) + h; }
+    }
+    for (let k = 0; k < 6; k++) cells[o + k] = Math.floor(bounds[o + k] / cell);
   };
   // each element's cell range; a pair is visited once, in the first cell both cover (no set of pairs seen). With a
   // focus, the focus layers are indexed first and the rest only in the cells those already cover.
-  const range = new Map(), inFocus = (li) => !focus || focus.has(li);
+  const inFocus = (li) => !focus || focus.has(li);
   const order = [...layers.keys()].sort((a, b) => (inFocus(b) ? 1 : 0) - (inFocus(a) ? 1 : 0) || a - b);
   for (const li of order) shapes[li].forEach((s, ei) => {
-    const [lo, hi] = boundsOf(s), r = [Math.floor(lo[0] / cell), Math.floor(lo[1] / cell), Math.floor(lo[2] / cell), Math.floor(hi[0] / cell), Math.floor(hi[1] / cell), Math.floor(hi[2] / cell), lo, hi];
-    range.set(li * K + ei, r);
-    for (let x = r[0]; x <= r[3]; x++) for (let y = r[1]; y <= r[4]; y++) for (let z = r[2]; z <= r[5]; z++) {
+    const g = first[li] + ei, o = 6 * g; setBounds(s, g);
+    for (let x = cells[o]; x <= cells[o + 3]; x++) for (let y = cells[o + 1]; y <= cells[o + 4]; y++) for (let z = cells[o + 2]; z <= cells[o + 5]; z++) {
       const k = cellKey(x, y, z), list = grid.get(k);
-      if (list) list.push(li * K + ei); else if (inFocus(li)) grid.set(k, [li * K + ei]);
+      if (list) list.push(g); else if (inFocus(li)) grid.set(k, [g]);
     }
   });
   const junction = (n) => graph.nodes[n].deg >= LAYER_RULES.junctionDegree;
@@ -248,19 +258,18 @@ export function overlaps(layout, graph, layers, visit, focus = null) {
     || (a === 'deep' && b === 'shaft') || (a === 'shaft' && b === 'deep') // a shaft opens into its deep road
     || (a === 'sewer' && b === 'lift' && intoWell(A, B)) || (a === 'lift' && b === 'sewer' && intoWell(B, A)) // a sewer that starts or ends at a lift station enters its well
     || (a === 'utilidor' && b === 'lift' && !!B.chamber && touches(A, B)) || (a === 'lift' && b === 'utilidor' && !!A.chamber && touches(B, A)); // a pump chamber opens off its own tunnels
+  const focused = layers.map((_, li) => inFocus(li));
   for (const k of [...grid.keys()].sort((a, b) => a - b)) { // order never depends on insertion
     const list = grid.get(k), cz = (k % CELLS) - HALF, cy = (Math.floor(k / CELLS) % CELLS) - HALF, cx = Math.floor(k / (CELLS * CELLS)) - HALF;
     for (let x = 0; x < list.length; x++) for (let y = x + 1; y < list.length; y++) {
-      const i = Math.min(list[x], list[y]), j = Math.max(list[x], list[y]);
-      const li = Math.floor(i / K), lj = Math.floor(j / K);
+      const p = list[x], q = list[y], i = p < q ? p : q, j = p < q ? q : p, li = layerAt[i], lj = layerAt[j];
       if (li === lj) continue; // a network meets itself at its own joints
-      if (!inFocus(li) && !inFocus(lj)) continue;
-      const ra = range.get(i), rb = range.get(j);
-      if (cx !== Math.max(ra[0], rb[0]) || cy !== Math.max(ra[1], rb[1]) || cz !== Math.max(ra[2], rb[2])) continue; // not their first shared cell
-      const [la, ha] = [ra[6], ra[7]], [lb, hb] = [rb[6], rb[7]];
-      if (la[0] > hb[0] || lb[0] > ha[0] || la[1] > hb[1] || lb[1] > ha[1] || la[2] > hb[2] || lb[2] > ha[2]) continue; // bounds apart
+      if (!focused[li] && !focused[lj]) continue;
+      const a = 6 * i, b = 6 * j;
+      if (bounds[a] > bounds[b + 3] || bounds[b] > bounds[a + 3] || bounds[a + 1] > bounds[b + 4] || bounds[b + 1] > bounds[a + 4] || bounds[a + 2] > bounds[b + 5] || bounds[b + 2] > bounds[a + 5]) continue; // bounds apart
+      if (cx !== Math.max(cells[a], cells[b]) || cy !== Math.max(cells[a + 1], cells[b + 1]) || cz !== Math.max(cells[a + 2], cells[b + 2])) continue; // not their first shared cell
       const LA = layers[li], LB = layers[lj];
-      const ei = i - li * K, ej = j - lj * K, A = LA.elements[ei], B = LB.elements[ej], sA = shapes[li][ei], sB = shapes[lj][ej];
+      const ei = i - first[li], ej = j - first[lj], A = LA.elements[ei], B = LB.elements[ej], sA = shapes[li][ei], sB = shapes[lj][ej];
       if (enters(LA.name, LB.name, A, B)) continue;
       if (sA.box && sB.box) {
         if (LA.kind === 'footprint' && LB.kind === 'footprint') continue;
@@ -274,12 +283,14 @@ export function overlaps(layout, graph, layers, visit, focus = null) {
         const [fA, fB] = sphere ? flatPair(sA, sB) : [sA, sB];
         const [d, s, t] = segSeg(fA.P, fA.Q, fB.P, fB.Q);
         if (d >= sA.half + sB.half - 1e-9) continue;
+        if (apart?.(li, ei, lj, ej)) { visit(li, ei, lj, ej, null, null); continue; }
         if (streets && A.edge === B.edge) { const same = A.a === B.a; visit(li, ei, lj, ej, [[0, same ? 0 : 1], [1, same ? 1 : 0]], { edge: A.edge }); }
         else visit(li, ei, lj, ej, [...overlapSpan(fA, fB, s), ...overlapSpan(fB, fA, t).map(([v, u]) => [u, v])], { at: add3(sA.P, scale(sub(sA.Q, sA.P), s)).map((v) => Math.round(v * 100) / 100) });
       } else {
         const boxFirst = !!sA.box, S = boxFirst ? sB : sA, Bx = boxFirst ? sA : sB;
         const [d, u] = segBox(S.P, S.Q, Bx.box);
         if (d >= S.half - 1e-9) continue;
+        if (apart?.(li, ei, lj, ej)) { visit(li, ei, lj, ej, null, null); continue; }
         // the box is level and the segment's band linear along it: compare at both ends of the stretch under the box
         const reachOf = (x) => segBox(pointOn(S, x), pointOn(S, x), Bx.box)[0];
         const edgeOf = (out, inn) => { for (let k = 0; k < 40; k++) { const m = (out + inn) / 2; if (reachOf(m) < S.half) inn = m; else out = m; } return inn; };
@@ -376,7 +387,11 @@ export function leastGap(A, B, at) {
 export function layerClearance(layout, graph, layers, { keep = 50, focus = null, index = false } = {}) {
   const byPair = {}, found = [];
   let pairs = 0;
+  // an element's highest and lowest points: where even those keep the clearance, so does every place between
+  const span = layers.map((L) => { const m = new Float64Array(2 * L.elements.length); L.elements.forEach((el, i) => { m[2 * i] = Array.isArray(el.top) ? Math.min(...el.top) : el.top; m[2 * i + 1] = Array.isArray(el.bottom) ? Math.max(...el.bottom) : el.bottom; }); return m; });
+  const apart = (li, ei, lj, ej) => { const a = span[li], b = span[lj], need = Math.max(layers[li].clearance, layers[lj].clearance); return Math.max(b[2 * ej] - a[2 * ei + 1], a[2 * ei] - b[2 * ej + 1]) >= need; };
   overlaps(layout, graph, layers, (li, ei, lj, ej, at, where) => {
+    if (!at) { pairs++; return; }
     const LA = layers[li], LB = layers[lj], need = Math.max(LA.clearance, LB.clearance);
     const gap = leastGap(LA.elements[ei], LB.elements[ej], at);
     pairs++;
@@ -385,7 +400,7 @@ export function layerClearance(layout, graph, layers, { keep = 50, focus = null,
     const rec = byPair[pk] ?? (byPair[pk] = { conflicts: 0, worstGap: Infinity, need });
     rec.conflicts++; rec.worstGap = Math.min(rec.worstGap, gap);
     found.push({ layers: [LA.name, LB.name], ...(index ? { pair: [li, lj] } : null), elements: [ei, ej], gap: Math.round(gap * 1000) / 1000, need, ...where });
-  }, focus);
+  }, focus, apart);
   found.sort((a, b) => (a.gap - a.need) - (b.gap - b.need) || (a.layers.join() < b.layers.join() ? -1 : a.layers.join() > b.layers.join() ? 1 : 0) || a.elements[0] - b.elements[0] || a.elements[1] - b.elements[1]);
   return {
     layers: layers.map((L) => ({ name: L.name, kind: L.kind, clearance: L.clearance, elements: L.elements.length })),
