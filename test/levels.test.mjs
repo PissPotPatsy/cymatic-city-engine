@@ -47,6 +47,9 @@ test('the bands are the extremes of the elements, by the layer registry that the
       compared++;
     }
     assert.ok(compared >= 5);
+    // an entrance reaches the lowest floor of the galleries it opens into (the registry has no entrances)
+    const cat = c.infra.underworld?.catacombs;
+    if (cat) { let low = 0; for (const e of cat.entrances) for (const g of cat.galleries) if (g.a === e.node || g.b === e.node) low = Math.max(low, g.floor); assert.ok(Math.abs(got.entrances.bottom + low) < 0.011, `entrances down to ${got.entrances.bottom}, floors to ${low}`); }
     const hs = c.layout.buildings.map((b) => b.h), tall = Object.values(got).reduce((m, x) => Math.max(m, x.top), 0);
     assert.ok(tall >= hs.reduce((m, x) => Math.max(m, x), 0) - 0.011);
   }
