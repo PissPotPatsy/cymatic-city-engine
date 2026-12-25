@@ -119,6 +119,9 @@ test('the rule at its margins: the larger clearance, a band passing through anot
   const x = layerClearance(L, G, [sewer([el(E, e.a, e.b, 0, 0.5, [1, 5], [1.3, 5.3])]), water([el(E, e.a, e.b, 0, 0.5, [3, 3], [3.2, 3.2])])]);
   assert.equal(x.conflictCount, 1, 'a band passing through another between the compared points');
   assert.ok(x.worst.gap < 0, JSON.stringify(x.worst));
+  // two pipes falling the same way along one street, one written from a to b and one from b to a: 0.6 m apart all along
+  const down = layerClearance(L, G, [sewer([el(E, e.a, e.b, 0, 0.5, [2, 4], [2.4, 4.4])]), water([el(E, e.b, e.a, 0, 0.5, [5, 3], [5.4, 3.4])])]);
+  assert.equal(down.conflictCount, 0, `each end is compared with the same end: ${JSON.stringify(down.worst)}`);
   // round a bend (a node of two streets), a gallery on one street meets the sewer of the next where their strips
   // overlap; neither is on the other's street, and the rule still compares them
   const n = G.nodes.findIndex((v, i) => v.deg === 2 && G.edges.filter((q) => q.a === i || q.b === i).length === 2);
