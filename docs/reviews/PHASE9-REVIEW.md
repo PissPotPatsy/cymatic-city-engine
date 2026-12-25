@@ -10,6 +10,13 @@ Two profiles stopped the build with an error; both are fixed. The rest of the ph
 there was no NaN, no invalid glTF and no non-determinism, Node and Chromium agree on two cities with nearly every
 extension on, and no threshold was found loosened to pass a city.
 
+## Afterwards
+
+B1: the growth pins are re-recorded, with the reason, in `test/time.test.mjs`. B2: on a quiet machine the build took about 4.5 s
+against 2.5 s; the overlap search was rewritten with the same bytes and it takes about 2.8 s (3.0 s against 2.9 s from a cold
+start). F9: the CHANGELOG and the spec say it. F7, F8 and N4 are open (ROADMAP.md, `memory/HANDOVER-2026-12-25.md`). The full suite
+after that: 403 passed, 1 failed (the 3 s limit, with two suites sharing two cores; it passes alone).
+
 ## Findings
 
 | # | Severity | Finding | State |
