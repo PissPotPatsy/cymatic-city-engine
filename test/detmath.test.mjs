@@ -74,9 +74,12 @@ test('no stage calls the platform’s inexact functions: src/ uses DM for sin, c
       assert.ok(!inexact.test(line), `${name}:${i + 1} calls ${line.match(inexact)?.[0]}; use DM from detmath.js`);
       assert.ok(!/\*\*/.test(line.replace(/'[^']*'|"[^"]*"|`[^`]*`/g, '')), `${name}:${i + 1} uses the ** operator; write the product or DM.pow`);
     });
-    // the stages build.mjs inlines into the page import DM on one line (it strips single-line imports); adapters are
-    // not inlined
-    if (!name.includes('/')) assert.match(text, /^import \{[^}]*\bDM\b[^}]*\} from '\.\/detmath\.js';$/m, `${name} imports DM on one line (build.mjs strips single-line imports)`);
+    // the stages build.mjs inlines into the page: it strips single-line imports, so every import is on one line, and a
+    // stage that uses DM imports it (src/levels.js only compares and rounds); adapters are not inlined
+    if (!name.includes('/')) {
+      assert.ok(!/^import [^;]*\n/m.test(text), `${name}: every import on one line (build.mjs strips single-line imports)`);
+      if (/\bDM\./.test(code.join('\n'))) assert.match(text, /^import \{[^}]*\bDM\b[^}]*\} from '\.\/detmath\.js';$/m, `${name} imports DM`);
+    }
   }
   // the module itself is built from exact operations only
   const own = readFileSync(dir + 'detmath.js', 'utf8').split('\n').map((line) => line.replace(/\/\/.*$/, '')).join('\n');

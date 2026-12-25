@@ -39,12 +39,17 @@ const combinedAll2 = combinedAll + '\n' +
   `const { ${PEOPLE_EXPORTS.join(', ')} } = (() => {\n` +
   ppl.replace(/^import .*$/gm, '').replace(/^export /gm, '') +
   `\nreturn { ${PEOPLE_EXPORTS.join(', ')} };\n})();\n`;
+// the levels of a city (Phase 9l), read by the query layer and by the page's Levels menu
+const lvl = readFileSync(new URL('./src/levels.js', import.meta.url), 'utf8');
+const LEVELS_EXPORTS = ['LEVELS', 'cityLevels', 'layersAt', 'heightLayer', 'HEIGHT_CLASSES'];
+if (/<\/script/i.test(lvl)) throw new Error('sources must not contain a closing script tag');
 const qry = readFileSync(new URL('./src/query.js', import.meta.url), 'utf8');
 const QUERY_EXPORTS = ['cityOf', 'query', 'ask', 'suggest', 'search', 'metricsOf', 'satisfies', 'agentTools', 'METRICS', 'COLLECTIONS', 'QUERY_OPS', 'ASK_EXAMPLES'];
 // the page has its own ask() (the worker messenger), so the English front end is askCity there
 const QUERY_BINDINGS = QUERY_EXPORTS.map((n) => (n === 'ask' ? 'ask: askCity' : n));
 if (/<\/script/i.test(qry)) throw new Error('sources must not contain a closing script tag');
 const combinedAll3 = combinedAll2 + '\n' +
+  `const { ${LEVELS_EXPORTS.join(', ')} } = (() => {\n${lvl.replace(/^import .*$/gm, '').replace(/^export /gm, '')}\nreturn { ${LEVELS_EXPORTS.join(', ')} };\n})();\n` +
   `const { ${QUERY_BINDINGS.join(', ')} } = (() => {\nconst failImpact = impact, runPeople = people;\n` +
   qry.replace(/^import .*$/gm, '').replace(/^export \{.*\};?$/gm, '').replace(/^export /gm, '') +
   `\nreturn { ${QUERY_EXPORTS.join(', ')} };\n})();\n`;

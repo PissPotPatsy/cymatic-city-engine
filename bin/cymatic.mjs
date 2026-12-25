@@ -8,6 +8,7 @@
 //   cymatic summary  -f 432                         headline stats + checks that did not pass (the default command)
 //   cymatic summary  profile.json --infra --people  add network and commute summaries
 //   cymatic checks   '{"frequency":432,"plate":"square"}'
+//   cymatic levels   -f 432 [--depth 20]            every level and layer, or what lies at a depth
 //   cymatic metrics  -f 432 population metroShare meanCommuteMin
 //   cymatic query    -f 432 --q '{"from":"districts","orderBy":[{"field":"residents","dir":"desc"}],"limit":3}'
 //   cymatic ask      -f 432 "which districts lose water if tower 1 fails"
@@ -25,9 +26,10 @@ import { generateCity, fieldPreview, toJSON, toOBJ, ENGINE_VERSION } from '../sr
 import { cityAt } from '../src/simulation.js';
 import { toGLB, toGLTF, toGeoJSON, toCityJSON } from '../src/export.js';
 import { cityOf, query, ask, metricsOf, agentTools, METRICS } from '../src/query.js';
+import { cityLevels, layersAt } from '../src/levels.js';
 import { toOctaveGrid, octaveGridFile, toOctaveMod, OCTAVE_GRID_PRESETS } from '../src/adapters/octave.js';
 
-const COMMANDS = ['summary', 'checks', 'metrics', 'query', 'ask', 'generate', 'export', 'tools', 'help'];
+const COMMANDS = ['summary', 'checks', 'levels', 'metrics', 'query', 'ask', 'generate', 'export', 'tools', 'help'];
 // file formats by extension, longest first (so city.city.json is CityJSON, not plain JSON)
 const FORMATS = [['.octave-mod.json', 'octave-mod'], ['.octave-grid.js', 'octave-grid'], ['.city.json', 'cityjson'], ['.geojson', 'geojson'], ['.gltf', 'gltf'], ['.glb', 'glb'], ['.obj', 'obj'], ['.json', 'json']];
 export const formatOf = (file) => FORMATS.find(([ext]) => file.toLowerCase().endsWith(ext))?.[1] ?? null;
@@ -52,6 +54,7 @@ export function parseArgs(argv, readStdin = () => readFileSync(0, 'utf8')) {
       case '--material': shorthand.material = val(); break;
       case '--terrain': shorthand.terrain = val(); break;
       case '--fantasy': shorthand.enforce = false; break;
+      case '--depth': out.flags.depth = num(val(), 'depth'); break;
       case '--year': out.flags.year = num(val(), 'year'); break;
       case '--horizon': out.flags.horizon = num(val(), 'horizon'); break;
       case '--format': out.flags.format = val().toLowerCase(); break;
@@ -148,6 +151,8 @@ const HELP = `cymatic <command> [profile] [options]   (Cymatic City Engine ${ENG
 commands
   summary   headline stats and checks that did not pass (default)   --infra --people --all
   checks    every check with its value and basis   --infra adds the networks' checks
+  levels    every level and layer from the skyline to the deeps, with its band of heights and its count
+            --depth D: what lies D metres under the street
   metrics   named metrics: ${Object.keys(METRICS).join(', ')}
   query     structured query: --q '<json>'   (see src/query.js FIELDS)
   ask       plain-English question (template parser)
@@ -228,6 +233,13 @@ export function run(argv, io = {}) {
     case 'checks': {
       const rows = [...city.layout.checks, ...(withInfra ? city.infra.checks ?? [] : [])].map(({ id, label, value, status, basis }) => ({ id, status, value, label, basis }));
       print(rows, rows.map((c) => `${c.status.padEnd(4)} ${c.id} = ${c.value}  (${c.basis})`).join('\n'));
+      break;
+    }
+    case 'levels': {
+      const lv = cityLevels(city.layout, city.infra), d = a.flags.depth;
+      if (d !== undefined) { const hit = layersAt(lv, d); print(hit, hit.length ? hit.map((x) => `${x.label} (${x.level})`).join('\n') : `nothing at ${d} m`); break; }
+      const m = (x) => `${x > 0 ? '+' : ''}${fmt(x)}`;
+      print(lv, lv.map((l) => `${l.label}  ${m(l.top)} to ${m(l.bottom)} m\n${l.layers.map((x) => `  ${x.label.padEnd(22)} ${String(x.count).padStart(7)}  ${m(x.top)} to ${m(x.bottom)} m`).join('\n')}`).join('\n'));
       break;
     }
     case 'query': {

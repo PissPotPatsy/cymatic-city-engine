@@ -14,6 +14,7 @@ import { buildInfrastructure, TRANSIT, POWER, dijkstra } from './infrastructure.
 import { impact as failImpact, buildCity } from './simulation.js';
 import { people as runPeople } from './people.js';
 import { galleryDistances, farthestPoint } from './underworld.js';
+import { cityLevels, layersAt } from './levels.js';
 import { DM } from './detmath.js';
 
 const dist = (a, b) => DM.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -77,6 +78,7 @@ const FIELDS = {
     substations: { doc: 'substations it feeds', needs: 'infra' }, lines: { doc: 'ley lines that end at it', needs: 'infra' },
   },
   leyLines: { index: 'ley line index (0-based)', a: 'nexus at one end', b: 'nexus at the other end', length: 'length (m)', capacityMW: 'capacity (MW)', loadMW: 'power it carries (MW)', loading: 'load / capacity' },
+  levels: { index: 'row, sky first', level: 'level id (sky … deeps)', levelName: 'level', layer: 'layer id', name: 'layer', count: 'pieces', top: 'highest point (m above the ground; negative is below)', bottom: 'lowest point (m above the ground)' },
   deepRoads: { index: 'deep road index (0-based)', length: 'length (m)', piece: 'connected piece of the deeps', depth: 'depth of its crown (m)', x: 'east of its middle (m)', z: 'south of its middle (m)' },
   galleries: { index: 'catacomb gallery index (0-based)', edge: 'street edge it runs under', length: 'length (m)', crown: 'depth of its crown (m)', floor: 'depth of its floor (m)', toEntrance: 'farthest point from an entrance, along galleries (m)', x: 'east of its middle (m)', z: 'south of its middle (m)' },
 };
@@ -146,6 +148,7 @@ function rowsOf(city, coll, needs, failed) {
     });
   }
   const I = city.infra;
+  if (coll === 'levels') return cityLevels(L, I).flatMap((l) => l.layers.map((x) => ({ level: l.id, levelName: l.label, layer: x.id, name: x.label, count: x.count, top: x.top, bottom: x.bottom }))).map((r, i) => ({ index: i, ...r }));
   if (coll === 'deepRoads') {
     const dp = I.underworld?.deeps;
     if (!dp || dp.reason) return [];
@@ -396,6 +399,17 @@ export function ask(cityLike, text) {
     const r = query(city, q), l = r.rows[0];
     if (!l) return { understood: q, rows: [], answer: 'This city has no ley lines.' };
     return { understood: q, rows: r.rows, answer: `Ley line ${l.index + 1} (nexus ${l.a + 1} to ${l.b + 1}): ${l.loadMW.toFixed(1)} MW of its ${l.capacityMW.toFixed(1)} MW, ${(100 * l.loading).toFixed(0)} % of capacity, over ${fmtN(l.length)} m.` };
+  }
+  // the levels, and what lies at a depth
+  if (/^(?:what|which) levels (?:does (?:the|this) city have|are there)$|^how many levels (?:does (?:the|this) city have|are there)$/.test(t)) {
+    const q = { from: 'levels', limit: 100 }, r = query(city, q), lv = cityLevels(city.layout, city.infra);
+    const at = (x) => (x > 0 ? `${x.toFixed(0)} m up` : x < 0 ? `${(-x).toFixed(1)} m down` : 'the ground');
+    return { understood: q, rows: r.rows, answer: `${lv.length} levels, ${r.rows.length} layers. ${lv.map((l) => `${l.label}: ${at(l.top)} to ${at(l.bottom)}`).join('; ')}.` };
+  }
+  if ((m = t.match(/^(?:what|which layers?) (?:is|are|lies|lie) (\d+(?:\.\d+)?) ?(?:m|metres?|meters?) (?:under|below|beneath|down)(?: (?:the )?(?:street|streets|ground|surface|city))?$/))) {
+    const q = { from: 'levels', where: [{ field: 'top', op: '>=', value: -m[1] }, { field: 'bottom', op: '<=', value: -m[1] }], limit: 100 };
+    const r = query(city, q), hit = layersAt(cityLevels(city.layout, city.infra), +m[1]);
+    return { understood: q, rows: r.rows, answer: hit.length ? `${m[1]} m down, somewhere under this city: ${hit.map((x) => x.label.toLowerCase()).join(', ')}.` : `${m[1]} m down there is nothing but ground.` };
   }
   if (/^how (?:deep|long|big|extensive) (?:are|is) the deeps?$|^how (?:deep|long) (?:are|is) the deep roads?$|^how many deep roads(?: are there)?$|^how many shafts(?: are there)?$/.test(t)) {
     const q = { from: 'deepRoads', aggregate: { roads: 'count', metres: 'sum:length' } };
