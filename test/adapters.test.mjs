@@ -126,6 +126,26 @@ test('mod settings are refused when the game would refuse them', () => {
   assert.throws(() => toOctaveMod(cityOf({ frequency: 432, preset: 'town' }), { id: 'no_under' }), /No dungeon/);
 });
 
+test('what the game would refuse is refused here, by name; every dungeon keeps its own name (Phase 8 review)', () => {
+  const c = cityOf({ frequency: 300, preset: 'town', magic: UNDER }), mod = (o) => toOctaveMod(c, { id: 'a_town', ...o }).mod;
+  assert.throws(() => mod({ catacombs: -1, deeps: 4 }), /whole numbers/); // was a mod of 4 maps
+  assert.throws(() => mod({ catacombs: 1.5 }), /whole numbers/);
+  assert.throws(() => mod({ catacombs: 0, deeps: 0 }), /at least one/);
+  assert.throws(() => mod({ version: '1' }), /version/);
+  for (const cityName of ['', '<>', 'javascript: x']) assert.throws(() => mod({ cityName }), /cannot show this city name/);
+  assert.throws(() => mod({ name: '<>' }), /cannot show this mod name/);
+  // a long name gives way to the stair's number (they were three dungeons of one name), no character is cut in two,
+  // and marks that turn the text round are left out
+  const long = mod({ cityName: 'The Drowned Conservatory of Saint Cecilia' }).maps.map((m) => m.name);
+  assert.equal(new Set(long).size, 3, long.join(' | '));
+  assert.ok(long.every((n) => n.length <= 40 && /(stair|shaft) \d+$/.test(n)), long.join(' | '));
+  assert.ok(mod({ cityName: `x${'\u{1F3F0}'.repeat(30)}` }).maps.every((m) => !/[\ud800-\udbff](?![\udc00-\udfff])/.test(m.name)));
+  assert.ok(!/\u202e/.test(JSON.stringify(mod({ cityName: 'Port\u202e Cantabile' }))));
+  // a chord is not one note, and a city whose deeps were refused says why
+  assert.match(toOctaveMod(cityOf({ chord: [300, 375], preset: 'town', magic: UNDER }), { id: 'a_chord' }).mod.description, /its chord \(300 \+ 375 Hz\)/);
+  assert.throws(() => toOctaveMod(cityOf({ frequency: 60, preset: 'town', magic: { underworld: { deeps: true } } }), { id: 'no_deeps' }), /No dungeon: no deeps, as 30 Hz/);
+});
+
 test('Resonance: Oakhaven\'s master plan keeps off what the zone keeps, and nothing overlaps', async () => {
   const { toResonanceZone } = await import('../src/adapters/resonance.js');
   const L = generateCity({ frequency: 174, fundamentalHz: 48, seed: 1, preset: 'city' });

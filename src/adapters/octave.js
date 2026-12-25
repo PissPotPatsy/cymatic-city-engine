@@ -282,7 +282,14 @@ function bfs(open, si, sj) {
   return dist;
 }
 
-const safeText = (s, n) => String(s).replace(/[<>&`\\\u0000-\u001f\u007f-\u009f]/g, '').replace(/\s+/g, ' ').trim().slice(0, n);
+// Text the game takes (js/mods.js BAD_TEXT): no markup, control or direction characters, cut to n without splitting a
+// character in two.
+const safeText = (s, n) => String(s).replace(/[<>&`\\\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/\s+/g, ' ').trim().slice(0, n).replace(/[\ud800-\udbff]$/, '').trim();
+function named(s, n, what) {
+  const t = safeText(s, n);
+  if (!t || /\b(?:javascript|vbscript)\s*:/i.test(t)) throw new Error(`The game cannot show this ${what}: ${JSON.stringify(s)}`);
+  return t;
+}
 
 /*
  * One dungeon around a stair: the catacombs (or the deeps) in an 80 m square centred on it.
@@ -354,9 +361,11 @@ export function octaveDungeon(infra, { kind = 'catacombs', at, others = [], id, 
  */
 export function toOctaveMod(city, opts = {}) {
   const infra = city.infra, u = infra.underworld ?? {};
-  const id = opts.id, cityName = opts.cityName ?? 'the city';
+  const id = opts.id, cityName = named(opts.cityName ?? 'the city', 40, 'city name'), version = opts.version ?? '1.0.0';
   if (!/^[a-z][a-z0-9_]{2,23}$/.test(id ?? '')) throw new Error('A mod id is 3-24 characters: a-z, 0-9, _, starting with a letter');
+  if (!/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(version)) throw new Error('A mod version looks like 1.0.0');
   const want = { catacombs: opts.catacombs ?? 2, deeps: opts.deeps ?? 1 };
+  if (!Object.values(want).every((n) => Number.isInteger(n) && n >= 0) || want.catacombs + want.deeps < 1) throw new Error('catacombs and deeps are counts of dungeons: whole numbers of 0 or more, at least one between them');
   if (want.catacombs + want.deeps > 3) throw new Error('The game takes at most 3 maps in a mod');
   const maps = [], stats = [], chosen = [];
   for (const kind of ['catacombs', 'deeps']) {
@@ -372,16 +381,21 @@ export function toOctaveMod(city, opts = {}) {
       if (k >= want[kind]) break;
       if (chosen.some((q) => Math.abs(q[0] - t.p[0]) < MAP_N * CELL && Math.abs(q[2] - t.p[2]) < MAP_N * CELL)) continue;
       k++; chosen.push(t.p);
-      const label = kind === 'catacombs' ? `${cityName}: catacomb stair ${t.n + 1}` : `${cityName}: the deeps, shaft ${t.n + 1}`;
+      // the stair's number is what tells two dungeons apart: a long city name gives way to it
+      const stair = kind === 'catacombs' ? `: catacomb stair ${t.n + 1}` : `: the deeps, shaft ${t.n + 1}`, label = named(safeText(cityName, 40 - stair.length) + stair, 40, 'dungeon name');
       const r = octaveDungeon(infra, { kind, at: t.p, others: stairs.filter((_, m) => m !== t.n), id: `${kind === 'catacombs' ? 'c' : 'd'}${t.n + 1}`, name: label });
       maps.push(r.map); stats.push({ kind, stair: t.n, ...r.stats });
     }
   }
-  if (!maps.length) throw new Error('No dungeon: the city has no catacombs or deeps (turn on magic.underworld)');
+  if (!maps.length) {
+    const any = u.catacombs?.entrances.length || u.deeps?.shafts.length;
+    throw new Error(`No dungeon: ${any ? 'no stair of the kinds asked for opens on enough passage to walk' : u.deeps?.reason ? `no deeps, as ${u.deeps.reason}` : 'the city has no catacombs or deeps (turn on magic.underworld)'}`);
+  }
+  const chord = city.layout.meta.chord, note = chord?.length > 1 ? `its chord (${chord.map((v) => v.hz).join(' + ')} Hz)` : `its note (${city.layout.meta.frequency} Hz)`;
   const mod = {
-    schemaVersion: 1, id, version: opts.version ?? '1.0.0',
-    name: safeText(opts.name ?? `Under ${cityName}`, 40), author: 'Cymatic City Engine',
-    description: safeText(`The catacombs and deeps under ${cityName}, laid out by its note (${city.layout.meta.frequency} Hz). Engine ${city.layout.meta.engine}.`, 200),
+    schemaVersion: 1, id, version,
+    name: named(opts.name ?? `Under ${cityName}`, 40, 'mod name'), author: 'Cymatic City Engine',
+    description: safeText(`The catacombs and deeps under ${cityName}, laid out by ${note}. Engine ${city.layout.meta.engine}.`, 200),
     maps,
   };
   return { mod, stats };
