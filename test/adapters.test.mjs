@@ -162,6 +162,11 @@ test('a grid\'s key says what each class becomes, and a window or size that mean
   assert.equal(octaveGridFile(g, { name: 'A', note: 'one\nalert(1)' }).split('\n')[0].endsWith('one alert(1)'), true, 'a note stays a comment');
 });
 
+test('the rock outside a square plate is outside its square, not a circle in it (Phase 8 review)', () => {
+  const g = toOctaveGrid(generateCity({ frequency: 300, plate: 'square', preset: 'town' }), { window: [-1.2, 1.2, -1.2, 1.2], w: 48, h: 48, key: 'abcdef' });
+  g.rows.forEach((r, j) => [...r].forEach((ch, i) => { const x = Math.abs((i + 0.5) / 48 * 2.4 - 1.2), y = Math.abs((j + 0.5) / 48 * 2.4 - 1.2); assert.equal(ch === 'f', Math.max(x, y) > 1, `cell ${i}, ${j}`); }));
+});
+
 test('a city on a sphere is refused: its two halves would be laid over each other (Phase 8 review)', async () => {
   const { toResonanceZone } = await import('../src/adapters/resonance.js');
   const c = cityOf({ frequency: 432, plate: 'sphere', preset: 'town', magic: UNDER });
