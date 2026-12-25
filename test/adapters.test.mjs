@@ -1,6 +1,7 @@
 // Phase 8: the adapters for Echoes of the Shattered Octave (src/adapters/octave.js).
 // Set OCTAVE_REPO to a checkout of PissPotPatsy/echoes-of-the-shattered-octave to run the game's own mod validator too.
 import { test } from 'node:test';
+import { ENGINE_VERSION } from '../src/cymatic-engine.js';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -75,7 +76,7 @@ test('the catacombs and deeps under Sol-Luminary as a mod the game accepts', () 
   mod.maps.forEach(checkMap);
   assert.equal(new Set(mod.maps.map((m) => m.id)).size, 3);
   assert.ok(stats.every((s) => s.open >= 100), 'each dungeon has passages to walk');
-  assert.equal(hash(JSON.stringify(mod)), '2a2adc0a6373aa12');
+  assert.equal(hash(JSON.stringify(mod).replace(`Engine ${ENGINE_VERSION}`, 'Engine 1.7.9')), '2a2adc0a6373aa12'); // the text names the engine's version; recorded with 1.7.9's
   const repo = process.env.OCTAVE_REPO;
   if (repo && existsSync(join(repo, 'js', 'mods.js'))) {
     const MODS = createRequire(import.meta.url)(join(repo, 'js', 'mods.js'));

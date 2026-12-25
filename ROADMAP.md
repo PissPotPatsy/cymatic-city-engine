@@ -14,8 +14,8 @@ Each phase lists what ships, what proves it, and the seam it opens for other eng
 | 5 | Query layer and the inverse problem | ✅ 1.5.0 |
 | 6 | Export and headless CLI | ✅ 1.6.0 (a Godot import still to run) |
 | 7 | Fantasy as mechanics | 🔨 7a wards 1.7.0 · 7b ley 1.7.1 · 7e queries for wards and ley 1.7.3 · 7c layers and catacombs 1.7.4 · 7d deeps 1.7.6 · 7e exports 1.7.7 and page 1.7.8 · independent review failed on one finding, fixed in 1.7.9 |
-| 8 | Master-engine integration | ⏳ (seams kept open throughout) |
-| 9 | Optional extensions: terrain, traffic, chords, queries | ⏳ (each off by default) |
+| 8 | Master-engine integration | 🔨 the Octave games' adapters shipped with 1.7.9, reviewed and fixed in 1.8.0 · 8d the Forge waits for its repository |
+| 9 | Optional extensions: terrain, traffic, chords, queries, levels | ✅ 1.8.0 (each off by default) |
 
 ---
 
@@ -117,6 +117,10 @@ What an adapter adds on top is the target's own vocabulary, in both directions: 
 
 The gaps each phase recorded, built as additions you turn on. **Rule for every item: off by default, one profile key (and a page toggle and CLI flag) turns it on, and with it off every existing profile gives the same bytes as before** (the golden hashes and `test/page.test.mjs` prove it). Each is its own stage with a spec and an independent review, built only when asked for.
 
+**Shipped in 1.8.0**, all of it, with 9l Levels. As built: `docs/PHASE9-SPEC.md`.
+
+**Left over.** Local streets still cross lakes that nothing stands on (about 138 km of bridges in the default relief city). Parking and signal delay fail in some cities with those stages on. Catacomb entrances are not in the layer registry: 33 of the default city's 42 stand where a sewer passes. Gallery depths under a lift station are rounded, not rounded up (5 mm). Streets folded into zigzags can leave a lift station no clear place (a low-gravity town at 299 Hz). The standards cited in the river, wall and traffic code need checking against the documents.
+
 | Stage | Turned on by | What it adds | Proof |
 |---|---|---|---|
 | 9a Rivers | `terrain.rivers: true` | Water that drains: flow accumulation on the ground, rivers from the basins to the plate's rim, bridges where streets cross them, sewers kept clear | Every river cell flows downhill to the rim; every crossing is a bridge; off = same bytes |
@@ -129,4 +133,5 @@ The gaps each phase recorded, built as additions you turn on. **Rule for every i
 | 9h Shell and interior | `shellChord` (megastructures) | The outer shell follows one chord, the interior another | Shell and interior networks connect; off = same bytes |
 | 9i Looser English | `ask(…, { paraphrase: true })` | Synonyms and word order around the same templates (still no language model; it shows the query it understood) | A paraphrase suite maps to the same queries; unknown questions still refused |
 | 9j Chord search and joins | `search({ vary: { chord: true } })`, `or` and joins in `query` | The inverse search over chords; queries that combine collections | Every result regenerated and re-checked, as for single frequencies |
+| 9l Levels | the page's Levels menu, `cityLevels()` | Every level from the skyline to the deeps with its layers, counts and heights; one alone, any mix, or all at once pulled apart | Bands equal the extremes of the pieces; every piece in one layer; looking changes no byte |
 | 9k Long horizons ✅ 1.7.5 (no key needed: horizons up to 100 years keep their bytes) | `growth.pace: 'scaled'` | Growth paced so a 500- or 1000-year horizon fills the plan as a 100-year one does (today year 500 of 1000 is a single building) | Built share at half the horizon within 10 % of the 100-year figure; 100-year profiles keep their bytes |

@@ -1,6 +1,51 @@
 # Changelog
 
-## Unreleased — Phase 8: the Octave games (2026-12-04)
+## 1.8.0 — Phase 9: ten optional stages, a Levels menu, and two reviews (2026-12-25)
+
+Everything new is off by default: without its keys a profile gives its 1.7.9 city, byte for byte, but for the fixes listed
+under *Moved* (`test/baseline-179.test.mjs` pins ten cities).
+
+### New
+- **Levels** (9l): `src/levels.js` (`LEVELS`, `cityLevels`, `layersAt`), the page's Levels menu and its pulled-apart stack
+  (every level at once, labelled), `cymatic levels [--depth D]`, query collection `levels`, two questions. Foundations are
+  drawn for the first time.
+- **Rivers and lakes** (9a, `terrain.rivers`), **earthworks** (9b, `terrain.earthworks`): `src/hydrology.js`,
+  `src/earthworks.js`; collections `rivers`, `lakes`, `walls`; glTF groups, GeoJSON kinds; `--rivers`, `--earthworks`.
+- **All trips, signals, parking** (9c, 9d, 9e, `traffic`), **value feeds growth** (9f, `growth.valueFeedback`):
+  `src/traffic.js`; collections `signals`, `parking`; five search metrics; `--signals --parking --trips all --value-growth`.
+- **Chords of up to six voices** (9g; `MAX_VOICES` 6) and **a shell chord** (9h, `shellChord`): `src/voices.js`,
+  `src/shell.js`; `layout.gates`; `--shell-chord`.
+- **Looser English** (9i, `paraphrase: true`, `ask --loose`), **"or", joins and chord search** (9j): `src/paraphrase.js`,
+  `src/joins.js`.
+- The page: a switch for each stage; signals on their junctions, parking as a paint, rivers, lakes, walls, gates.
+- `build.mjs` works out the module order and the export lists from the imports.
+
+### Fixed
+- **Pipes under buildings.** Service links that join stray street pieces ran straight, under whatever stood there: 413
+  clearance conflicts in the 432 + 540 + 648 Hz town, 89 in a 562 Hz town. A piece now joins by the shortest link that
+  passes under no building.
+- **`layer-clearance` was silent** unless the underworld was on. It is reported for every city. That showed lift stations
+  whose pit went through other pipes (7 of 42 random cities); a station now stands further along its own sewers where nothing
+  nearer is clear, or, where its sewer runs in a utility tunnel, is a pump chamber of that tunnel. Its position is
+  `liftStations[i].well.pos`; the page now draws it there.
+- **On the sphere** the rule missed crossings (streets are chords that sag by different amounts), and long corridors were laid
+  through foundations.
+- **Sewers on steep relief** started far below the 8 m limit while the check said 8.0 m (worst 22.55 m).
+- A chord with a voice near the plate's lowest mode never finished; `metricsOf` measured 432 Hz for any chord.
+- **Adapters:** 13 of the 24 dungeon maps already in the Octave game cannot be finished (a lamp or bones block a one-cell
+  gallery); 42 maps from 14 cities now have a way out. Also refused: spheres, bad windows, mods the game would refuse.
+  **The games need their packs regenerated** (`mods/cymatic/*.json`, `js/resonance/oakhaven-plan.js`).
+- The page: Run pressed while a city was still building was dropped; pressed chips were unreadable.
+
+### Moved
+- Every city has one more network check, `layer-clearance`. Cities with a stray street piece under a building, a crowded
+  lift station or sewers under steep relief get new pipes there. Of the ten pinned cities two moved: the sphere town and
+  the three-voice town.
+
+### Reviews
+- 1.7.9 and Phase 8: `docs/reviews/PHASE8-REVIEW.md`. Phase 9: `docs/reviews/PHASE9-REVIEW.md`.
+
+## Phase 8: the Octave games (2026-12-04, with 1.7.9)
 
 - `src/adapters/octave.js`: `toOctaveGrid` (a city cut into Echoes of the Shattered Octave's cells, the same cells as
   the game's Pillow scripts), `octaveGridFile`, `toOctaveMod` and `octaveDungeon` (the catacombs and deeps under a

@@ -108,3 +108,23 @@ Unknown keys and values of the wrong type are refused with a message that names 
 | **P** | Pictures before each merge | Yes: shown to sleeves before anything is merged |
 
 ## As built
+
+All ten stages and 9l, merged from four parallel branches into 1.8.0 (2026-12-25). Measured on the default 432 Hz city
+unless said otherwise.
+
+- **9a, 9b.** Relief: 66 rivers (12.2 km), 16 lakes, 5,987 → 4,402 buildings; both stages: 1.15 million m³ of fill, 22.5 km
+  of walls up to 3.0 m, no street over 6 % (arterial) or 10 % (local). Shallow hollows are filled, so the ground rises by up to
+  `minLakeDepth`. Islets reachable only over deep water stay unbuilt. Tests came after the code here; the mutations stand in.
+- **9c to 9e.** 794,064 trips a day; 22 signals (63 junctions with every trip on), 118,860 open spaces, 48 % full (60 % with every
+  trip on); mean commute 13.96 → 17.84 min with all three. Parking fails in the 540 Hz square, the 300 Hz alien sphere,
+  the 432 Hz relief city and a three-voice chord; signal delay fails in the megastructure. Reported, not hidden.
+- **9f.** A small effect: buildings move 0.8 years on average, and the five densest districts stay the same. The spec's proof
+  ("the densest districts move toward the most accessible") holds as a tendency, not as a new ranking.
+- **9g.** Six voices cost 5.3 s to build; every voice lays street unless `voice-streets` names it.
+- **9h.** The wall stands at 0.7 of the plate, gates 150 to 400 m apart: design choices, unsourced. Not on the sphere.
+- **9i.** 77 paraphrases read, 47 questions still refused, 6 refused as ambiguous.
+- **9j.** 12 towns searched by chord in 20 s.
+- **9l.** Ten levels, 30 layers with those of the other stages.
+- **Off is off:** `test/baseline-179.test.mjs`. The two cities that moved did so for bug fixes (its header says which).
+- **Call P** (pictures before each merge): the stages were merged into one local branch first and shown together; nothing was
+  published or pushed before that.
