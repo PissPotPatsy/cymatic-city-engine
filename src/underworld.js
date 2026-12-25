@@ -8,7 +8,7 @@
 //
 // Pure: plain data in, plain data out. Depths are metres below the local ground.
 import { DM } from './detmath.js';
-import { LAYER_RULES, streetElement, crownNeeds, overlaps, segSeg } from './layers.js';
+import { LAYER_RULES, streetElement, crownNeeds, overlaps, segSeg, groundsOf, groundAt } from './layers.js';
 
 const ceilCm = (x) => Math.ceil(x * 100 - 1e-6) / 100;
 
@@ -61,13 +61,15 @@ export function buildCatacombs(layout, spec, ctx) {
   for (const M of [ctx.metro, ctx.station]) {
     if (!M || !M.elements.length) continue;
     const lay = [target, M], need = Math.max(target.clearance, M.clearance);
+    const Z = groundsOf(layout, graph, lay);
     overlaps(layout, graph, lay, (li, ei, lj, ej, at) => {
       if (li !== 0 && lj !== 0) return;
       const [k, m, flip] = li === 0 ? [ei, ej, false] : [ej, ei, true];
       const T = M.elements[m];
       for (const pair of at) {
-        const v = flip ? pair[0] : pair[1];
-        const crownM = Array.isArray(T.top) ? T.top[0] + (T.top[1] - T.top[0]) * v : T.top;
+        const [u, v] = flip ? [pair[1], pair[0]] : pair;
+        // the tunnel's crown, below the gallery's own ground
+        const crownM = (Array.isArray(T.top) ? T.top[0] + (T.top[1] - T.top[0]) * v : T.top) + (Z ? groundAt(Z[0][k], u) - groundAt(Z[1][m], v) : 0);
         if (crownM - els[k].bottom[0] < need - 1e-6) out[k] = 1;
       }
     });
@@ -179,7 +181,7 @@ export function buildDeeps(layout, spec, octave, ctx) {
     const b = Array.isArray(el.bottom) ? Math.max(el.bottom[0], el.bottom[1]) : el.bottom;
     if (b + Math.max(LAYER_RULES.clearance.deep, L.clearance) > deepest) deepest = b + Math.max(LAYER_RULES.clearance.deep, L.clearance);
   }
-  const top = ceilCm(deepest), bottom = ceilCm(top + D.height);
+  let top = ceilCm(deepest), bottom = ceilCm(top + D.height);
   // chain the contour's pieces into polylines, then keep vertices at least `minSegment` apart
   const key = (P) => `${Math.round(P[0] * 1000)},${Math.round(P[1] * 1000)},${Math.round(P[2] * 1000)}`;
   const pts = new Map(), adj = new Map();
@@ -210,6 +212,14 @@ export function buildDeeps(layout, spec, octave, ctx) {
     if (d3(last, kept[kept.length - 1]) < D.minSegment) { base.skipped.short++; continue; } // a whole piece under 20 m
     kept.push(last);
     for (let i = 0; i + 1 < kept.length; i++) roads.push({ a: kept[i], b: kept[i + 1], length: d3(kept[i], kept[i + 1]) });
+  }
+  // on a slope the deeps lie below the ground over them, which is not the ground of what they pass under: deep enough
+  // for every one of those too
+  const lift = (layout.meta.terrain?.mode ?? 'flat') === 'flat' ? null : ctx.ground();
+  if (lift) {
+    const el = roads.map((r) => ({ from: lift(r.a), to: lift(r.b), width: D.width, top: 0, bottom: 0 }));
+    for (const [a, b] of crownNeeds(layout, G, [{ name: 'deep', kind: 'segment', clearance: LAYER_RULES.clearance.deep, elements: el }, ...ctx.above], 0)) top = Math.max(top, ceilCm(Math.max(a, b)));
+    bottom = ceilCm(top + D.height);
   }
   // the deep road graph: vertices shared by key
   const vId = new Map(), vPos = [];
@@ -262,7 +272,7 @@ export function buildDeeps(layout, spec, octave, ctx) {
   });
   // validate each site against every layer above: a shaft passes through all of them, so it may share no plan
   // position with any
-  const cand = { name: 'shaft', kind: 'box', clearance: LAYER_RULES.clearance.shaft, elements: sites.map((x) => ({ pos: x.pos, axis: x.axis, length: D.shaft, width: D.shaft, top: 0, bottom })) };
+  const cand = { name: 'shaft', kind: 'box', clearance: LAYER_RULES.clearance.shaft, elements: sites.map((x) => ({ pos: lift ? lift(x.pos) : x.pos, axis: x.axis, length: D.shaft, width: D.shaft, top: 0, bottom })) };
   const bad = new Uint8Array(sites.length);
   overlaps(layout, G, [cand, ...ctx.above], (li, ei, lj, ej) => { if (li === 0) bad[ei] = 1; else if (lj === 0) bad[ej] = 1; }, new Set([0]));
   const ok = sites.map((x, i) => ({ ...x, i })).filter((x) => !bad[x.i]);
@@ -368,7 +378,8 @@ export function buildDeeps(layout, spec, octave, ctx) {
     }
     flush();
   });
-  const shafts = [...chosen].sort((p, q) => p - q).map((si) => { const x = sites[si]; return { pos: x.pos, axis: x.axis, top: 0, bottom, edge: x.edge, size: D.shaft }; });
+  if (lift) for (const r of roadsOut) { const z = [r.a, r.b].map(lift); r.a = z[0]; r.b = z[1]; }
+  const shafts = [...chosen].sort((p, q) => p - q).map((si) => { const x = sites[si]; return { pos: lift ? lift(x.pos) : x.pos, axis: x.axis, top: 0, bottom, edge: x.edge, size: D.shaft }; });
 
   return {
     ...base, depth: top, top, bottom, roads: roadsOut, shafts, pieces: new Set(roadsOut.map((r) => r.piece)).size, km: roadsOut.reduce((s0, r) => s0 + r.length, 0) / 1000, farthestM: farthest,

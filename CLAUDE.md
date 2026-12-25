@@ -65,7 +65,8 @@ in CHANGELOG.md; what is next in ROADMAP.md and `docs/PHASE7-SPEC.md` (Phase 6's
 - **Layers keep their clearance.** Everything under the plan is a layer in `src/layers.js` (street utilities in
   their cross-section slots, lift-station wells, utility tunnels, metro tunnels and station boxes, foundations,
   catacombs, deep roads and their shafts,
-  river beds), and `layer-clearance` is reported in every city. Two streets that meet are compared where their strips overlap, like any
+  river beds), and `layer-clearance` is reported in every city. Depths are below each thing's own ground; whatever compares two of them
+  goes through `groundsOf` (heights), or it is wrong on a slope. Two streets that meet are compared where their strips overlap, like any
   other pair; a check that compares less than the real overlap lies. A new underground thing joins the
   registry and passes `layer-clearance` against every other layer; every stock city passes it today
   (`test/layers.test.mjs`). A layer that must go under the others takes its depth from `crownNeeds`.

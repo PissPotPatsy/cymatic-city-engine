@@ -4,7 +4,7 @@
 // under the utilities and over the metro, every gallery point is within reach of an entrance, and off is nothing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateCity, toJSON } from '../src/cymatic-engine.js';
+import { generateCity, groundOf, toJSON } from '../src/cymatic-engine.js';
 import { buildInfrastructure, WATER, TRANSIT, UTILIDOR, dijkstra } from '../src/infrastructure.js';
 import { LAYER_RULES, layerRegistry, layerClearance, overlaps, foundationDepth, streetSlot, networkLayers, foundationLayer, waterSewerPairs, separationCheck, liftWells } from '../src/layers.js';
 import { buildCatacombs, catacombLayer, egressCheck } from '../src/underworld.js';
@@ -138,13 +138,13 @@ test('a pump chamber reaches below its tunnel\'s crown, however shallow its sewe
 });
 // Phase 9 review: the banks were tried one whole side after the other, so a clear place 9 m off lost to one 12 m off.
 test('a wet well beside its sewer stands at the nearest clear place on either bank', () => {
-  const { L, I } = built({ chord: [300, 360, 432, 520], preset: 'town', gravity: 0.38, terrain: { mode: 'relief', rivers: true, earthworks: true } }), G = I.graph, S = I.sewer;
+  const { L, I } = built({ chord: [404.7, 674.8, 315], preset: 'town', plate: 'square', gravity: 0.38, terrain: { mode: 'relief', rivers: true } }), ground = groundOf(L), G = I.graph, S = I.sewer;
   const others = layerRegistry(L, I).filter((x) => !['lift', 'metro', 'station'].includes(x.name)), beside = S.liftStations.filter((s) => s.well.aside); assert.ok(beside.length);
   for (const s of beside) {
     const P = G.nodes[s.node].pos, tried = [];
     for (const p of S.pipes) if (p.up === s.node || p.down === s.node) {
       const Q = G.nodes[p.up === s.node ? p.down : p.up].pos, v = Q.map((x, k) => x - P[k]), l = Math.hypot(...v);
-      for (const k of [3, 6, 9, 12]) if (k < s.well.shift) for (const side of [k, -k]) tried.push({ ...s, k, well: { ...s.well, pos: [P[0] - (v[2] / l) * side, P[1], P[2] + (v[0] / l) * side], axis: v.map((x) => x / l) } });
+      for (const k of [3, 6, 9, 12]) if (k < s.well.shift) for (const side of [k, -k]) tried.push({ ...s, k, well: { ...s.well, pos: ground([P[0] - (v[2] / l) * side, 0, P[2] + (v[0] / l) * side]), axis: v.map((x) => x / l) } });
     }
     const wells = networkLayers(G, { pipes: S.pipes, liftStations: tried }).find((x) => x.name === 'lift'), hit = new Set(layerClearance(L, G, [wells, ...others], { keep: Infinity, focus: new Set([0]) }).conflicts.map((c) => c.elements[c.layers.indexOf('lift')]));
     const nearer = tried.find((_, i) => !hit.has(i));

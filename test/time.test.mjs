@@ -30,13 +30,14 @@ const town = (o = TOWN) => { const k = JSON.stringify(o); if (!cache.has(k)) cac
 // wells join the layers: keyframes' networks only; events, history and the plans unchanged). Again in 1.8.0: every keyframe reports
 // `layer-clearance` (all that moved in plain and valleys), and the chord town's stray street pieces are linked clear of the
 // buildings, which changes the way growth travels, so its events and history moved too; its plan did not.
+// In 1.8.1 the keyframes of valleys were recorded again: pipes on slopes are laid clear by height.
 // They are the same in every runtime:
 // test/page.test.mjs hashes the same cities in Chromium. To re-record after an intended change to growth, run
 // this file with CYMATIC_RECORD=1 and paste the printed objects here.
 const GOLDEN = {
   plain: { keyframes: ['0a6ddd4d1e4aed1d', '7d4bd5b8845964a9', '16b97c7df488447a', '642ae84923031877', 'c45afbfe7a2cf33d', '54c72a60f74fe2c6', '80b37a1847fd496a', 'fe449923847be5b7'], events: '4b6ea17a11e28bc6', history: '59c7d5aafcd0debf', rest: 'fea03e62b43bcd2a' },
   chord: { keyframes: ['740ab361abed698f', 'aab77e0896ae20fb', '9762ace22255f831', 'd2134b236e29b7a6', 'e06cc0e654a3e646', 'ad693bfe42b77462', '558d4dd3d0f98956', 'bcec8b4475d18cc8'], events: '7091d14f27143060', history: '9d35435669328409', rest: '00fe89552d75dc77' },
-  valleys: { keyframes: ['4f27e5575549cb9f', 'cd713c557b35d19c', '2819f608a11d3810', 'bd509eb9a3401151', '165c3355fd00c7fd', '9934f7604d3d3aac', '1fa64e988d7acddc', 'd7ab546812499a0e'], events: 'a16f19de4f252c7f', history: 'd2daa640d4f73743', rest: 'fea03e62b43bcd2a' },
+  valleys: { keyframes: ['ccbb77b1d618f401', 'b370d125b44a0e05', '24d9a6577769ba6f', '701f79fd34c0d6f4', 'cef7436b00d75b63', 'e41654e3deb24c42', 'a303e46dfad20722', '797d59e31ae20d60'], events: 'a16f19de4f252c7f', history: 'd2daa640d4f73743', rest: 'fea03e62b43bcd2a' },
 };
 const GOLDEN_PROFILES = { plain: TOWN, chord: { chord: [432, 540], preset: 'town' }, valleys: { ...TOWN, terrain: 'valleys' } };
 const GOLDEN_TOWN_JSON = 'df04083d97da14b0'; // toJSON(generateCity(TOWN))

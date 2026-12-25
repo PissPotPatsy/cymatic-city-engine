@@ -1,6 +1,6 @@
 {
   "name": "cymatic-city-engine",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "type": "module",
   "private": true,
   "scripts": {
@@ -15,6 +15,7 @@
     "test:people": "node --test --test-reporter=./test/quiet-reporter.mjs test/people.test.mjs",
     "test:chord": "node --test --test-reporter=./test/quiet-reporter.mjs test/chord.test.mjs",
     "test:infrastructure": "node --test --test-reporter=./test/quiet-reporter.mjs test/infrastructure.test.mjs",
+    "test:slopes": "node --test --test-reporter=./test/quiet-reporter.mjs test/slopes.test.mjs",
     "test:rivers": "node --test --test-reporter=./test/quiet-reporter.mjs test/rivers.test.mjs",
     "test:earthworks": "node --test --test-reporter=./test/quiet-reporter.mjs test/earthworks.test.mjs",
     "test:terrain": "node --test --test-reporter=./test/quiet-reporter.mjs test/terrain.test.mjs",

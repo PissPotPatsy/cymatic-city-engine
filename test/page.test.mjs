@@ -257,6 +257,7 @@ test('the Levels menu: every level listed, the ticks are what is drawn, the stac
   const off = await S(() => window.cymatic.levels.list.map((l) => window.cymatic.levels.offsetOf(l.layers[0].id)));
   for (let i = 1; i < want.length; i++) assert.ok(off[i - 1] + want[i - 1].bottom > off[i] + want[i].top, `${want[i - 1].id} hangs clear above ${want[i].id}`);
   assert.equal(off[want.findIndex((l) => l.id === 'street')], 0, 'the street stays where it is');
+  await page.waitForFunction((n) => document.querySelectorAll('#level-tags button:not([hidden])').length === n, want.length, { timeout: 15000 }).catch(() => {}); // (they are placed by the next frame drawn)
   assert.equal(await S(() => document.querySelectorAll('#level-tags button:not([hidden])').length), want.length, 'a tag for every level');
 
   // back together: what was shown before, where it was before

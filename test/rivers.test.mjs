@@ -239,13 +239,16 @@ test('an island behind a deep moat stays unbuilt: no sewer could be dug to it', 
 
 // Phase 9 review: the field was spread with a queue whose keys changed under it, so some cells were settled too low and
 // the approach beside them fell up to 2 m in one 6 m cell.
-test('under deep lakes: utility tunnels dive below the bed, and every plant stands on the side most streets are on', () => {
+test('under deep lakes: utility tunnels dive below the bed, the water works and power stations stand on the side most streets are on, and every shore treats its own sewage', () => {
   const deep = withNets({ frequency: 432, preset: 'megastructure', terrain: { mode: 'relief', relief: 30, rivers: true } }).infra, c = deep.checks.find((x) => x.id === 'layer-clearance');
   assert.equal(c.status, 'pass', c.value); assert.ok(deep.utilidors.some((u) => deep.graph.edges[u.edge].bedUnder > 5.5), 'no tunnel passes under a deep bed');
-  const { graph: G, sewer, water, power } = withNets({ ...TOWN, terrain: { mode: 'relief', relief: 30, rivers: true } }).infra, part = new Int32Array(G.nodes.length).fill(-1), size = [];
+  const { graph: G, sewer, water, power, laterals } = withNets({ ...TOWN, terrain: { mode: 'relief', relief: 30, rivers: true } }).infra, part = new Int32Array(G.nodes.length).fill(-1), size = [];
   G.nodes.forEach((_, s) => { if (part[s] >= 0) return; const st = [s]; part[s] = size.length; let n = 0; while (st.length) { const u = st.pop(); n++; for (const k of G.adj[u]) { const e = G.edges[k], v = e.a === u ? e.b : e.a; if (!(e.bedUnder > RIVERS.deepest) && part[v] < 0) { part[v] = size.length; st.push(v); } } } size.push(n); });
   const main = size.indexOf(Math.max(...size)); assert.ok(size.length > 1);
-  for (const [what, list] of [['sewage works', sewer.plants], ['water works', [water.plant]], ['power station', power.plants]]) for (const x of list) assert.equal(part[x.node], main, `a ${what} stands beyond deep water`);
+  for (const [what, list] of [['water works', [water.plant]], ['power station', power.plants]]) for (const x of list) assert.equal(part[x.node], main, `a ${what} stands beyond deep water`);
+  // sewers do not cross deep water (1.8.1): each shore with buildings has its own sewage works
+  const works = sewer.plants.map((x) => part[x.node]), shores = new Set(laterals.map((l) => part[l.node]));
+  assert.equal(works[0], main); assert.deepEqual([...new Set(works)].sort((x, y) => x - y), [...shores].sort((x, y) => x - y), 'a shore without works, or works without a shore');
 });
 
 test('an approach never comes down faster than the ramp grade, wherever bridges stand', () => {

@@ -470,7 +470,7 @@ export function bedLayer(layout, graph, under = null) {
     }
     const bottom = [ceilCm(ref - bedA), ceilCm(ref - bedB)];
     if (under) for (const i of hits) under[i] = Math.max(under[i], bottom[0], bottom[1]);
-    elements.push({ from: P, to: Q, width, top: [0, 0], bottom, ...what });
+    elements.push({ from: P, to: Q, width, ref: [ref, ref], top: [0, 0], bottom, ...what });
   };
   (layout.rivers ?? []).forEach((r, river) => { for (let k = 0; k + 1 < r.points.length; k++) add(r.points[k], r.points[k + 1], r.widths[k + 1], r.points[k][1] - r.depths[k], r.points[k + 1][1] - r.depths[k + 1], Math.max(r.points[k][1], r.points[k + 1][1]), { river }); });
   (layout.lakes ?? []).forEach((l, lake) => { for (const b of l.bed) add(b.from, b.to, b.width, b.from[1], b.to[1], l.level, { lake }); });
@@ -503,21 +503,23 @@ export function isletsOf(layout, net) {
 
 // Mains and cables pass under the beds they cross: each one that shares plan position with a bed goes down to the
 // bed's clearance below it. Down there they meet each other and the mains and cables of the streets around, so
-// wherever two are too close the lower one goes under the upper, until all are clear. `carried(edge)` is a street
+// wherever two are too close one goes under the other, until all are clear. `carried(edge)` is a street
 // whose utilities run in a utility tunnel. Changes the `depth` of the runs given; returns how many went down.
-export function diveUnder(graph, layout, bed, { mains, feeders, transmission, sewerSizes }, carried = () => false) {
+export function diveUnder(graph, layout, bed, { mains, feeders, transmission, sewerSizes }, carried = () => false) { // bed: null where there is none
   const kinds = [['power', feeders], ['transmission', transmission], ['water', mains]].map(([name, list]) => [name, list.filter((x) => !carried(graph.edges[x.edge]))]);
   const rank = { power: 0, transmission: 1, water: 2 }, down = new Set();
   const layerFor = (name, list) => { const L = networkLayers(graph, { mains: name === 'water' ? list : undefined, feeders: name === 'power' ? list : undefined, transmission: name === 'transmission' ? list : undefined, sewerSizes }); return L[0]; };
   for (const [name, list] of kinds) {
-    if (!list.length) continue;
+    if (!list.length || !bed) continue;
     crownNeeds(layout, graph, [layerFor(name, list), bed], 0).forEach(([a, b], i) => { const need = ceilCm(Math.max(a, b)); if (need > list[i].depth) { list[i].depth = need; down.add(list[i]); } });
   }
+  const bedded = new Set(down);
   for (let round = 0; round < 60; round++) {
+    // the first round compares every pair (on a slope any two can meet), the rest only what has moved
     const layers = [], lists = [], focus = new Set();
     for (const [name, list] of kinds) for (const deep of [true, false]) {
       const part = list.filter((x) => down.has(x) === deep); if (!part.length) continue;
-      if (deep) focus.add(layers.length);
+      if (deep || round === 0) focus.add(layers.length);
       layers.push(layerFor(name, part)); lists.push(part);
     }
     if (!focus.size) break;
@@ -526,9 +528,10 @@ export function diveUnder(graph, layout, bed, { mains, feeders, transmission, se
     for (const c of conflicts) {
       const [i, j] = c.pair, x = { o: lists[i][c.elements[0]], L: layers[i], e: c.elements[0], n: names[i] }, y = { o: lists[j][c.elements[1]], L: layers[j], e: c.elements[1], n: names[j] };
       if (x.n === y.n) continue; // a network meets itself at its own joints
-      const under = x.o.depth > y.o.depth || (x.o.depth === y.o.depth && rank[x.n] > rank[y.n]) ? x : y, over = under === x ? y : x;
-      const need = ceilCm(over.L.elements[over.e].bottom[0] + c.need);
-      push.set(under.o, Math.max(push.get(under.o) ?? 0, need));
+      // which passes under is settled once for every pair, so nothing can go on ducking under the other: what a bed
+      // sent down goes under what it did not, then a main goes under a cable and a high-voltage cable under a street one
+      const [dx, dy] = c.lower, order = (o) => (bedded.has(o.o) ? 3 : 0) + rank[o.n], first = order(x) > order(y), under = first ? x : y;
+      push.set(under.o, Math.max(push.get(under.o) ?? 0, ceilCm(under.o.depth + (first ? dx : dy))));
     }
     let moved = false;
     for (const [o, d] of push) if (d > o.depth) { o.depth = d; down.add(o); moved = true; }

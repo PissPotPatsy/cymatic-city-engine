@@ -186,7 +186,9 @@ export function segBox(P, Q, B) {
 // Plan shapes of a registry's elements: street elements as offset segments, footprints as boxes.
 export function planShapes(layout, graph, layers) {
   const G = graph, sphere = layout.meta.plate === 'sphere';
-  const plan = (P) => (sphere ? P : [P[0], 0, P[2]]);
+  // (on a sphere with relief the plan is the sphere itself: every point goes straight up or down to it)
+  const hilly = sphere && (layout.meta.terrain?.mode ?? 'flat') !== 'flat', Rs = layout.meta.world.Rs;
+  const plan = (P) => (hilly ? scale(P, Rs / Math.sqrt(dot(P, P))) : sphere ? P : [P[0], 0, P[2]]);
   const upAt = (P) => (sphere ? unit(P) : [0, 1, 0]);
   const rights = new Map(); // each street's right, once
   const rightOf = (ei) => { let r = rights.get(ei); if (!r) { const E = G.edges[ei], ea = plan(G.nodes[E.a].pos); rights.set(ei, r = unit(cross(sub(plan(G.nodes[E.b].pos), ea), upAt(ea)))); } return r; };
@@ -209,7 +211,24 @@ export function planShapes(layout, graph, layers) {
 }
 
 // The depth band of an element at a fraction u of its length (footprints are level).
-const bandAt = (el, u) => (Array.isArray(el.top) ? [el.top[0] + (el.top[1] - el.top[0]) * u, el.bottom[0] + (el.bottom[1] - el.bottom[0]) * u] : [el.top, el.bottom]);
+const bandAt = (el, u, z = null) => {
+  const g = z ? z[0] + (z[1] - z[0]) * u : 0; // the ground over it there: with it the band is measured down from the plate's own level
+  return Array.isArray(el.top) ? [el.top[0] + (el.top[1] - el.top[0]) * u - g, el.bottom[0] + (el.bottom[1] - el.bottom[0]) * u - g] : [el.top - g, el.bottom - g];
+};
+
+// Every depth in the registry is measured below the ground over its own element: a street's between its two nodes, a
+// box's or a building's at its middle, a free segment's between its two ends (`ref` where it says otherwise). On a slope
+// two elements that share plan position can stand on different ground, so they are compared by height: the ground of
+// each element at its two ends, layer by layer, or null where the plate is flat (every ground is the same).
+export function groundsOf(layout, graph, layers) {
+  if ((layout.meta.terrain?.mode ?? 'flat') === 'flat') return null;
+  const Rs = layout.meta.plate === 'sphere' ? layout.meta.world.Rs : 0, elev = (P) => (Rs ? Math.sqrt(dot(P, P)) - Rs : P[1]);
+  const at = graph.nodes.map((n) => n.elev ?? elev(n.pos)), level = (e) => [e, e];
+  return layers.map((L) => L.elements.map((el) => (el.ref ? el.ref
+    : L.kind === 'box' ? level(elev(el.pos)) : L.kind === 'footprint' ? level(elev(layout.buildings[el.building].pos))
+      : L.kind === 'segment' ? [elev(el.from), elev(el.to)] : [at[el.a], at[el.b]])));
+}
+export const groundAt = (z, u) => (z ? z[0] + (z[1] - z[0]) * u : 0);
 // vertical gap between two bands (negative: they overlap by that much)
 export const bandGap = ([t1, b1], [t2, b2]) => Math.max(t2 - b1, t1 - b2);
 
@@ -369,8 +388,8 @@ function overlapSpan(sA, sB, sStar) {
 // two linear functions, so it can be least where one band passes through the other, between the compared points:
 // between every two compared points (both shared positions, and the shared positions of two elements form a convex
 // set in their own fractions) the place where the two functions are equal is compared too.
-export function leastGap(A, B, at) {
-  const f = ([u, v]) => { const [t1, b1] = bandAt(A, u), [t2, b2] = bandAt(B, v); return [t2 - b1, t1 - b2]; };
+export function leastGap(A, B, at, za = null, zb = null) {
+  const f = ([u, v]) => { const [t1, b1] = bandAt(A, u, za), [t2, b2] = bandAt(B, v, zb); return [t2 - b1, t1 - b2]; };
   const vals = at.map(f);
   let g = Math.min(...vals.map(([x, y]) => Math.max(x, y)));
   for (let i = 0; i < at.length; i++) for (let j = i + 1; j < at.length; j++) {
@@ -383,23 +402,27 @@ export function leastGap(A, B, at) {
   return g;
 }
 
+// How far A would have to go down to pass under B by `need` wherever they meet, and B under A.
+const underBy = (A, B, at, za, zb, need) => at.reduce(([a, b], [u, v]) => { const [t1, b1] = bandAt(A, u, za), [t2, b2] = bandAt(B, v, zb); return [Math.max(a, b2 + need - t1), Math.max(b, b1 + need - t2)]; }, [-Infinity, -Infinity]);
+
 // The rule over every pair of layers. Returns { layers, pairs, conflicts (the worst `keep`), conflictCount, byPair, worst }.
 export function layerClearance(layout, graph, layers, { keep = 50, focus = null, index = false } = {}) {
   const byPair = {}, found = [];
   let pairs = 0;
+  const Z = groundsOf(layout, graph, layers);
   // an element's highest and lowest points: where even those keep the clearance, so does every place between
-  const span = layers.map((L) => { const m = new Float64Array(2 * L.elements.length); L.elements.forEach((el, i) => { m[2 * i] = Array.isArray(el.top) ? Math.min(...el.top) : el.top; m[2 * i + 1] = Array.isArray(el.bottom) ? Math.max(...el.bottom) : el.bottom; }); return m; });
+  const span = layers.map((L, li) => { const m = new Float64Array(2 * L.elements.length); L.elements.forEach((el, i) => { const [ta, ba] = bandAt(el, 0, Z?.[li][i]), [tb, bb] = bandAt(el, 1, Z?.[li][i]); m[2 * i] = Math.min(ta, tb); m[2 * i + 1] = Math.max(ba, bb); }); return m; });
   const apart = (li, ei, lj, ej) => { const a = span[li], b = span[lj], need = Math.max(layers[li].clearance, layers[lj].clearance); return Math.max(b[2 * ej] - a[2 * ei + 1], a[2 * ei] - b[2 * ej + 1]) >= need; };
   overlaps(layout, graph, layers, (li, ei, lj, ej, at, where) => {
     if (!at) { pairs++; return; }
     const LA = layers[li], LB = layers[lj], need = Math.max(LA.clearance, LB.clearance);
-    const gap = leastGap(LA.elements[ei], LB.elements[ej], at);
+    const A = LA.elements[ei], B = LB.elements[ej], za = Z?.[li][ei], zb = Z?.[lj][ej], gap = leastGap(A, B, at, za, zb);
     pairs++;
     if (gap >= need - 1e-6) return;
     const pk = [LA.name, LB.name].sort().join('/');
     const rec = byPair[pk] ?? (byPair[pk] = { conflicts: 0, worstGap: Infinity, need });
     rec.conflicts++; rec.worstGap = Math.min(rec.worstGap, gap);
-    found.push({ layers: [LA.name, LB.name], ...(index ? { pair: [li, lj] } : null), elements: [ei, ej], gap: Math.round(gap * 1000) / 1000, need, ...where });
+    found.push({ layers: [LA.name, LB.name], ...(index ? { pair: [li, lj], lower: underBy(A, B, at, za, zb, need) } : null), elements: [ei, ej], gap: Math.round(gap * 1000) / 1000, need, ...where });
   }, focus, apart);
   found.sort((a, b) => (a.gap - a.need) - (b.gap - b.need) || (a.layers.join() < b.layers.join() ? -1 : a.layers.join() > b.layers.join() ? 1 : 0) || a.elements[0] - b.elements[0] || a.elements[1] - b.elements[1]);
   return {
@@ -409,15 +432,16 @@ export function layerClearance(layout, graph, layers, { keep = 50, focus = null,
 }
 
 // For each element of layer `target`, every place it shares plan position with an element of another layer, as
-// [u (fraction from its node a), the depth its crown must reach there: their bottom + the larger clearance].
+// [u (fraction from its node a), the depth its crown must reach there: their bottom + the larger clearance, the depth its
+// bottom must keep above to pass over it instead: their top − that clearance, the other layer, which of its elements].
 // For an element whose depth varies along it (a sewer), which crowns `crownNeeds` would over-ask.
 export function crownPoints(layout, graph, layers, target) {
-  const pts = layers[target].elements.map(() => []);
+  const pts = layers[target].elements.map(() => []), Z = groundsOf(layout, graph, layers);
   overlaps(layout, graph, layers, (li, ei, lj, ej, at) => {
     if (li !== target && lj !== target) return;
     const [ti, oi, oL, flip] = li === target ? [ei, ej, layers[lj], false] : [ej, ei, layers[li], true];
-    const clear = Math.max(layers[target].clearance, oL.clearance), O = oL.elements[oi];
-    for (const pair of at) { const [u, v] = flip ? [pair[1], pair[0]] : pair; pts[ti].push([u, bandAt(O, v)[1] + clear]); }
+    const clear = Math.max(layers[target].clearance, oL.clearance), O = oL.elements[oi], zt = Z?.[target][ti], zo = Z?.[flip ? li : lj][oi];
+    for (const pair of at) { const [u, v] = flip ? [pair[1], pair[0]] : pair; const [t, b] = bandAt(O, v, zo), g = groundAt(zt, u); pts[ti].push([u, b + g + clear, t + g - clear, oL.name, oi]); }
   }, new Set([target]));
   return pts;
 }
@@ -426,14 +450,14 @@ export function crownPoints(layout, graph, layers, target) {
 // to pass under every element of the other layers it shares plan position with: their bottom + the larger
 // clearance. Element ends: [[at a, at b], …]. Crossings away from a junction bind both ends.
 export function crownNeeds(layout, graph, layers, target) {
-  const need = layers[target].elements.map(() => [0, 0]);
+  const need = layers[target].elements.map(() => [0, 0]), Z = groundsOf(layout, graph, layers);
   overlaps(layout, graph, layers, (li, ei, lj, ej, at, where) => {
     if (li !== target && lj !== target) return;
     const [ti, oi, oL, flip] = li === target ? [ei, ej, layers[lj], false] : [ej, ei, layers[li], true];
-    const clear = Math.max(layers[target].clearance, oL.clearance), O = oL.elements[oi];
+    const clear = Math.max(layers[target].clearance, oL.clearance), O = oL.elements[oi], zt = Z?.[target][ti], zo = Z?.[flip ? li : lj][oi];
     for (const pair of at) {
       const [u, v] = flip ? [pair[1], pair[0]] : pair;
-      const req = bandAt(O, v)[1] + clear;
+      const req = bandAt(O, v, zo)[1] + groundAt(zt, u) + clear;
       if (where.node !== undefined && u <= 1e-9) need[ti][0] = Math.max(need[ti][0], req); // a junction binds its own end
       else if (where.node !== undefined) need[ti][1] = Math.max(need[ti][1], req);
       else { need[ti][0] = Math.max(need[ti][0], req); need[ti][1] = Math.max(need[ti][1], req); }

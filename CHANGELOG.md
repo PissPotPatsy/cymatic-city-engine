@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.8.1 — real heights on slopes, and sewers round deep water (2026-12-25)
+
+sleeves' three calls on 1.8.0's open items: fix the clearance rule on slopes, send sewers round deep lakes, and keep the
+streets that cross empty lakes, because they are the pattern.
+
+### Fixed
+- **Clearance on slopes.** `layer-clearance` compared depths, each under its own street or building. On a slope two things that
+  share plan position can stand on different ground, so it said "every one clear" where they met. It now compares heights
+  (`groundsOf` in `src/layers.js`), and so does everything that lays the networks: tunnels under foundations, the metro and its
+  stations, sewers under mains, catacombs, the deeps. An independent check of real heights (`test/clearance-by-height.mjs`,
+  which shares no code with the rule) found 1,327 conflicts in the default relief city of 1.8.0, some with a cable through a
+  main, and finds none now.
+- **Mains and cables step aside on slopes**, in one fixed order: a street cable stays at 0.9 m, a high-voltage cable goes under
+  it, a main under both; what dives under a river goes under all of them. In the default relief city no main goes below 3.2 m.
+- **The deeps and riverbank wells stand on the ground** (`groundOf` in `src/cymatic-engine.js`): their positions had no height.
+- **Sewers go round deep water.** None passes under a bed more than 4.5 m below the street (`RIVERS.deepest`), or under one
+  where it would come out deeper than 8 m. A shore that streets reach only over such water has its own treatment plant at its
+  lowest free corner. While a city grows it can have many shores, and so many small plants, until its bridges are built.
+  Where a main dives under a lake, a sewer at the bank passes over it by the same 18 in (Illinois 35 IAC 604.1440 allows the main
+  below where it cannot be above).
+
+### Moved
+- The networks of every city with terrain. No plan moved, and no flat city: of the ten pinned cities, only `relief` and `canals`,
+  and only their networks (`test/baseline-179.test.mjs`).
+
 ## 1.8.0 — Phase 9: ten optional stages, a Levels menu, and two reviews (2026-12-25)
 
 Everything new is off by default: without its keys a profile gives its 1.7.9 city, byte for byte, but for the fixes listed

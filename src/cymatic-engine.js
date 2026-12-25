@@ -11,9 +11,9 @@ import { resolveTraffic, resolveGrowth } from './traffic.js';
 import { SHELL, shellGeometry, shellField, partAt, rhoOf, clipToPart, placeGates, longestGap, wallStreet, gateStreets, gateList, wallCheck } from './shell.js';
 import { eraVoices, voiceStreetKm, voiceCheck, VOICES_REPORTED_FROM } from './voices.js';
 import { resolveRivers, buildWaters, waterStats, waterChecks, isletsOf } from './hydrology.js';
-import { resolveEarthworks, piecesOf, gradeStreets, earthworksChecks } from './earthworks.js';
+import { resolveEarthworks, piecesOf, gradeStreets, earthworksChecks, gradedGround } from './earthworks.js';
 
-export const ENGINE_VERSION = '1.8.0';
+export const ENGINE_VERSION = '1.8.1';
 const TAU = Math.PI * 2;
 const G0 = 9.80665;
 
@@ -1950,6 +1950,23 @@ export function octaveBelow(meta) {
   const dom = makeDomain(p), g = sampleGrid(dom, field);
   const segs = marchingSquares(g, 0).map(([a, b]) => [gridPt(dom, g, a), gridPt(dom, g, b)]);
   return { hz, segs, cell: len3(sub(gridPt(dom, g, [1, 0]), gridPt(dom, g, [0, 0]))), field: (P) => field.at(...dom.toNorm(P)).S };
+}
+
+// The ground of a finished layout: P → the same plan position at the height of the ground there (with the cuts and fills
+// of graded streets), or null where the layout cannot say (a heightmap's data is not kept in it). Flat: P itself.
+export function groundOf(layout) {
+  const m = layout.meta, t = m.terrain;
+  if (!t || t.mode === 'flat') return (P) => P;
+  if (t.mode === 'heightmap') return null;
+  const voices = (c) => c.map(({ hz, weight }) => ({ hz, weight }));
+  const F = fieldPreview({
+    frequency: m.frequency, ...(m.chord ? { chord: voices(m.chord) } : null), ...(m.shellChord ? { shellChord: voices(m.shellChord) } : null),
+    plate: m.plate, preset: m.preset === 'custom' ? m.presetSpec : m.preset, fundamentalHz: m.fundamentalHz, driveOffset: m.driveOffset, azimuthal: m.azimuthal, Q: m.Q, seed: m.seed, inverse: m.inverse,
+    terrain: { mode: t.mode, relief: t.relief, ...(t.waterLevel === null ? null : { waterLevel: t.waterLevel }), ...(t.canals ? { canals: true } : null), ...(t.rivers ? { rivers: t.rivers } : null) },
+  });
+  if (F.kind === 'sphere') return F.terrain.lift;
+  const z = gradedGround(layout, (x, y) => F.terrain.z(...F.toNorm([x, 0, y])));
+  return (P) => [P[0], z(P[0], P[2]), P[2]];
 }
 
 // Field only (no city) — for painting the plate under the city and the 2D sand figure.

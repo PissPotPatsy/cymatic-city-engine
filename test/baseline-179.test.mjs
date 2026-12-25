@@ -5,6 +5,7 @@
 //  - every city now reports `layer-clearance` (1.7.9 ran it only with an underworld); it is left out of the comparison here;
 //  - `sphere` and `chord3` are recorded from 1.8.0: 1.7.9 laid service links, and the pipes in them, under buildings, and
 //    did not see streets crossing on the sphere (docs/reviews/PHASE8-REVIEW.md, findings 8 to 10).
+// In 1.8.1 the networks of `relief` and `canals` were recorded again: pipes on slopes are laid clear by height, not by depth.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
