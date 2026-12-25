@@ -234,6 +234,19 @@ test('an island behind a deep moat stays unbuilt: no sewer could be dug to it', 
   for (const c of [...L.checks, ...L.infra.checks]) assert.notEqual(c.status, 'fail', `${c.id}: ${c.value}`);
 });
 
+// Phase 9 review: the links that join stray pieces are laid by the networks, after the plan has made its bridges.
+test('a link that joins a stray piece over a river is a bridge, like any street', () => {
+  const L = withNets({ preset: 'town', plate: 'square', seed: 554, chord: [404.7, 674.8, 315, 530.9, 588.8, 259.6], terrain: { mode: 'valleys', rivers: true } }), near = nearReaches(L, 5), N = L.infra.graph.nodes; let over = 0;
+  for (const [i, e] of L.infra.graph.edges.entries()) {
+    const A = N[e.a].pos, B = N[e.b].pos, steps = Math.ceil(e.len / 2); let wet = false;
+    for (let k = 0; k <= steps && !wet; k++) wet = waterOver(L, near, A[0] + ((B[0] - A[0]) * k) / steps, A[2] + ((B[2] - A[2]) * k) / steps) !== null;
+    if (!wet) continue;
+    if (e.kind === 'service') over++;
+    assert.ok(e.bridge, `street ${i} (${e.kind}, ${e.len.toFixed(0)} m) runs through water`);
+  }
+  assert.ok(over > 0, 'no link crosses water here');
+});
+
 test('the rule can fail: a main or a sewer lifted back to its old depth under a river is seen', () => {
   const L = withNets(PLANS['square town, valleys']), I = L.infra, reg = () => layerClearance(L, I.graph, layerRegistry(L, I));
   const main = I.water.mains.find((m) => m.depth > 2.2); assert.ok(main); const was = main.depth;

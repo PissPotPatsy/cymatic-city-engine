@@ -371,7 +371,8 @@ export function buildInfrastructure(layout) {
   // below each street the lowest bed under it lies; where that is too deep to dig, the networks go round
   const bedUnder = layout.rivers ? new Float64Array(graph.edges.length) : null;
   const beds = bedUnder ? [bedLayer(layout, graph, bedUnder)] : [];
-  if (bedUnder) graph.edges.forEach((e, i) => { if (bedUnder[i] > 0) e.bedUnder = bedUnder[i]; });
+  // (the links that join stray pieces are laid after the plan's bridges: one over water is a bridge too)
+  if (bedUnder) graph.edges.forEach((e, i) => { if (bedUnder[i] > 0) { e.bedUnder = bedUnder[i]; if (e.kind === 'service' || e.kind === 'corridor') e.bridge = true; } });
   const tooDeep = (e) => e.bedUnder > RIVERS.deepest;
   const rng = mulberry32((meta.seed ^ 0x5bd1e995) >>> 0);
 
