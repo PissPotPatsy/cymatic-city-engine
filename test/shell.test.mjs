@@ -30,6 +30,7 @@ const CASES = [
   { preset: 'megastructure', plate: 'square', frequency: 540, shellChord: [300, 450] },
   { preset: 'megastructure', frequency: 90, shellChord: [700] },          // a low mode inside a busy one
   { preset: 'megastructure', frequency: 700, shellChord: [90] },          // and the other way round
+  { preset: 'megastructure', frequency: 46.1, shellChord: [548.7, 106] },  // an interior with no sand line at all
   { preset: { base: 'megastructure', radius: 900 }, frequency: 300, shellChord: [500] },
 ];
 

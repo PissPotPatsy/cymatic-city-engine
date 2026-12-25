@@ -91,6 +91,13 @@ test('eras run in voice order: each voice breaks ground after the one before it 
   assert.equal(JSON.stringify(cityAt(L, { year: 50, horizon: 100 }).layout.roads), JSON.stringify(sim.keyframes[1].layout.roads));
 });
 
+test('a voice near the plate\'s lowest mode, with hardly a sand line of its own, is built and not waited for', { timeout: 120000 }, () => {
+  // its envelope radius came to thousands of plates and the search along it ran for ever (1.7.9, any chord with such a voice)
+  const t = process.cpuUsage(), L = generateCity({ preset: 'town', chord: [300, 46.1, 450, 600] });
+  assert.ok(process.cpuUsage(t).user / 1e6 < 60, 'seconds, not hours');
+  assert.equal(L.meta.chord.length, 4); assert.ok(L.stats.eras[1] > 0, 'it has lots of its own'); assert.ok(voiceCheck(L));
+});
+
 test('six voices are deterministic, and the exports tell them apart', () => {
   const p = { preset: 'town', chord: SIX.map((hz, i) => ({ hz, weight: 1 - 0.05 * i })) };
   const a = toJSON(generateCity(p)), b = toJSON(generateCity(p));

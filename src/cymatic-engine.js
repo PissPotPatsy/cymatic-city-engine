@@ -622,7 +622,7 @@ function makeEnvelope(dom, g, radius) {
   for (let i = 0; i <= ni; i++) {
     let Rj;
     if (sphere) { const sinT = Math.max(0.05, DM.sin((Math.PI * i) / ni)); Rj = Math.min(nj >> 1, Math.max(1, Math.round(radius / ((TAU * dom.Rs * sinT) / nj)))); }
-    else Rj = Math.max(1, Math.round(radius / ((dom.scale * (dom.hi - dom.lo)) / nj)));
+    else Rj = Math.min(nj, Math.max(1, Math.round(radius / ((dom.scale * (dom.hi - dom.lo)) / nj)))); // a voice near its lowest mode has hardly a sand line, and a radius of many plates
     for (let j = 0; j <= nj; j++) {
       let m = 0;
       for (let k = -Rj; k <= Rj; k++) {
