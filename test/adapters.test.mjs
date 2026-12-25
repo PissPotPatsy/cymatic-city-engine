@@ -75,12 +75,39 @@ test('the catacombs and deeps under Sol-Luminary as a mod the game accepts', () 
   mod.maps.forEach(checkMap);
   assert.equal(new Set(mod.maps.map((m) => m.id)).size, 3);
   assert.ok(stats.every((s) => s.open >= 100), 'each dungeon has passages to walk');
-  assert.equal(hash(JSON.stringify(mod)), 'a0ae4303855f935d');
+  assert.equal(hash(JSON.stringify(mod)), '2a2adc0a6373aa12');
   const repo = process.env.OCTAVE_REPO;
   if (repo && existsSync(join(repo, 'js', 'mods.js'))) {
     const MODS = createRequire(import.meta.url)(join(repo, 'js', 'mods.js'));
     const r = MODS.validate(JSON.stringify(mod));
     assert.ok(r.ok, r.errors.join('; ')); assert.deepEqual(r.warnings, []);
+  }
+});
+
+// The game's own collision (js/game.js solidAt, js/maps.js deco): a player reaches 0.24 of a cell each way against walls,
+// and every prop is solid, stopping it within 0.35 + 0.22 of a cell of its centre; the way out is a door that takes
+// you out. Walked on a grid of a twentieth of a cell. Returns whether the way out is reached and the cells walked.
+function walkMap(m) {
+  const N = 20, W = m.w * N, wall = (i, j) => m.rows[j][i] === '1' || m.rows[j][i] === 'X';
+  const solid = (x, y) => [[-0.24, -0.24], [0.24, -0.24], [-0.24, 0.24], [0.24, 0.24]].some(([a, b]) => wall(Math.floor(x + a), Math.floor(y + b))) || m.entities.some((e) => (x - e.x) ** 2 + (y - e.y) ** 2 < 0.57 ** 2);
+  const all = m.rows.join(''), s = all.indexOf('S'), x = all.indexOf('X'), seen = new Uint8Array(W * m.h * N), cells = new Set();
+  const q = [(Math.floor(s / m.w) + 0.5) * N * W + (s % m.w + 0.5) * N]; seen[q[0]] = 1;
+  while (q.length) {
+    const c = q.pop(), i = c % W, j = (c - i) / W; cells.add(Math.floor(j / N) * m.w + Math.floor(i / N));
+    for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const n = (j + b) * W + i + a; if (!seen[n] && !solid((i + a) / N, (j + b) / N)) { seen[n] = 1; q.push(n); } }
+  }
+  const out = [1, -1, m.w, -m.w].some((k) => cells.has(x + k)), stood = new Set(m.entities.map((e) => Math.floor(e.y) * m.w + Math.floor(e.x)));
+  return { out, missed: [...all].flatMap((c, k) => ((c === '.' || c === 'S') && !stood.has(k) && !cells.has(k) ? [k] : [])) };
+}
+
+test('a dungeon can be walked in the game: solid props never close a passage, and the way out hides nothing behind it (Phase 8 review, 1)', () => {
+  const { mod } = toOctaveMod(cityUnder(), { id: 'under_sol_luminary', cityName: 'Sol-Luminary' });
+  const town = toOctaveMod(cityOf({ frequency: 300, preset: 'town', magic: UNDER }), { id: 'under_a_town' }).mod;
+  for (const m of [...mod.maps, ...town.maps]) {
+    const w = walkMap(m);
+    assert.ok(w.out, `${m.name}: the way out is walked to`);
+    assert.deepEqual(w.missed, [], `${m.name}: every open cell is walked to`);
+    assert.ok(m.entities.some((e) => e.sprite === 'lamp'), 'still lit');
   }
 });
 

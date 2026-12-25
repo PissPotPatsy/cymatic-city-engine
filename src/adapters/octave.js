@@ -296,24 +296,38 @@ export function octaveDungeon(infra, { kind = 'catacombs', at, others = [], id, 
   const dist = bfs(open, si, sj);
   // keep only what the stair reaches: anything else is rock you could never walk to
   for (let c = 0; c < open.length; c++) if (dist[c] < 0) open[c] = 0;
-  const reached = dist.reduce((t, d) => t + (d > 0 ? 1 : 0), 0);
-  if (reached < 12) return null;
   // the way out: the nearest other stair inside the window, else the cell farthest from the start
   let exit = -1, how = 'far';
   const inside = others.map((p) => cellOf(p, x0, z0)).filter(([i, j]) => i > 0 && j > 0 && i < MAP_N - 1 && j < MAP_N - 1 && dist[j * MAP_N + i] > 0);
   if (inside.length) { inside.sort((p, q) => dist[p[1] * MAP_N + p[0]] - dist[q[1] * MAP_N + q[0]] || p[1] - q[1] || p[0] - q[0]); exit = inside[0][1] * MAP_N + inside[0][0]; how = 'stair'; }
   else { let best = 0; for (let c = 0; c < dist.length; c++) if (dist[c] > best) { best = dist[c]; exit = c; } }
+  if (exit < 0) return null; // the stair opens on nothing
+  // the way out is a door that takes you out, not one you walk through: what lies only beyond it is rock too
+  open[exit] = 0;
+  const walk = bfs(open, si, sj);
+  let reached = 1;
+  for (let c = 0; c < open.length; c++) if (walk[c] > 0) reached++; else if (walk[c] < 0) open[c] = 0;
+  open[exit] = 1;
+  if (reached < 12) return null;
   // what stands in the passages: a lamp where three ways meet, tombs at the dead ends, bones along the way
   const degree = (c) => { const i = c % MAP_N, j = (c - i) / MAP_N; return NEAR4.reduce((t, [di, dj]) => t + open[(j + dj) * MAP_N + i + di], 0); };
   const start = sj * MAP_N + si, entities = [], used = new Set([start, exit]);
   const put = (c, e) => { const i = c % MAP_N, j = (c - i) / MAP_N; entities.push({ ...e, x: i + 0.5, y: j + 0.5 }); used.add(c); };
   const cells = [...open.keys()].filter((c) => open[c] && !used.has(c)).sort((a, b) => dist[a] - dist[b] || a - b);
+  // the game's props are solid (js/maps.js deco: 0.35 of a cell, and the player's 0.22), so one in a passage a cell wide
+  // stops it: a prop stands only where the way out and every other open cell can still be walked to from the stair
+  const clear = (c) => {
+    const free = open.slice(); free[c] = 0; free[exit] = 0;
+    for (const e of entities) free[(e.y - 0.5) * MAP_N + e.x - 0.5] = 0;
+    const d = bfs(free, si, sj);
+    return NEAR4.some(([di, dj]) => d[exit + dj * MAP_N + di] >= 0) && free.every((o, k) => !o || d[k] >= 0);
+  };
   const spaced = (c, gap) => [...used].every((u) => Math.abs((u % MAP_N) - (c % MAP_N)) + Math.abs(Math.floor(u / MAP_N) - Math.floor(c / MAP_N)) >= gap);
-  for (const c of cells) if (entities.length < 14 && degree(c) >= 3 && spaced(c, 6)) put(c, { kind: 'prop', sprite: 'lamp' });
+  for (const c of cells) if (entities.length < 14 && degree(c) >= 3 && spaced(c, 6) && clear(c)) put(c, { kind: 'prop', sprite: 'lamp' });
   const deco = kind === 'catacombs' ? ['tomb', 'bones', 'grave'] : ['bones', 'crates', 'gear'];
   let d = 0;
-  for (const c of cells) if (entities.length < 30 && degree(c) === 1 && !used.has(c) && spaced(c, 3)) put(c, { kind: 'prop', sprite: deco[d++ % deco.length] });
-  for (const c of cells) if (entities.length < 40 && !used.has(c) && dist[c] % 23 === 11 && degree(c) === 2 && spaced(c, 5)) put(c, { kind: 'prop', sprite: 'bones' });
+  for (const c of cells) if (entities.length < 30 && degree(c) === 1 && !used.has(c) && spaced(c, 3) && clear(c)) put(c, { kind: 'prop', sprite: deco[d++ % deco.length] });
+  for (const c of cells) if (entities.length < 40 && !used.has(c) && dist[c] % 23 === 11 && degree(c) === 2 && spaced(c, 5) && clear(c)) put(c, { kind: 'prop', sprite: 'bones' });
   const rows = [];
   for (let j = 0; j < MAP_N; j++) {
     let row = '';
