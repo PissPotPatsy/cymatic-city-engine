@@ -95,6 +95,15 @@ export function resolveGrowth(g) {
   return { valueFeedback: within(v, 0, 1, 'growth.valueFeedback', ', or true for 0.5') };
 }
 
+// What growth follows when land value feeds back: the wave's amplitude mixed with land value. Value is first put on
+// the amplitude's own scale (the best lot by value takes the highest amplitude, and so on down), so `share` is a
+// true share and the city as a whole grows no faster or slower.
+export function blendValue(amp, value, share) {
+  const down = Array.from(amp).sort((a, b) => b - a), out = new Array(amp.length);
+  Array.from(value, (v, i) => i).sort((a, b) => value[b] - value[a] || a - b).forEach((i, r) => { out[i] = (1 - share) * amp[i] + share * down[r]; });
+  return out;
+}
+
 // ---------------------------------------------------------------- Webster (1958)
 // The cycle that keeps delay least, for lost time L (s) and the sum Y of the phases' critical flow ratios.
 export function websterCycle(lost, Y, lo = SIGNALS.cycleMin, hi = SIGNALS.cycleMax) {
