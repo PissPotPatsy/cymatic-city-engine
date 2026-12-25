@@ -1,0 +1,58 @@
+{
+  "town": {
+    "plan": "21b877b74b0ba581",
+    "networks": "10dcf7b517a41e79",
+    "geojson": "610810a4dc3b78c5",
+    "people": "2363a67560dc8f9d",
+    "growth": "f429180edab4efe1"
+  },
+  "city": {
+    "plan": "28425646f09abc30",
+    "networks": "c63a15ac382b0366",
+    "geojson": "2e91394cade86986"
+  },
+  "square": {
+    "plan": "eecc25df8d26ebe6",
+    "networks": "4292e8d73a18864a",
+    "geojson": "fd1b55c18414fb5c"
+  },
+  "sphere": {
+    "plan": "4b1dce09c61634b9",
+    "networks": "e9e0e5ec61d1227e"
+  },
+  "mega": {
+    "plan": "a177e22f80e81777",
+    "networks": "4c7087d81a73c20c",
+    "geojson": "352765060f132cd0"
+  },
+  "alien": {
+    "plan": "b88d98d11cdcf941",
+    "networks": "53f91d5085d507aa",
+    "geojson": "8790aab72028eb41"
+  },
+  "relief": {
+    "plan": "1aacca9d7aac71aa",
+    "networks": "ac37e71059c401f9",
+    "geojson": "672c680907777f69",
+    "growth": "b3a30514a4798354"
+  },
+  "canals": {
+    "plan": "7a81d074e464fce1",
+    "networks": "c41bf20839a5a6e8",
+    "geojson": "68aba5a79dc21dc9"
+  },
+  "chord3": {
+    "plan": "8e47ae2a150ada20",
+    "networks": "637ba23b13ff351c",
+    "geojson": "5419d1d7fead5270",
+    "people": "d275453cfdb3601a",
+    "growth": "83e52b3ac782dddf"
+  },
+  "magic": {
+    "plan": "b1f4659a64def194",
+    "networks": "22f8df304b858bab",
+    "geojson": "4c94adaf4e61c0cf",
+    "people": "b7fa323e9be09dca",
+    "glb": "ee36ba799d22e7bf"
+  }
+}
