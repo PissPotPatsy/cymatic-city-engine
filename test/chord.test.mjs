@@ -45,9 +45,9 @@ test('a chord of one is the plain frequency, byte for byte; chords are validated
     assert.equal(a, c, 'the chord names the city, not the frequency field');
     assert.equal(JSON.parse(a).meta.chord, null);
   }
-  assert.throws(() => generateCity({ chord: [] }), /1 to 3/);
-  assert.throws(() => generateCity({ chord: [432, 500, 600, 700] }), /1 to 3/);
-  assert.equal(MAX_VOICES, 3);
+  assert.throws(() => generateCity({ chord: [] }), /1 to 6/);
+  assert.throws(() => generateCity({ chord: [432, 500, 600, 700, 800, 900, 1000] }), /1 to 6/); // four to six: test/voices.test.mjs
+  assert.equal(MAX_VOICES, 6);
   assert.throws(() => generateCity({ chord: [432, 5000] }), /outside this plate/);
   assert.throws(() => generateCity({ chord: [432, { hz: 500, weight: 0 }] }), /weight/);
   assert.throws(() => generateCity({ chord: [432, { hz: 500, weight: 2 }] }), /weight/);

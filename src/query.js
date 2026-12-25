@@ -9,12 +9,14 @@
 //   constraints, cheapest checks first: physics constraints prune thousands of frequencies before any city is
 //   built; plan, network and commute constraints are evaluated only as far as needed. Deterministic for a seed.
 // - agentTools(): the engine as JSON-schema tools an agent can call.
-import { generateCity, enumerateModes, drivenResponse, frequencyRange, modeLabel, PLATES, PRESETS, mulberry32, toJSON, ENGINE_VERSION } from './cymatic-engine.js';
+import { generateCity, enumerateModes, drivenResponse, frequencyRange, modeLabel, PLATES, PRESETS, MAX_VOICES, mulberry32, toJSON, ENGINE_VERSION } from './cymatic-engine.js';
 import { buildInfrastructure, TRANSIT, POWER, dijkstra } from './infrastructure.js';
 import { impact as failImpact, buildCity } from './simulation.js';
 import { people as runPeople } from './people.js';
 import { galleryDistances, farthestPoint } from './underworld.js';
 import { cityLevels, layersAt } from './levels.js';
+import { paraphrase, overreach, refusal, closestTo } from './paraphrase.js';
+import { QUERY_LINKS, linkText, readAny, readJoins, joinRows, chordSizes, distinctVoices, drawChords } from './joins.js';
 import { DM } from './detmath.js';
 
 const dist = (a, b) => DM.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -40,7 +42,7 @@ export function cityOf(x) {
 // Each collection lists its fields; fields marked `needs` pull in a model only when a query touches them.
 const FIELDS = {
   buildings: {
-    index: 'position in layout.buildings', district: 'district id', zone: 'core | mixed | residential | green', era: 'chord voice (0-based) or null',
+    index: 'position in layout.buildings', district: 'district id', zone: 'core | mixed | residential | green', era: 'chord voice (0-based) or null', part: 'shell | interior, or null without a shell chord',
     floors: 'floors', h: 'height (m)', w: 'width (m)', d: 'depth (m)', amp: 'plate amplitude under it (0–1)', landmark: 'district landmark',
     x: 'east (m)', z: 'south (m)', elevation: 'ground elevation (m)', ward: 'ward holding it (0-based) or null',
     residents: { doc: 'residents', needs: 'infra' }, jobs: { doc: 'jobs', needs: 'infra' }, node: { doc: 'street node it connects to', needs: 'infra' },
@@ -50,7 +52,7 @@ const FIELDS = {
     status: { doc: 'with `fail`: lost | degraded | ok', needs: 'fail' },
   },
   streets: {
-    index: 'graph edge index', kind: 'boulevard | ring | spoke | wall | service | corridor', w: 'width (m)', length: 'length (m)', era: 'chord voice or null', bridge: 'over water',
+    index: 'graph edge index', kind: 'boulevard | ring | spoke | wall | service | corridor', w: 'width (m)', length: 'length (m)', era: 'chord voice or null', part: 'shell | interior, or null without a shell chord', gate: 'gate through the shell wall (0-based) or null', bridge: 'over water',
     flow: { doc: 'peak-hour cars, both ways', needs: 'people' }, vc: { doc: 'volume / capacity at the peak', needs: 'people' }, speed: { doc: 'peak speed (km/h)', needs: 'people' },
     lanes: { doc: 'lanes provided', needs: 'people' }, lanesNeeded: { doc: 'lanes the peak flow needs', needs: 'people' },
     delay: { doc: 'seconds a car waits at the signals it ends at (traffic.signals; else null)', needs: 'people' },
@@ -88,6 +90,7 @@ const FIELDS = {
   galleries: { index: 'catacomb gallery index (0-based)', edge: 'street edge it runs under', length: 'length (m)', crown: 'depth of its crown (m)', floor: 'depth of its floor (m)', toEntrance: 'farthest point from an entrance, along galleries (m)', x: 'east of its middle (m)', z: 'south of its middle (m)' },
 };
 export const COLLECTIONS = Object.keys(FIELDS);
+export { QUERY_LINKS };
 // collections answered from the plan alone; the rest need the networks
 const PLAN_LEVEL = new Set(['buildings', 'districts', 'wards', 'nexuses']);
 const needOf = (coll, f) => { const d = FIELDS[coll]?.[f]; return d && typeof d === 'object' ? d.needs : null; };
@@ -102,7 +105,7 @@ function rowsOf(city, coll, needs, failed) {
     const P = needs.has('people') ? city.people : null;
     const feeder = needs.has('infra') ? city.infra.power.nodeFeeder : null, tapOf = needs.has('infra') ? tapsOf(city.infra) : null;
     return L.buildings.map((b, i) => {
-      const r = { index: i, district: b.district, zone: b.zone, era: b.era ?? null, floors: b.floors, h: b.h, w: b.w, d: b.d, amp: b.amp, landmark: !!b.landmark, x: b.pos[0], z: b.pos[2], elevation: b.elevation ?? 0, ward: b.ward ?? null };
+      const r = { index: i, district: b.district, zone: b.zone, era: b.era ?? null, part: b.part ?? null, floors: b.floors, h: b.h, w: b.w, d: b.d, amp: b.amp, landmark: !!b.landmark, x: b.pos[0], z: b.pos[2], elevation: b.elevation ?? 0, ward: b.ward ?? null };
       const l = lat?.get(i), node = l ? l.node : -1;
       if (needs.has('infra')) {
         r.residents = l ? l.residents : 0; r.jobs = l ? l.jobs : 0; r.node = node;
@@ -117,7 +120,7 @@ function rowsOf(city, coll, needs, failed) {
   if (coll === 'streets') {
     const G = city.infra.graph, P = needs.has('people') ? city.people : null;
     return G.edges.map((e, i) => {
-      const r = { index: i, kind: e.kind, w: e.w, length: e.len, era: e.era ?? null, bridge: !!e.bridge };
+      const r = { index: i, kind: e.kind, w: e.w, length: e.len, era: e.era ?? null, part: e.part ?? null, gate: e.gate ?? null, bridge: !!e.bridge };
       if (P) { const T = P.traffic; r.flow = T.edgeFlow[i]; r.vc = T.vc[i]; r.speed = T.speedKmh[i]; r.lanes = T.lanes[i]; r.lanesNeeded = T.lanesNeeded[i]; r.delay = P.signals ? P.signals.edgeDelay[i] : null; }
       return r;
     });
@@ -203,6 +206,8 @@ const shownRow = (r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k,
 // Run a structured query. q = { from, where?: [{field, op, value}], fail?: {kind, index}, groupBy?, aggregate?: {name: 'count' | 'sum:field' | ...},
 // orderBy?: [{field, dir}], limit?, fields? }. Returns { query, rows, count, total, computed[] }.
 // `count` is the number of result rows before `limit`: matching rows, groups with groupBy, 1 with an aggregate.
+// `any` adds an "or" to `where`, and `join` puts rows of linked collections beside each row (src/joins.js); their
+// fields are then named `collection.field` everywhere, and `total` counts the joined rows.
 // With groupBy or aggregate, `orderBy` and `fields` may name the output columns (the group field and the aggregate names).
 export function query(cityLike, q) {
   if (!q || typeof q !== 'object') throw new Error('A query is an object: { from, where, groupBy, aggregate, orderBy, limit }');
@@ -211,33 +216,47 @@ export function query(cityLike, q) {
   const where = q.where ?? [], fields = FIELDS[coll];
   const aggregate = q.aggregate ?? null, grouped = !!(q.groupBy || aggregate);
   const outCols = new Set(grouped ? [...(q.groupBy ? [q.groupBy] : []), ...Object.keys(aggregate ?? { count: 'count' })] : []);
-  const noField = (f) => new Error(`"${coll}" has no field "${f}". Fields: ${Object.keys(fields).join(', ')}`);
-  const input = new Set([...where.map((w) => w.field), ...(q.groupBy ? [q.groupBy] : [])]);
+  const any = q.any === undefined ? null : readAny(q.any), joins = q.join === undefined ? [] : readJoins(q.join, coll, COLLECTIONS);
+  // a field is the collection's own, or a joined one's by its prefix: → [join or null, field]
+  const place = (f) => { const dot = String(f).indexOf('.'), j = dot < 0 ? null : joins.find((x) => x.as === f.slice(0, dot)) ?? null; return j ? [j, f.slice(dot + 1)] : [null, f]; };
+  const isField = (f) => { const [j, name] = place(f); return name in (j ? FIELDS[j.coll] : fields); };
+  const noField = (f) => { const [j, name] = place(f); return new Error(`"${j ? j.as : coll}" has no field "${name}". Fields: ${Object.keys(j ? FIELDS[j.coll] : fields).join(', ')}`); };
+  const conditions = any ? [...where, ...any.flat()] : where;
+  const input = new Set([...conditions.map((w) => w.field), ...(q.groupBy ? [q.groupBy] : [])]);
   if (aggregate) for (const spec of Object.values(aggregate)) {
     const [fn, f] = String(spec).split(':');
     if (!AGGS.includes(fn)) throw new Error(`Unknown aggregate "${fn}" (${AGGS.join(', ')})`);
     if (fn !== 'count' && !f) throw new Error(`Aggregate "${fn}" needs a field: "${fn}:<field>"`);
     if (f) input.add(f);
   }
-  for (const f of input) if (!(f in fields)) throw noField(f);
+  for (const f of input) if (!isField(f)) throw noField(f);
   const output = [...(q.orderBy ?? []).map((o) => o.field), ...(q.fields ?? [])];
-  for (const f of output) if (grouped ? !outCols.has(f) : !(f in fields)) throw grouped ? new Error(`With groupBy or aggregate, order and fields name the output columns: ${[...outCols].join(', ')}`) : noField(f);
-  for (const w of where) if (!OPS[w.op]) throw new Error(`Unknown operator "${w.op}" (${QUERY_OPS.join(' ')})`);
+  for (const f of output) if (grouped ? !outCols.has(f) : !isField(f)) throw grouped ? new Error(`With groupBy or aggregate, order and fields name the output columns: ${[...outCols].join(', ')}`) : noField(f);
+  for (const w of conditions) if (!OPS[w.op]) throw new Error(`Unknown operator "${w.op}" (${QUERY_OPS.join(' ')})`);
   const touched = new Set([...input, ...(grouped ? [] : output)]);
-  const needs = new Set([...touched].map((f) => needOf(coll, f)).filter(Boolean));
-  if (!PLAN_LEVEL.has(coll)) needs.add('infra');
-  if (coll === 'signals' || coll === 'parking') needs.add('people');
+  // what each collection needs: its touched fields' models, and the networks for one that is made of them
+  const needsOf = (c, names) => { const n = new Set(names.map((f) => needOf(c, f)).filter(Boolean)); if (!PLAN_LEVEL.has(c)) n.add('infra'); if (c === 'signals' || c === 'parking') n.add('people'); return n; };
+  const own = (j) => [...touched].map(place).filter(([x]) => x === j).map(([, name]) => name);
+  const needs = needsOf(coll, [...own(null), ...joins.map((j) => j.left)]);
+  const joined = joins.map((j) => needsOf(j.coll, [...own(j), j.right]));
+  const colls = [coll, ...joins.map((j) => j.coll)];
   let failed = null;
   if (q.fail) {
-    if (coll !== 'buildings' && coll !== 'districts') throw new Error('`fail` applies to buildings and districts');
+    if (!colls.includes('buildings') && !colls.includes('districts')) throw new Error('`fail` applies to buildings and districts');
     const r = failImpact(city.layout, city.infra, q.fail);
     failed = { lost: new Set(r.affected), degraded: new Set(r.degraded), result: r };
     needs.add('fail');
   }
-  if (needs.has('fail') && !failed) throw new Error('Fields `status`, `lost`, `lostPeople` and `degraded` need a `fail: {kind, index}`');
+  if ((needs.has('fail') || joined.some((n) => n.has('fail'))) && !failed) throw new Error('Fields `status`, `lost`, `lostPeople` and `degraded` need a `fail: {kind, index}`');
   if (coll === 'districts') needs.add('infra');
-  const all = rowsOf(city, coll, needs, failed);
-  let rows = all.filter((r) => where.every((w) => OPS[w.op](r[w.field], w.value)));
+  let all = rowsOf(city, coll, needs, failed);
+  joins.forEach((j, i) => {
+    if (j.coll === 'districts') joined[i].add('infra');
+    all = joinRows(all, j, rowsOf(city, j.coll, joined[i], failed), FIELDS[j.coll]);
+    for (const n of joined[i]) needs.add(n);
+  });
+  const holds = (r, w) => OPS[w.op](r[w.field], w.value);
+  let rows = all.filter((r) => where.every((w) => holds(r, w)) && (!any || any.some((g) => g.every((w) => holds(r, w)))));
   if (q.groupBy) {
     const groups = new Map();
     for (const r of rows) { const k = r[q.groupBy] ?? null; (groups.get(k) ?? groups.set(k, []).get(k)).push(r); }
@@ -353,8 +372,23 @@ export const ASK_MAGIC_EXAMPLES = [
 ];
 // Questions about signals, parking and trips; they need the profile's traffic key.
 export const ASK_TRAFFIC_EXAMPLES = ['How many signals are there?', 'What is the slowest signal?', 'How many parking spaces are there?', 'Where is parking hardest?', 'How many trips are there a day?'];
+// `paraphrase: true` (Phase 9i): a question the templates do not take is read more loosely, as the plain question it
+// amounts to (`readAs` in the answer), or refused with the closest plain questions (`closest` on the error).
+function askLoosely(cityLike, text) {
+  const city = cityOf(cityLike), why = overreach(text);
+  if (why) throw refusal({ reason: 'unknown', why, closest: closestTo(text) });
+  try { return { ...ask(city, text), readAs: String(text).trim() }; } catch (e) { if (e.code !== 'not-understood') throw e; }
+  const r = paraphrase(text);
+  if (!r.ok) throw refusal(r);
+  if (r.question === 'how many buildings are there') { // the one question with no plain template
+    const q = { from: 'buildings', aggregate: { count: 'count' } }, a = query(city, q), n = a.rows[0].count;
+    return { understood: q, rows: a.rows, answer: `${n.toLocaleString('en-US')} ${plural(n, 'building', 'buildings')}.`, readAs: r.question };
+  }
+  return { ...ask(city, r.question), readAs: r.question };
+}
 // Turn a question into a structured query (or a suggestion) and answer it. Returns { understood, answer, rows, ... }.
-export function ask(cityLike, text) {
+export function ask(cityLike, text, opts = {}) {
+  if (opts?.paraphrase) return askLoosely(cityLike, text);
   const t = String(text ?? '').trim().toLowerCase().replace(/\s*[?.!]+$/, '').replace(/\s+/g, ' ')
     .replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\b/g, (w) => String(NUMBER_WORDS[w]));
   const city = cityOf(cityLike);
@@ -510,7 +544,7 @@ export function ask(cityLike, text) {
     const s = suggest(city, 'metro-station');
     return { understood: { suggest: 'metro-station' }, rows: s.candidates.map(({ pos, ...c }) => c), answer: s.text + (city.infra.transit.stations.length ? '' : ' (This city has no metro yet.)') };
   }
-  throw new Error(`I didn't understand that. Try one of: ${[...ASK_EXAMPLES, ...ASK_MAGIC_EXAMPLES, ...ASK_TRAFFIC_EXAMPLES].join(' · ')} — or send a structured query.`);
+  throw Object.assign(new Error(`I didn't understand that. Try one of: ${[...ASK_EXAMPLES, ...ASK_MAGIC_EXAMPLES, ...ASK_TRAFFIC_EXAMPLES].join(' · ')} — or send a structured query.`), { code: 'not-understood' });
 }
 
 // ---------------------------------------------------------------- metrics for the inverse problem
@@ -547,9 +581,20 @@ export const METRICS = {
   tripsPerDay: { stage: 'people', label: 'Trips a day', doc: 'trips of every purpose a day (needs traffic.trips "all")' },
 };
 const STAGES = ['physics', 'plan', 'infra', 'people'];
-function physicsOf(p) {
-  const modes = enumerateModes({ plate: p.plate, fundamentalHz: p.fundamentalHz, driveOffset: p.driveOffset, azimuthal: p.azimuthal });
-  const r = drivenResponse(modes, p.frequency, p.Q ?? 100), d = r.active[0];
+// `modesOf(p)` may hand over modes already worked out for the plate and drive point (a search asks for them hundreds of times)
+const modesOfPlate = (p) => enumerateModes({ plate: p.plate, fundamentalHz: p.fundamentalHz, driveOffset: p.driveOffset, azimuthal: p.azimuthal });
+function physicsOf(p, modesOf = modesOfPlate) {
+  if (p.shellChord) { // named for its interior; as sharp as the mean over all its voices
+    const inner = physicsOf({ ...p, shellChord: null }, modesOf), shell = physicsOf({ ...p, shellChord: null, chord: p.shellChord }, modesOf);
+    const n = Array.isArray(p.chord) ? p.chord.length : 1, m = p.shellChord.length;
+    return { ...inner, sharpness: (n * inner.sharpness + m * shell.sharpness) / (n + m) };
+  }
+  if (Array.isArray(p.chord) && p.chord.length) { // named for its first voice; as sharp as the weighted mean of its voices
+    const vs = p.chord.map((v) => (v && typeof v === 'object' ? { hz: Number(v.hz), weight: v.weight ?? 1 } : { hz: Number(v), weight: 1 }));
+    const each = vs.map((v) => physicsOf({ ...p, chord: null, frequency: v.hz }, modesOf)), wsum = vs.reduce((s, v) => s + v.weight, 0);
+    return { ...each[0], sharpness: each.reduce((s, x, i) => s + vs[i].weight * x.sharpness, 0) / wsum, dominant: each.map((x) => x.dominant).join(' + ') };
+  }
+  const r = drivenResponse(modesOf(p), p.frequency, p.Q ?? 100), d = r.active[0];
   const circle = p.plate === 'circle';
   return { frequency: p.frequency, sharpness: r.sharpness, nodalDiameters: circle ? d.m : NaN, nodalCircles: circle ? d.n : NaN, radialBoulevards: circle ? 2 * d.m : NaN, dominant: modeLabel(d) };
 }
@@ -582,7 +627,7 @@ export function metricsOf(profile, names, opts = {}) {
   }
   return Object.fromEntries([...want].map((n) => [n, out[n]]));
 }
-const resolvedProfile = (p) => ({ plate: p.plate ?? 'circle', fundamentalHz: p.fundamentalHz ?? PLATES[p.plate ?? 'circle'].defaultFundamental, driveOffset: p.driveOffset ?? ((p.plate ?? 'circle') === 'square' ? 0 : 0.37), azimuthal: p.azimuthal, frequency: p.frequency ?? 432, Q: p.Q ?? 100 });
+const resolvedProfile = (p) => ({ plate: p.plate ?? 'circle', fundamentalHz: p.fundamentalHz ?? PLATES[p.plate ?? 'circle'].defaultFundamental, driveOffset: p.driveOffset ?? ((p.plate ?? 'circle') === 'square' ? 0 : 0.37), azimuthal: p.azimuthal, frequency: p.frequency ?? 432, Q: p.Q ?? 100, chord: p.chord, shellChord: p.shellChord });
 
 // How far a value is from satisfying a constraint, relative to the constraint's scale (0 = satisfied).
 function violation(v, c) {
@@ -602,14 +647,17 @@ function violation(v, c) {
 }
 export const satisfies = (v, c) => violation(v, c) === 0;
 
-// The inverse problem. spec = { base: profile, vary: { frequency: [lo, hi] | true, Q: [lo, hi], driveOffset: [lo, hi], plate: [..] },
+// The inverse problem. spec = { base: profile, vary: { frequency: [lo, hi] | true, Q: [lo, hi], driveOffset: [lo, hi], plate: [..], chord: true | [2, 3] },
 // constraints: [{ metric, op, value, value2? }], objective?: { metric, dir: 'min' | 'max' }, budget = 24 cities, top = 5, seed = 1, scan = 600 }.
 export function search(spec, onProgress = () => {}) {
   if (spec.base?.year !== undefined) throw new Error('search compares plans: remove the base profile\'s year (measure a year of one result with buildCity or cymatic generate --year)');
   const base = { plate: 'circle', preset: 'city', ...(spec.base ?? {}) };
   delete base.horizon; // a horizon without a year changes nothing
-  delete base.frequency; delete base.chord; // the search sets the frequency; chords are not searched
+  delete base.frequency; delete base.chord; // the search sets the frequency, or with `vary.chord` the chord
   const vary = spec.vary ?? { frequency: true };
+  const sizes = chordSizes(vary.chord); // chords of two and three voices (Phase 9j), or null for single frequencies
+  const modeCache = new Map(), modesOf = (p) => { const k = `${p.plate}|${p.fundamentalHz}|${p.driveOffset}|${p.azimuthal}`; return modeCache.get(k) ?? modeCache.set(k, modesOfPlate(p)).get(k); };
+  const noMode = (m) => { if (sizes && METRICS[m]?.circleOnly) throw new Error(`"${m}" belongs to a single frequency: every voice of a chord has its own`); };
   const plates0 = Array.isArray(spec.vary?.plate) ? spec.vary.plate : [base.plate];
   const constraints = (spec.constraints ?? []).map((c0) => {
     if (!METRICS[c0.metric]) throw new Error(`Unknown metric "${c0.metric}". Metrics: ${Object.keys(METRICS).join(', ')}`);
@@ -618,10 +666,12 @@ export function search(spec, onProgress = () => {}) {
     else { if (typeof c.value !== 'number' || !Number.isFinite(c.value)) throw new Error(`"${c.metric}" needs a number`); }
     if (c.op === 'between' && !(Number.isFinite(c.value2) && c.value2 >= c.value)) throw new Error(`"between" needs value ≤ value2 (got ${c.value} and ${c.value2})`);
     if (METRICS[c.metric].circleOnly && !plates0.includes('circle')) throw new Error(`"${c.metric}" is defined on the circular membrane only (searching ${plates0.join(', ')})`);
+    noMode(c.metric);
     violation(1, c); return c;
   });
   const objective = spec.objective ?? null;
   if (objective && !METRICS[objective.metric]) throw new Error(`Unknown objective metric "${objective.metric}"`);
+  if (objective) noMode(objective.metric);
   const budget = Math.max(1, spec.budget ?? 24), top = Math.max(1, spec.top ?? 5), scan = Math.max(20, spec.scan ?? 600);
   const rng = mulberry32((spec.seed ?? 1) >>> 0);
   const plates = Array.isArray(vary.plate) ? vary.plate : [base.plate];
@@ -647,20 +697,27 @@ export function search(spec, onProgress = () => {}) {
       let r; try { r = drivenResponse(md, f, Q); } catch { continue; }
       const d = r.active[0], circle = plate === 'circle';
       const phys = { frequency: f, sharpness: r.sharpness, nodalDiameters: circle ? d.m : NaN, nodalCircles: circle ? d.n : NaN, radialBoulevards: circle ? 2 * d.m : NaN };
-      const v = byStage('physics').reduce((s, c) => s + violation(phys[c.metric], c), 0);
+      const v = sizes ? 0 : byStage('physics').reduce((s, c) => s + violation(phys[c.metric], c), 0); // a chord is judged as a chord
       if (v > 0) continue;
       const key = `${plate}|${modeLabel(d)}|${Dr ? Math.round(driveOffset * 10) : ''}`;
       const cand = { profile: { ...base, plate, frequency: round(f, 2), Q: round(Q, 2), ...(Dr ? { driveOffset: round(driveOffset, 3) } : {}) }, physics: phys, dominant: modeLabel(d) };
       if (!best.has(key) || phys.sharpness > best.get(key).physics.sharpness) best.set(key, cand);
     }
-    pool.push(...best.values());
+    if (!sizes) { pool.push(...best.values()); continue; }
+    // chords are drawn from those representatives: as many draws as frequencies scanned, no set of modes twice
+    const singles = [...best.values()];
+    if (!drawChords(singles, sizes, scan, mulberry32(1)).length) throw new Error(`No chord of ${sizes.join(' or ')} distinct voices between ${lo.toFixed(1)} and ${hi.toFixed(1)} Hz on the ${plate} plate (${singles.length} pattern${singles.length === 1 ? '' : 's'} there)`);
+    for (const voices of drawChords(singles, sizes, scan, rng)) {
+      const { frequency: _f, ...first } = voices[0].profile, c = chordCandidate({ ...first, chord: voices.map((x) => x.profile.frequency) }, modesOf);
+      if (byStage('physics').every((x) => violation(c.physics[x.metric], x) === 0)) pool.push(c);
+    }
   }
   const scanned = pool.length;
   // physics-only searches are answered without building anything
   const score = (c) => (objective ? (objective.dir === 'max' ? -1 : 1) * c.metrics[objective.metric] : -c.physics.sharpness);
   if (deepest === 'physics') {
     const done = pool.map((c) => ({ ...c, metrics: Object.fromEntries([...constraints.map((x) => x.metric), ...(objective ? [objective.metric] : [])].map((n) => [n, c.physics[n]])), feasible: true, violation: 0 }));
-    done.sort((a, b) => score(a) - score(b) || a.profile.frequency - b.profile.frequency);
+    done.sort((a, b) => score(a) - score(b) || leadOf(a) - leadOf(b));
     return { candidates: done.slice(0, top).map(clean), nearMisses: [], evaluated: 0, scanned, budget, patterns: done.length, text: summaryText(done.length, 0, scanned) };
   }
   // 2. order the pool (sharp patterns first, seeded jitter), then build cities stage by stage within the budget
@@ -700,16 +757,26 @@ export function search(spec, onProgress = () => {}) {
     const [vlo, vhi] = Array.isArray(vary.frequency) ? [Math.max(flo, vary.frequency[0]), Math.min(fhi, vary.frequency[1])] : [flo, fhi];
     const f = Math.min(vhi, Math.max(vlo, p.frequency * (1 + (rng() - 0.5) * 0.06)));
     const Q = vary.Q ? Math.min(vary.Q[1], Math.max(vary.Q[0], p.Q * DM.pow(1.5, rng() * 2 - 1))) : p.Q;
+    if (sizes) { // one voice moves at a time
+      const k = Math.floor(rng() * p.chord.length), hz = p.chord.map((x, n) => (n === k ? round(Math.min(vhi, Math.max(vlo, x * (1 + (rng() - 0.5) * 0.06))), 2) : x)).sort((a, b) => a - b);
+      if (!distinctVoices(hz)) continue;
+      const c = chordCandidate({ ...p, chord: hz, Q: round(Q, 2) }, modesOf);
+      if (byStage('physics').every((x) => violation(c.physics[x.metric], x) === 0)) evaluate(c);
+      continue;
+    }
     const prof = { ...p, frequency: round(f, 2), Q: round(Q, 2) };
     const phys = physicsOf(resolvedProfile(prof));
     if (byStage('physics').some((c) => violation(phys[c.metric], c) > 0)) continue;
     evaluate({ profile: prof, physics: phys, dominant: phys.dominant });
   }
   if (tried.length && tried.every((t) => t.error)) throw new Error(`Every city in the search failed to build: ${tried[0].error}`);
-  const feasible = tried.filter((t) => t.feasible).sort((a, b) => score(a) - score(b) || a.profile.frequency - b.profile.frequency);
+  const feasible = tried.filter((t) => t.feasible).sort((a, b) => score(a) - score(b) || leadOf(a) - leadOf(b));
   const misses = tried.filter((t) => !t.feasible).sort((a, b) => a.violation - b.violation);
   return { candidates: distinctFirst(feasible, top).map(clean), nearMisses: distinctFirst(misses, 3).map(clean), evaluated: tried.length, scanned, budget, patterns: new Set(feasible.map(patternOf)).size, failed: tried.filter((t) => t.error).length, text: summaryText(feasible.length, tried.length, scanned, new Set(feasible.map(patternOf)).size) + (tried.some((t) => t.error) ? ` ${tried.filter((t) => t.error).length} failed to build (${tried.find((t) => t.error).error}).` : '') };
 }
+// a chord as a search candidate: the physics of all its voices, measured on the profile as it is written
+function chordCandidate(profile, modesOf) { const physics = physicsOf(resolvedProfile(profile), modesOf); return { profile, physics, dominant: physics.dominant }; }
+const leadOf = (c) => c.profile.frequency ?? c.profile.chord[0];
 const clean = (c) => ({ profile: c.profile, dominant: c.dominant, metrics: c.metrics, feasible: c.feasible, violation: c.violation, ...(c.error ? { error: c.error } : {}) });
 // one result per pattern (plate + dominant mode) first, in rank order; then the rest, so near-copies come last
 const patternOf = (c) => `${c.profile.plate}|${c.dominant}`;
@@ -723,23 +790,25 @@ const summaryText = (n, evaluated, scanned, patterns = n) => `${n} plan${n === 1
 // ---------------------------------------------------------------- the engine as agent tools
 // JSON-schema tools with run(input, state): state.city holds the current city between calls.
 export function agentTools() {
-  const profileSchema = { type: 'object', description: 'a city profile: frequency or chord, plate, preset, seed, Q, gravity, material, terrain, enforce, traffic { signals, parking, trips: "all" }, growth { valueFeedback } …; with year (and horizon, default 100) the city at that year of its growth', properties: { year: { type: 'number', description: 'a year of the growth (above 0, at most the horizon); omit for the plan' }, horizon: { type: 'number', description: 'years the growth takes to complete the plan (5 or more; default 100)' } }, additionalProperties: true };
+  const voice = { anyOf: [{ type: 'number' }, { type: 'object', properties: { hz: { type: 'number' }, weight: { type: 'number', description: '0.01 to 1 (default 1)' } }, required: ['hz'] }] };
+  const condition = { type: 'object', properties: { field: { type: 'string' }, op: { type: 'string', enum: QUERY_OPS }, value: {} }, required: ['field', 'op', 'value'] };
+  const profileSchema = { type: 'object', description: 'a city profile: frequency or chord, plate, preset, seed, Q, gravity, material, terrain, enforce, traffic { signals, parking, trips: "all" }, growth { valueFeedback } …; with year (and horizon, default 100) the city at that year of its growth', properties: { chord: { type: 'array', minItems: 1, maxItems: MAX_VOICES, items: voice, description: 'one to six drive frequencies in place of `frequency`, oldest era first' }, shellChord: { type: 'array', minItems: 1, maxItems: MAX_VOICES, items: voice, description: 'megastructures only: a chord for the outer shell; `frequency` or `chord` is then the interior\'s' }, year: { type: 'number', description: 'a year of the growth (above 0, at most the horizon); omit for the plan' }, horizon: { type: 'number', description: 'years the growth takes to complete the plan (5 or more; default 100)' } }, additionalProperties: true };
   const constraint = { type: 'object', properties: { metric: { type: 'string', enum: Object.keys(METRICS) }, op: { type: 'string', enum: ['=', '!=', '>', '>=', '<', '<=', 'between'] }, value: { type: ['number', 'boolean'] }, value2: { type: 'number', description: 'upper bound for between' } }, required: ['metric', 'op', 'value'] };
   return [
     { name: 'generate_city', description: `Generate a city (Cymatic City Engine ${ENGINE_VERSION}) from a profile and make it the current city. Returns its headline stats and failing checks.`,
       input_schema: { type: 'object', properties: { profile: profileSchema }, required: ['profile'] },
       run: ({ profile }, state) => { state.city = cityOf(profile); const L = state.city.layout; return { meta: { frequency: L.meta.frequency, chord: L.meta.chord?.map((v) => v.hz) ?? null, plate: L.meta.plate, preset: L.meta.preset, dominant: L.meta.dominant, year: L.meta.year ?? null, horizon: L.meta.year === undefined ? null : L.meta.horizon }, stats: planOf(L), failingChecks: L.checks.filter((c) => c.status === 'fail').map((c) => c.id) }; } },
-    { name: 'query_city', description: `Structured query over the current city. Collections and fields: ${COLLECTIONS.map((c) => `${c}(${Object.keys(FIELDS[c]).join(',')})`).join('; ')}. Operators: ${QUERY_OPS.join(' ')}. Aggregates: count, sum:f, mean:f, min:f, max:f. \`fail: {kind, index}\` (0-based) adds per-building status and per-district losses.`,
-      input_schema: { type: 'object', properties: { from: { type: 'string', enum: COLLECTIONS }, where: { type: 'array', items: { type: 'object', properties: { field: { type: 'string' }, op: { type: 'string', enum: QUERY_OPS }, value: {} }, required: ['field', 'op', 'value'] } }, fail: { type: 'object', properties: { kind: { type: 'string', enum: ['tower', 'waterplant', 'water', 'treatment', 'lift', 'sewer', 'plant', 'substation', 'power', 'transmission', 'transit', 'station', 'ward'] }, index: { type: 'integer', minimum: 0, description: '0-based' } }, required: ['kind', 'index'] }, groupBy: { type: 'string' }, aggregate: { type: 'object', additionalProperties: { type: 'string' } }, orderBy: { type: 'array', items: { type: 'object', properties: { field: { type: 'string' }, dir: { type: 'string', enum: ['asc', 'desc'] } } } }, limit: { type: 'integer' }, fields: { type: 'array', items: { type: 'string' } } }, required: ['from'] },
+    { name: 'query_city', description: `Structured query over the current city. Collections and fields: ${COLLECTIONS.map((c) => `${c}(${Object.keys(FIELDS[c]).join(',')})`).join('; ')}. Operators: ${QUERY_OPS.join(' ')}. Aggregates: count, sum:f, mean:f, min:f, max:f. \`fail: {kind, index}\` (0-based) adds per-building status and per-district losses. \`join\` follows these links, from either end: ${linkText()}.`,
+      input_schema: { type: 'object', properties: { from: { type: 'string', enum: COLLECTIONS }, where: { type: 'array', items: condition }, any: { type: 'array', minItems: 1, items: { anyOf: [condition, { type: 'array', minItems: 1, items: condition }] }, description: 'an "or": a row must also meet one entry; a list inside is an "and"' }, join: { type: 'array', minItems: 1, items: { type: 'object', properties: { with: { type: 'string', enum: COLLECTIONS }, on: { type: 'string', description: 'field of `from` that names a row of `with`' }, by: { type: 'string', description: 'or: field of `with` that names a row of `from`' }, as: { type: 'string', description: 'prefix for its fields (default: the collection)' }, keep: { type: 'boolean', description: 'keep rows without a partner, with nulls (default false)' } }, required: ['with'] }, description: 'rows of linked collections; their fields are then "collection.field"' }, fail: { type: 'object', properties: { kind: { type: 'string', enum: ['tower', 'waterplant', 'water', 'treatment', 'lift', 'sewer', 'plant', 'substation', 'power', 'transmission', 'transit', 'station', 'ward'] }, index: { type: 'integer', minimum: 0, description: '0-based' } }, required: ['kind', 'index'] }, groupBy: { type: 'string' }, aggregate: { type: 'object', additionalProperties: { type: 'string' } }, orderBy: { type: 'array', items: { type: 'object', properties: { field: { type: 'string' }, dir: { type: 'string', enum: ['asc', 'desc'] } } } }, limit: { type: 'integer' }, fields: { type: 'array', items: { type: 'string' } } }, required: ['from'] },
       run: (q, state) => { if (!state.city) throw new Error('Generate a city first'); const r = query(state.city, q); return { rows: r.rows.slice(0, 200), count: r.count, total: r.total, failure: r.failure ?? null }; } },
     { name: 'ask_city', description: `Ask the current city a question in plain English (template parser). Examples: ${ASK_EXAMPLES.join(' | ')}; with wards or the ley: ${ASK_MAGIC_EXAMPLES.join(' | ')}; with traffic: ${ASK_TRAFFIC_EXAMPLES.join(' | ')}`,
-      input_schema: { type: 'object', properties: { question: { type: 'string' } }, required: ['question'] },
-      run: ({ question }, state) => { if (!state.city) throw new Error('Generate a city first'); const r = ask(state.city, question); return { answer: r.answer, understood: r.understood, rows: (r.rows ?? []).slice(0, 50) }; } },
+      input_schema: { type: 'object', properties: { question: { type: 'string' }, loose: { type: 'boolean', description: 'read synonyms and other word orders of the same questions; `readAs` says how it was read (default false)' } }, required: ['question'] },
+      run: ({ question, loose }, state) => { if (!state.city) throw new Error('Generate a city first'); const r = ask(state.city, question, { paraphrase: loose === true }); return { answer: r.answer, understood: r.understood, ...(r.readAs ? { readAs: r.readAs } : null), rows: (r.rows ?? []).slice(0, 50) }; } },
     { name: 'suggest_metro_station', description: 'Where a new metro station would bring the most residents and jobs within 1.2 km of the metro, at the minimum spacing, with the street length to the nearest station.',
       input_schema: { type: 'object', properties: { top: { type: 'integer' } } },
       run: ({ top }, state) => { if (!state.city) throw new Error('Generate a city first'); const s = suggest(state.city, 'metro-station', { top }); return { text: s.text, candidates: s.candidates.map(({ pos, ...c }) => c), uncovered: s.uncovered, total: s.total }; } },
     { name: 'search_plans', description: `Inverse problem: find frequencies (optionally Q, drive point, plate) whose city meets constraints. Metrics: ${Object.entries(METRICS).map(([k, v]) => `${k} (${v.stage}: ${v.doc})`).join('; ')}. Deterministic for a seed; budget = cities built.`,
-      input_schema: { type: 'object', properties: { base: profileSchema, vary: { type: 'object', properties: { frequency: { anyOf: [{ type: 'boolean' }, { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 }], description: 'true (the plate\'s whole range, the default) or [lo, hi] Hz' }, Q: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 }, driveOffset: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 }, plate: { type: 'array', items: { type: 'string', enum: ['circle', 'square', 'sphere'] } } } }, constraints: { type: 'array', items: constraint }, objective: { type: 'object', properties: { metric: { type: 'string', enum: Object.keys(METRICS) }, dir: { type: 'string', enum: ['min', 'max'] } } }, budget: { type: 'integer' }, top: { type: 'integer' }, seed: { type: 'integer' } }, required: ['constraints'] },
+      input_schema: { type: 'object', properties: { base: profileSchema, vary: { type: 'object', properties: { frequency: { anyOf: [{ type: 'boolean' }, { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 }], description: 'true (the plate\'s whole range, the default) or [lo, hi] Hz' }, Q: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 }, driveOffset: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 }, plate: { type: 'array', items: { type: 'string', enum: ['circle', 'square', 'sphere'] } }, chord: { anyOf: [{ type: 'boolean' }, { type: 'array', items: { type: 'integer', enum: [2, 3] }, minItems: 1 }], description: 'search chords instead of single frequencies: true (two and three voices) or the sizes to try' } } }, constraints: { type: 'array', items: constraint }, objective: { type: 'object', properties: { metric: { type: 'string', enum: Object.keys(METRICS) }, dir: { type: 'string', enum: ['min', 'max'] } } }, budget: { type: 'integer' }, top: { type: 'integer' }, seed: { type: 'integer' } }, required: ['constraints'] },
       run: (spec) => search(spec) },
   ];
 }

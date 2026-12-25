@@ -10,7 +10,8 @@ import { DM } from './detmath.js';
 // the viewer's colours, so an exported city looks like the one on the page
 export const EXPORT_COLORS = {
   zone: { core: '#ffb347', mixed: '#d9c27a', residential: '#7fa6b8', green: '#4d8a4a' },
-  era: ['#e3905f', '#63a9be', '#b7d36b'],
+  // one colour per voice: six of the chord (or the interior), six more for a shell chord
+  era: ['#e3905f', '#63a9be', '#b7d36b', '#c98bd1', '#e6cf5a', '#6fd0a8', '#d96c7b', '#7f8fe0', '#a8855c', '#4fb0e6', '#f0a9c0', '#8fae4f'],
   road: { boulevard: '#efe2c2', ring: '#b9ac8d', spoke: '#8c8574', wall: '#d3a658' },
   tree: '#4f7a4a', ground: '#3a3830', water: '#3fa7e0', foundation: '#6f6a60',
   network: { sewer_pipes: '#a8864a', water_mains: '#3fa7e0', power_feeders: '#f2c14e', power_transmission: '#ef6a4a', transit_tunnels: '#9fb6c8', utility_tunnels: '#d7cbb0' },
@@ -58,11 +59,15 @@ function frameOfUp(up) {
 }
 const isIdentity = (q) => q[0] === 0 && q[1] === 0 && q[2] === 0 && q[3] === 1;
 const hexToLinear = (hex) => [1, 3, 5].map((i) => { const c = parseInt(hex.slice(i, i + 2), 16) / 255; return round(c <= 0.04045 ? c / 12.92 : DM.pow((c + 0.055) / 1.055, 2.4), 4); });
-const describe = (meta) => (meta.chord && meta.chord.length > 1 ? `chord ${meta.chord.map((v) => v.hz).join(' + ')} Hz` : `${meta.frequency} Hz`);
+// a megastructure with a shell chord: the part a street or a building is in, and the gate a street is
+const partOf = (x) => ({ ...(x.part ? { part: x.part } : null), ...(x.gate != null ? { gate: x.gate } : null) });
+const describe = (meta) => `${driveOf(meta)}${meta.shellChord ? `, shell ${meta.shellChord.map((v) => v.hz).join(' + ')} Hz` : ''}`;
+const driveOf = (meta) => (meta.chord && meta.chord.length > 1 ? `chord ${meta.chord.map((v) => v.hz).join(' + ')} Hz` : `${meta.frequency} Hz`);
 // the inputs that identify the city, for the files' own records
 function identityOf(layout, extra = {}) {
   const m = layout.meta, id = { engine: ENGINE_VERSION };
   if (m.chord && m.chord.length > 1) id.chord = m.chord.map((v) => ({ hz: v.hz, weight: v.weight })); else id.frequency = m.frequency;
+  if (m.shellChord) id.shellChord = m.shellChord.map((v) => ({ hz: v.hz, weight: v.weight }));
   Object.assign(id, { plate: m.plate, preset: m.preset, seed: m.seed, Q: m.Q });
   if (m.year !== undefined) { id.year = m.year; if (m.horizon !== undefined) id.horizon = m.horizon; }
   for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== null) id[k] = v;
@@ -243,7 +248,7 @@ function buildGltf(layout, opts = {}) {
       if (!meshOf.has(key)) meshOf.set(key, W.mesh(`building:${b.shape}:${matName}`, { ...shapeGeometry.get(b.shape), material: mat }));
       const { X, Y, Z } = frameOf(b), t = trs(b.pos, quatOfBasis(X, Y, Z), [b.w, b.h, b.d]), id = b.source ?? i;
       if (instanced) { (byMesh.get(key) ?? byMesh.set(key, []).get(key)).push(t); return; }
-      const extras = { index: id, district: b.district, zone: b.zone, floors: b.floors, era: b.era ?? 0, landmark: !!b.landmark, amp: round(b.amp, 4) };
+      const extras = { index: id, district: b.district, zone: b.zone, floors: b.floors, era: b.era ?? 0, landmark: !!b.landmark, amp: round(b.amp, 4), ...partOf(b) };
       if (b.built !== undefined) { extras.built = b.built; extras.rebuilt = b.rebuilt; }
       g.children.push(W.node({ name: `b${id}`, mesh: meshOf.get(key), ...t, extras }));
     });
@@ -455,12 +460,12 @@ export function toGeoJSON(layout, opts = {}) {
     let area2 = 0; for (let k = 0; k < sides; k++) { const p = ring[k], q = ring[(k + 1) % sides]; area2 += p[0] * q[1] - q[0] * p[1]; }
     if (area2 < 0) ring.reverse(); // exterior rings run counter-clockwise
     ring = [...ring, ring[0]];
-    const id = b.source ?? i, props = { index: id, district: b.district, zone: b.zone, floors: b.floors, height: r3(b.h), elevation: elevationOf(b.pos), shape: b.shape, era: b.era ?? 0, landmark: !!b.landmark };
+    const id = b.source ?? i, props = { index: id, district: b.district, zone: b.zone, floors: b.floors, height: r3(b.h), elevation: elevationOf(b.pos), shape: b.shape, era: b.era ?? 0, landmark: !!b.landmark, ...partOf(b) };
     if (b.ward != null) props.ward = b.ward;
     if (b.built !== undefined) { props.built = b.built; props.rebuilt = b.rebuilt; }
     feature(`b${id}`, 'building', { type: 'Polygon', coordinates: [ring] }, props);
   });
-  layout.roads.forEach((r, i) => line(`r${i}`, 'road', pos(r.a), pos(r.b), { roadKind: r.kind, width: r3(r.w), era: r.era ?? 0, bridge: !!r.bridge }));
+  layout.roads.forEach((r, i) => line(`r${i}`, 'road', pos(r.a), pos(r.b), { roadKind: r.kind, width: r3(r.w), era: r.era ?? 0, bridge: !!r.bridge, ...partOf(r) }));
   layout.trees.forEach((t, i) => feature(`t${i}`, 'tree', { type: 'Point', coordinates: pos(t.pos) }, {}));
 
   if (opts.infra) {
@@ -520,7 +525,7 @@ export function toCityJSON(layout, opts = {}) {
   layout.roads.forEach((r) => {
     const s = roadStrip(layout, r); if (!s) return;
     const key = `${r.kind}|${r.era ?? 0}`;
-    const g = roadGroups.get(key) ?? roadGroups.set(key, { kind: r.kind, era: r.era ?? 0, strips: [], length: 0 }).get(key);
+    const g = roadGroups.get(key) ?? roadGroups.set(key, { kind: r.kind, era: r.era ?? 0, part: r.part, strips: [], length: 0 }).get(key);
     g.strips.push(s.corners.map(note)); g.length += len3(sub3(r.b, r.a));
   });
   if (!objects.length && !roadGroups.size) { lo.fill(0); hi.fill(0); }
@@ -541,7 +546,7 @@ export function toCityJSON(layout, opts = {}) {
       const ring = ringOf(f.map((v) => ids[v])); if (!ring) return;
       surfaces.push([ring]); values.push(k < sides ? 1 : k === sides ? 0 : 2); // walls, then the floor, then the roof
     });
-    const attributes = { measuredHeight: round(b.h, 3), storeysAboveGround: b.floors, zone: b.zone, district: b.district, shape: b.shape, era: b.era ?? 0, landmark: !!b.landmark };
+    const attributes = { measuredHeight: round(b.h, 3), storeysAboveGround: b.floors, zone: b.zone, district: b.district, shape: b.shape, era: b.era ?? 0, landmark: !!b.landmark, ...partOf(b) };
     if (b.built !== undefined) attributes.built = b.built;
     CityObjects[`b${o.id}`] = { type: 'Building', attributes, geometry: [{ type: 'Solid', lod: tapered[b.shape] ? '2' : '1', boundaries: [surfaces],
       semantics: { surfaces: [{ type: 'GroundSurface' }, { type: 'WallSurface' }, { type: 'RoofSurface' }], values: [values] } }] };
@@ -550,7 +555,7 @@ export function toCityJSON(layout, opts = {}) {
     const g = roadGroups.get(key), surfaces = [];
     for (const s of g.strips) { const ring = ringOf(s.map(vertex)); if (ring) surfaces.push([ring]); }
     if (!surfaces.length) continue;
-    CityObjects[`road-${g.kind}-era${g.era}`] = { type: 'Road', attributes: { roadKind: g.kind, era: g.era, lengthM: round(g.length, 1) },
+    CityObjects[`road-${g.kind}-era${g.era}`] = { type: 'Road', attributes: { roadKind: g.kind, era: g.era, lengthM: round(g.length, 1), ...partOf(g) },
       geometry: [{ type: 'MultiSurface', lod: '1', boundaries: surfaces, semantics: { surfaces: [{ type: 'TrafficArea' }], values: surfaces.map(() => 0) } }] };
   }
   const year = meta.year !== undefined ? ` · year ${meta.year}${meta.horizon !== undefined ? ` of ${meta.horizon}` : ''}` : '';

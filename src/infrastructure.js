@@ -5,6 +5,7 @@
 import { mulberry32, octaveBelow } from './cymatic-engine.js';
 import { DM } from './detmath.js';
 import { buildLey, LEY } from './ley.js';
+import { nodeParts, gateCheck } from './shell.js';
 import { LAYER_RULES, foundationDepth, segBox, streetElement, networkLayers, crownNeeds, crownPoints, foundationLayer, layerClearance, layerCheck, streetSlot, waterSewerPairs, separationCheck } from './layers.js';
 import { buildCatacombs, catacombLayer, egressCheck, buildDeeps, deepLayers, deepAccessCheck } from './underworld.js';
 
@@ -167,13 +168,13 @@ export function buildStreetGraph(layout) {
     if (id === undefined) { id = nodes.length; index.set(k, id); nodes.push({ pos: P, deg: 0, elev: elevOf(P) }); }
     return id;
   };
-  const raw = roads.map((r) => ({ a: nodeOf(r.a), b: nodeOf(r.b), kind: r.kind, w: r.w, bridge: !!r.bridge, era: r.era })).filter((e) => e.a !== e.b);
+  const raw = roads.map((r) => ({ a: nodeOf(r.a), b: nodeOf(r.b), kind: r.kind, w: r.w, bridge: !!r.bridge, era: r.era, ...(r.part ? { more: { part: r.part, ...(r.gate != null ? { gate: r.gate } : null) } } : null) })).filter((e) => e.a !== e.b);
   // split any segment that another node sits on (spoke starts at segment midpoints)
   const hash = new PointHash(40);
   nodes.forEach((n, i) => hash.add(plan(n.pos), i));
   const edges = [];
   const seen = new Set();
-  const pushEdge = (a, b, kind, w, bridge = false, era = undefined) => {
+  const pushEdge = (a, b, kind, w, bridge = false, era = undefined, more = null) => { // `more`: a shell's part and gate
     if (a === b) return;
     const k = a < b ? `${a}-${b}` : `${b}-${a}`;
     if (seen.has(k)) return;
@@ -181,6 +182,7 @@ export function buildStreetGraph(layout) {
     const e = { a, b, kind, w, len: dist(nodes[a].pos, nodes[b].pos) };
     if (bridge) e.bridge = true;
     if (era != null) e.era = era; // a chord's street keeps the voice that laid it
+    if (more) { e.part = more.part; if (more.gate != null) e.gate = more.gate; }
     edges.push(e);
   };
   for (const e of raw) {
@@ -195,8 +197,8 @@ export function buildStreetGraph(layout) {
     }
     splits.sort((x, y) => x[0] - y[0]);
     let prev = e.a;
-    for (const [, ni] of splits) { pushEdge(prev, ni, e.kind, e.w, e.bridge, e.era); prev = ni; }
-    pushEdge(prev, e.b, e.kind, e.w, e.bridge, e.era);
+    for (const [, ni] of splits) { pushEdge(prev, ni, e.kind, e.w, e.bridge, e.era, e.more); prev = ni; }
+    pushEdge(prev, e.b, e.kind, e.w, e.bridge, e.era, e.more);
   }
   // junctions where streets cross without sharing a node (spokes across rings, spokes across spokes)
   {
@@ -247,8 +249,8 @@ export function buildStreetGraph(layout) {
       old.forEach((e, i) => {
         const sp = splits[i].sort((x, y) => x[0] - y[0]);
         let prev = e.a;
-        for (const [, id] of sp) { pushEdge(prev, id, e.kind, e.w, e.bridge, e.era); prev = id; }
-        pushEdge(prev, e.b, e.kind, e.w, e.bridge, e.era);
+        for (const [, id] of sp) { pushEdge(prev, id, e.kind, e.w, e.bridge, e.era, e.part ? e : null); prev = id; }
+        pushEdge(prev, e.b, e.kind, e.w, e.bridge, e.era, e.part ? e : null);
       });
     }
   }
@@ -263,11 +265,16 @@ export function buildStreetGraph(layout) {
     nc++;
   }
   const sizes = new Array(nc).fill(0); for (const c of comp) sizes[c]++;
-  const main = sizes.indexOf(Math.max(...sizes));
+  // with a shell the main component is the one the gates stand in: it has a street in both parts for strays to join
+  const gateEdge = layout.meta.shell ? edges.find((e) => e.gate != null) : null;
+  const main = gateEdge ? comp[gateEdge.a] : sizes.indexOf(Math.max(...sizes));
   const spacing = Math.sqrt(layout.meta.world.area / Math.max(1, nodes.length));
   const mainHash = new PointHash(Math.max(100, 4 * spacing));
   const mainNodes = [];
   nodes.forEach((n, i) => { if (comp[i] === main) { mainHash.add(n.pos, i); mainNodes.push(i); } });
+  // with a shell a stray street joins the network of its own part: only a gate goes through the wall
+  const sides = layout.meta.shell ? nodeParts(nodes, layout.meta) : null, sideHash = {}, sideNodes = { shell: [], interior: [] };
+  if (sides) for (const i of mainNodes) { (sideHash[sides[i]] ??= new PointHash(Math.max(100, 4 * spacing))).add(nodes[i].pos, i); sideNodes[sides[i]].push(i); }
   let connectors = 0;
   // Utilities run under these links, so a link keeps off the buildings: a piece whose shortest link to the main one
   // would pass under a footprint waits, then takes the shortest link that passes under none, to the main piece or to
@@ -283,14 +290,15 @@ export function buildStreetGraph(layout) {
   for (let c = 0; c < nc; c++) {
     if (c === main) continue;
     let bestPair = null;
+    const side = sides && sideNodes[sides[members[c][0]]].length ? sides[members[c][0]] : null, toHash = side ? sideHash[side] : mainHash, toNodes = side ? sideNodes[side] : mainNodes;
     for (const i of members[c]) {
-      const got = mainHash.nearest(nodes[i].pos, 3);
+      const got = toHash.nearest(nodes[i].pos, 3);
       if (got && (!bestPair || got[1] < bestPair[2])) bestPair = [i, got[0], got[1]];
     }
     if (!bestPair) {
       // far from everything: brute force from the component's centroid
       const cen = members[c].reduce((a, i) => add(a, nodes[i].pos), [0, 0, 0]).map((x) => x / members[c].length);
-      const j = mainNodes.reduce((m, i) => (dist(nodes[i].pos, cen) < dist(nodes[m].pos, cen) ? i : m), mainNodes[0]);
+      const j = toNodes.reduce((m, i) => (dist(nodes[i].pos, cen) < dist(nodes[m].pos, cen) ? i : m), toNodes[0]);
       const i = members[c].reduce((m, k) => (dist(nodes[k].pos, nodes[j].pos) < dist(nodes[m].pos, nodes[j].pos) ? k : m), members[c][0]);
       bestPair = [i, j, dist(nodes[i].pos, nodes[j].pos)];
     }
@@ -1101,6 +1109,7 @@ export function buildInfrastructure(layout) {
   } else {
     check('tunnel-clearance', 'Metro', town ? 'none (town)' : 'none', 'info', 'Towns do not get a metro');
   }
+  if (meta.shell) checks.push(gateCheck(graph, meta));
   checks.push(separationCheck(waterSewerPairs(graph, sewer.pipes, water.mains, carriedEdge)));
   checks.push(layerCheck(layerSummary));
   if (underworld) {
