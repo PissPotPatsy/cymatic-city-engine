@@ -167,3 +167,24 @@ test('what no shaft can reach is left out and counted, and what is kept is withi
     assert.ok(t.farthestM <= access + 1e-6);
   }
 });
+
+test('no shaft is there for nothing: take any one away and some kept road is out of reach (Phase 8 review)', () => {
+  const { I } = built({ frequency: 432, preset: 'town', magic: { underworld: { deeps: { access: 100 } } } }), dp = I.underworld.deeps;
+  const key = (P) => P.map((x) => Math.round(x * 100)).join(), flat = (A, B) => Math.hypot(A[0] - B[0], A[2] - B[2]);
+  const cuts = dp.roads.map(() => []);
+  dp.shafts.forEach((s, k) => {
+    let best = null;
+    dp.roads.forEach((r, i) => { const ab = [r.b[0] - r.a[0], r.b[2] - r.a[2]], t = Math.max(0, Math.min(1, ((s.pos[0] - r.a[0]) * ab[0] + (s.pos[2] - r.a[2]) * ab[1]) / (ab[0] ** 2 + ab[1] ** 2))), d = flat(s.pos, [r.a[0] + ab[0] * t, 0, r.a[2] + ab[1] * t]); if (!best || d < best.d - 1e-9) best = { d, i, t }; });
+    cuts[best.i].push([best.t, `s${k}`]);
+  });
+  const parts = dp.roads.flatMap((r, i) => { const st = [[0, key(r.a)], ...cuts[i].sort((a, b) => a[0] - b[0]), [1, key(r.b)]]; return st.slice(1).map((x, k) => [st[k][1], x[1], (x[0] - st[k][0]) * r.length]); });
+  const far = (from) => {
+    const d = new Map(from.map((n) => [n, 0]));
+    for (let go = true; go;) { go = false; for (const [u, v, w] of parts) for (const [x, y] of [[u, v], [v, u]]) { const dx = d.get(x); if (dx !== undefined && !(d.get(y) <= dx + w)) { d.set(y, dx + w); go = true; } } }
+    return Math.max(...parts.map(([u, v, w]) => { const a = d.get(u) ?? Infinity, b = d.get(v) ?? Infinity; return Math.abs(a - b) >= w || a === b && a === Infinity ? Math.max(a, b) : (a + b + w) / 2; }));
+  };
+  const all = dp.shafts.map((_, k) => `s${k}`);
+  assert.ok(far(all) <= 100 + 0.5, `${far(all)}`);
+  const idle = all.filter((k) => far(all.filter((x) => x !== k)) <= 100 - 0.5);
+  assert.deepEqual(idle, [], `${idle.length} of ${all.length} shafts serve nothing`);
+});
