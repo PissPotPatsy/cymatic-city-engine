@@ -62,11 +62,11 @@ export function designWall(height) {
 // ---------------------------------------------------------------- the street network, cut at its joints
 // Pieces between joints, on shared nodes: the joints buildStreetGraph finds (ends within its quarter-metre grid, an
 // end on another street's side, two streets crossing), so the graph built from these pieces is the same one.
-function piecesOf(roads) {
-  const nodes = [], index = new Map();
-  const nodeOf = (x, y) => { const k = `${Math.round(x * 4)},${Math.round(y * 4)}`; let id = index.get(k); if (id === undefined) { id = nodes.length; index.set(k, id); nodes.push([x, y]); } return id; };
+export function piecesOf(roads) {
+  const nodes = [], height = [], index = new Map(); // height: the streets' own, at each joint
+  const nodeOf = (x, y, h) => { const k = `${Math.round(x * 4)},${Math.round(y * 4)}`; let id = index.get(k); if (id === undefined) { id = nodes.length; index.set(k, id); nodes.push([x, y]); height.push(h); } return id; };
   let pieces = [];
-  roads.forEach((r, road) => { const a = nodeOf(r.a[0], r.a[2]), b = nodeOf(r.b[0], r.b[2]); if (a !== b) pieces.push({ a, b, road }); });
+  roads.forEach((r, road) => { const a = nodeOf(r.a[0], r.a[2], r.a[1]), b = nodeOf(r.b[0], r.b[2], r.b[1]); if (a !== b) pieces.push({ a, b, road }); });
   const size = 40, cellsOf = (A, B, pad) => { const out = []; for (let x = Math.floor((Math.min(A[0], B[0]) - pad) / size); x <= Math.floor((Math.max(A[0], B[0]) + pad) / size); x++) for (let y = Math.floor((Math.min(A[1], B[1]) - pad) / size); y <= Math.floor((Math.max(A[1], B[1]) + pad) / size); y++) out.push(`${x},${y}`); return out; };
   const cut = (splits) => {
     const out = [];
@@ -103,12 +103,12 @@ function piecesOf(roads) {
       if (Math.abs(den) < 1e-6) continue;
       const wx = C[0] - A[0], wy = C[1] - A[1], t = (wx * vy - wy * vx) / den, s = (wx * uy - wy * ux) / den;
       if (t <= 0.03 || t >= 0.97 || s <= 0.03 || s >= 0.97) continue;
-      const n = nodeOf(A[0] + ux * t, A[1] + uy * t);
+      const n = nodeOf(A[0] + ux * t, A[1] + uy * t, (height[p.a] + (height[p.b] - height[p.a]) * t + height[q.a] + (height[q.b] - height[q.a]) * s) / 2);
       splits[i].push([t, n]); splits[j].push([s, n]);
     }
   });
   cut(splits);
-  return { nodes, pieces };
+  return { nodes, height, pieces };
 }
 
 // Spread values over the graph: out[n] = the largest over m of from[m] − D(m, n), D the shortest Σ length × limit.

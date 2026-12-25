@@ -26,6 +26,7 @@ export const LAYER_RULES = {
     catacomb: 1,       // a gallery's crown 1 m below the deepest utility above it (decision 15)
     deep: 6,           // the deeps run 6 m below the deepest foundation and the metro's floor (decision 17)
     shaft: 0.5,
+    riverbed: 0.9,     // cover kept under a river or lake bed (Ten States Standards 36.1: 3 ft in earth)
     lift: 0.5,         // a lift station's wet well (a pit from the street down below the incoming sewer)
   },
   duct: { power: { width: 0.6, height: 0.3 }, transmission: { width: 0.6, height: 0.3 } }, // direct-buried cable bank
@@ -72,6 +73,7 @@ export function layerRegistry(layout, infra, extra = []) {
     utilidors: infra.utilidors, tunnels: infra.transit.tunnels, stations: infra.transit.stations, liftStations: infra.sewer.liftStations,
   });
   layers.push(foundationLayer(layout));
+  if (infra.beds) layers.push(infra.beds);
   for (const x of extra) layers.push(x);
   return layers;
 }
@@ -358,7 +360,7 @@ export function leastGap(A, B, at) {
 }
 
 // The rule over every pair of layers. Returns { layers, pairs, conflicts (the worst `keep`), conflictCount, byPair, worst }.
-export function layerClearance(layout, graph, layers, { keep = 50, focus = null } = {}) {
+export function layerClearance(layout, graph, layers, { keep = 50, focus = null, index = false } = {}) {
   const byPair = {}, found = [];
   let pairs = 0;
   overlaps(layout, graph, layers, (li, ei, lj, ej, at, where) => {
@@ -369,7 +371,7 @@ export function layerClearance(layout, graph, layers, { keep = 50, focus = null 
     const pk = [LA.name, LB.name].sort().join('/');
     const rec = byPair[pk] ?? (byPair[pk] = { conflicts: 0, worstGap: Infinity, need });
     rec.conflicts++; rec.worstGap = Math.min(rec.worstGap, gap);
-    found.push({ layers: [LA.name, LB.name], elements: [ei, ej], gap: Math.round(gap * 1000) / 1000, need, ...where });
+    found.push({ layers: [LA.name, LB.name], ...(index ? { pair: [li, lj] } : null), elements: [ei, ej], gap: Math.round(gap * 1000) / 1000, need, ...where });
   }, focus);
   found.sort((a, b) => (a.gap - a.need) - (b.gap - b.need) || (a.layers.join() < b.layers.join() ? -1 : a.layers.join() > b.layers.join() ? 1 : 0) || a.elements[0] - b.elements[0] || a.elements[1] - b.elements[1]);
   return {
@@ -419,6 +421,6 @@ export function layerCheck(r) {
     id: 'layer-clearance', label: 'Clearance between underground layers',
     value: n ? `${n.toLocaleString('en-US')} conflict${n === 1 ? '' : 's'} in ${r.pairs.toLocaleString('en-US')} shared positions; worst ${w.layers.join(' / ')}: ${w.gap.toFixed(2)} m where ${w.need} m is needed` : `${r.pairs.toLocaleString('en-US')} shared positions across ${r.layers.length} layers, every one clear`,
     status: n ? 'fail' : 'pass',
-    basis: 'Every pair of layers, wherever they share plan position: the vertical gap is at least the larger of their two clearances (sewer 0.45 m, other utilities 0.3, utility tunnels 0.5, metro 2, foundations 4.5, catacombs 1)',
+    basis: 'Every pair of layers, wherever they share plan position: the vertical gap is at least the larger of their two clearances (sewer 0.45 m, other utilities 0.3, utility tunnels 0.5, metro 2, foundations 4.5, catacombs 1' + (r.layers.some((L) => L.name === 'riverbed') ? ', river beds 0.9)' : ')'),
   };
 }

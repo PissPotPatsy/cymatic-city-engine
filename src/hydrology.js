@@ -14,7 +14,7 @@
 //
 // Pure: plain data in, plain data out. Flat plates only: a sphere has no rim for water to leave by.
 import { DM } from './detmath.js';
-import { segSeg, segBox } from './layers.js';
+import { segSeg, segBox, LAYER_RULES, networkLayers, streetElement, crownNeeds, layerClearance } from './layers.js';
 
 export const RIVERS = {
   grid: 256,          // cells along each side of the plate
@@ -26,8 +26,8 @@ export const RIVERS = {
   minDepth: 0.5,      // m
   setback: 3,         // m from the water's edge to the nearest building
   ramp: 0.08,         // m/m: how fast a bridge's approach comes down to the ground
-  cover: 0.9,         // m of ground kept over a pipe under a bed (Ten States Standards 36.11: 3 ft in earth)
   deepest: 4.5,       // m: utilities go round water whose bed lies further below the street than this, where a way exists
+  islet: 0.05,        // of the street corners: a part of the plan smaller than this, reached only over deeper water, is left unbuilt
 };
 export const riverWidth = (areaM2) => Math.max(RIVERS.minWidth, RIVERS.widthPerRootKm2 * Math.sqrt(areaM2 / 1e6));
 export const riverDepth = (width) => Math.max(RIVERS.minDepth, RIVERS.depthPerWidth * width);
@@ -139,6 +139,29 @@ function outlineOf(N, cells, v, at) {
   }
   return rings;
 }
+// A lake's floor as level strips across it, a third of a cell wide and at most four cells long: { from, to, width },
+// y the lowest ground under the strip. Each strip covers all the water between its edges, islands left out where
+// the whole strip's width is dry.
+function bedRows(rings, cell, floor) {
+  const h = cell / 3, out = []; let lo = Infinity, hi = -Infinity;
+  for (const p of rings[0]) { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); }
+  const wetAlong = (y) => { const xs = []; for (const r of rings) for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > y) !== (r[j][1] > y)) xs.push(((r[j][0] - r[i][0]) * (y - r[i][1])) / (r[j][1] - r[i][1]) + r[i][0]); xs.sort((a, b) => a - b); const s = []; for (let i = 0; i + 1 < xs.length; i += 2) s.push([xs[i], xs[i + 1]]); return s; };
+  for (let k = 0; lo + k * h < hi; k++) {
+    const y0 = lo + k * h, all = [];
+    for (const f of [0.001, 0.25, 0.5, 0.75, 0.999]) all.push(...wetAlong(y0 + f * h));
+    all.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const merged = []; for (const [a, b] of all) { const m = merged[merged.length - 1]; if (m && a <= m[1]) m[1] = Math.max(m[1], b); else merged.push([a, b]); }
+    for (const [a, b] of merged) {
+      const n = Math.max(1, Math.ceil((b - a) / (4 * cell))), y = y0 + h / 2;
+      for (let q = 0; q < n; q++) {
+        const x0 = a + ((b - a) * q) / n, x1 = a + ((b - a) * (q + 1)) / n; let g = Infinity;
+        for (let x = x0; ; x = Math.min(x1, x + cell / 2)) { g = Math.min(g, floor(x, y)); if (x >= x1) break; }
+        if (x1 > x0) out.push({ from: [x0, g, y], to: [x1, g, y], width: h });
+      }
+    }
+  }
+  return out;
+}
 export const ringArea = (r) => { let a = 0; for (let i = 0; i < r.length; i++) { const p = r[i], q = r[(i + 1) % r.length]; a += p[0] * q[1] - q[0] * p[1]; } return a / 2; };
 const inRing = (r, x, y) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > y) !== (r[j][1] > y) && x < ((r[j][0] - r[i][0]) * (y - r[i][1])) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c; };
 
@@ -175,19 +198,16 @@ export function buildWaters(plate, spec) {
     let spill = -1; for (const c of cells) if (to[c] >= 0 && lakeOf[to[c]] !== k && (spill < 0 || through[to[c]] > through[spill])) spill = to[c];
     const rings = outlineOf(N, cells, (c) => (lakeOf[c] === k ? L - z[c] : L - level[c]), at).map((r) => ({ r, a: ringArea(r) })).sort((p, q) => Math.abs(q.a) - Math.abs(p.a));
     const lift = (r) => r.map(([x, y]) => [x, L, y]);
-    // the bed in rows of cells, one cell past the shore on every side (the shore lies between cell centres)
-    const near = new Set(); for (const c of cells) for (const [di, dj] of [...STEPS, [0, 0]]) near.add(c + di * N + dj);
-    const rows = []; let run = null;
-    for (const c of [...near].sort((a, b) => a - b)) {
-      const bed = Math.min(L, level[c] > z[c] || !(z[c] > L) ? z[c] : L), [x, y] = at(c);
-      if (run && run.last === c - 1 && c % N !== 0 && run.count < 4) { run.last = c; run.count++; run.x1 = x + cell / 2; run.bed = Math.min(run.bed, bed); }
-      else { run = { last: c, count: 1, x0: x - cell / 2, x1: x + cell / 2, y, bed }; rows.push(run); }
-    }
+    const rows = bedRows(rings.map((q) => q.r), cell, (x, y) => { // the lowest ground of the cells round a point
+      const i = Math.max(1, Math.min(N - 2, Math.floor((y + E) / cell))), j = Math.max(1, Math.min(N - 2, Math.floor((x + E) / cell))); let g = L;
+      for (const [di, dj] of [...STEPS, [0, 0]]) { const m = (i + di) * N + j + dj; if (lakeOf[m] === k) g = Math.min(g, z[m]); }
+      return g;
+    });
     const S = at(spill), area = rings.reduce((s, q, i) => s + (i ? -1 : 1) * Math.abs(q.a), 0);
     lakes.push({
       level: L, depth: deep, areaM2: area, spill: [S[0], L, S[1]], drains: through[spill] / count, out: null,
       outline: lift(rings[0].r), holes: rings.slice(1).map((q) => lift(q.r)),
-      bed: rows.map((r) => ({ from: [r.x0, r.bed, r.y], to: [r.x1, r.bed, r.y], width: cell })),
+      bed: rows,
     });
   });
 
@@ -373,7 +393,7 @@ const ceilCm = (x) => Math.ceil(x * 100 - 1e-6) / 100;
 // The river and lake beds as a layer of the underground registry. Depths there are below the local street, so each
 // stretch of bed is measured from the highest street over it (from the water's own level where none passes).
 // `under` gets, per street edge, how far below it the lowest bed it passes over lies.
-export function bedLayer(layout, graph, clearance, under = null) {
+export function bedLayer(layout, graph, under = null) {
   const elements = [], N = graph.nodes, size = 80, map = new Map();
   graph.edges.forEach((e, i) => {
     const A = N[e.a].pos, B = N[e.b].pos, h = e.w / 2;
@@ -397,5 +417,67 @@ export function bedLayer(layout, graph, clearance, under = null) {
   };
   (layout.rivers ?? []).forEach((r, river) => { for (let k = 0; k + 1 < r.points.length; k++) add(r.points[k], r.points[k + 1], r.widths[k + 1], r.points[k][1] - r.depths[k], r.points[k + 1][1] - r.depths[k + 1], Math.max(r.points[k][1], r.points[k + 1][1]), { river }); });
   (layout.lakes ?? []).forEach((l, lake) => { for (const b of l.bed) add(b.from, b.to, b.width, b.from[1], b.to[1], l.level, { lake }); });
-  return { name: 'riverbed', kind: 'segment', clearance, elements };
+  return { name: 'riverbed', kind: 'segment', clearance: LAYER_RULES.clearance.riverbed, elements };
 }
+
+// Ground that only a deep crossing reaches: on the street network (`net`: the plan's streets cut at their joints, as
+// { nodes: [{ pos }], edges: [{ a, b, w, len }] }), the parts that come away from the main one when the streets over
+// water too deep to dig under are taken out. Returns cutOff(P): is the street corner nearest P on such an island?
+// A part with more than `RIVERS.islet` of the corners is no islet: it keeps its buildings and its deep crossing.
+export function isletsOf(layout, net) {
+  const under = new Float64Array(net.edges.length); bedLayer(layout, net, under);
+  const n = net.nodes.length, partsBy = (use) => {
+    const up = Int32Array.from({ length: n }, (_, i) => i), root = (i) => { while (up[i] !== i) { up[i] = up[up[i]]; i = up[i]; } return i; };
+    net.edges.forEach((e, i) => { if (use(i)) { const a = root(e.a), b = root(e.b); if (a !== b) up[Math.max(a, b)] = Math.min(a, b); } });
+    const of = Int32Array.from({ length: n }, (_, i) => root(i)), size = new Int32Array(n); for (const r of of) size[r]++;
+    return { of, size };
+  };
+  const all = partsBy(() => true), dug = partsBy((i) => !(under[i] > RIVERS.deepest)), main = new Map();
+  for (let i = 0; i < n; i++) { const w = all.of[i], r = dug.of[i]; if (!main.has(w) || dug.size[r] > dug.size[main.get(w)]) main.set(w, r); }
+  const stands = new Uint8Array(n); net.edges.forEach((e, i) => { if (!(under[i] > RIVERS.deepest)) { stands[e.a] = 1; stands[e.b] = 1; } });
+  const size = 80, grid = new Map(), key = (x, y) => `${x},${y}`;
+  for (let i = 0; i < n; i++) if (stands[i]) { const P = net.nodes[i].pos, k = key(Math.floor(P[0] / size), Math.floor(P[2] / size)); (grid.get(k) ?? grid.set(k, []).get(k)).push(i); }
+  return (P) => {
+    const cx = Math.floor(P[0] / size), cy = Math.floor(P[2] / size); let best = -1, bd = Infinity;
+    for (let ring = 1; ring <= 12 && !(bd <= size * ring); ring++) for (let x = cx - ring; x <= cx + ring; x++) for (let y = cy - ring; y <= cy + ring; y++) for (const i of grid.get(key(x, y)) ?? []) { const Q = net.nodes[i].pos, d = DM.hypot(Q[0] - P[0], Q[1] - P[1], Q[2] - P[2]); if (d < bd) { bd = d; best = i; } }
+    return best >= 0 && dug.of[best] !== main.get(all.of[best]) && dug.size[dug.of[best]] <= RIVERS.islet * n;
+  };
+}
+
+// Mains and cables pass under the beds they cross: each one that shares plan position with a bed goes down to the
+// bed's clearance below it. Down there they meet each other and the mains and cables of the streets around, so
+// wherever two are too close the lower one goes under the upper, until all are clear. `carried(edge)` is a street
+// whose utilities run in a utility tunnel. Changes the `depth` of the runs given; returns how many went down.
+export function diveUnder(graph, layout, bed, { mains, feeders, transmission, sewerSizes }, carried = () => false) {
+  const kinds = [['power', feeders], ['transmission', transmission], ['water', mains]].map(([name, list]) => [name, list.filter((x) => !carried(graph.edges[x.edge]))]);
+  const rank = { power: 0, transmission: 1, water: 2 }, down = new Set();
+  const layerFor = (name, list) => { const L = networkLayers(graph, { mains: name === 'water' ? list : undefined, feeders: name === 'power' ? list : undefined, transmission: name === 'transmission' ? list : undefined, sewerSizes }); return L[0]; };
+  for (const [name, list] of kinds) {
+    if (!list.length) continue;
+    crownNeeds(layout, graph, [layerFor(name, list), bed], 0).forEach(([a, b], i) => { const need = ceilCm(Math.max(a, b)); if (need > list[i].depth) { list[i].depth = need; down.add(list[i]); } });
+  }
+  for (let round = 0; round < 60; round++) {
+    const layers = [], lists = [], focus = new Set();
+    for (const [name, list] of kinds) for (const deep of [true, false]) {
+      const part = list.filter((x) => down.has(x) === deep); if (!part.length) continue;
+      if (deep) focus.add(layers.length);
+      layers.push(layerFor(name, part)); lists.push(part);
+    }
+    if (!focus.size) break;
+    const push = new Map(), names = layers.map((L) => L.name);
+    const { conflicts } = layerClearance(layout, graph, layers.map((L, i) => ({ ...L, id: i })), { keep: Infinity, focus, index: true });
+    for (const c of conflicts) {
+      const [i, j] = c.pair, x = { o: lists[i][c.elements[0]], L: layers[i], e: c.elements[0], n: names[i] }, y = { o: lists[j][c.elements[1]], L: layers[j], e: c.elements[1], n: names[j] };
+      if (x.n === y.n) continue; // a network meets itself at its own joints
+      const under = x.o.depth > y.o.depth || (x.o.depth === y.o.depth && rank[x.n] > rank[y.n]) ? x : y, over = under === x ? y : x;
+      const need = ceilCm(over.L.elements[over.e].bottom[0] + c.need);
+      push.set(under.o, Math.max(push.get(under.o) ?? 0, need));
+    }
+    let moved = false;
+    for (const [o, d] of push) if (d > o.depth) { o.depth = d; down.add(o); moved = true; }
+    if (!moved) break;
+  }
+  return down.size;
+}
+// how deep each utility tunnel's crown must lie to clear the beds over it
+export const tunnelNeeds = (graph, layout, bed, edges, width) => crownNeeds(layout, graph, [{ name: 'utilidor', kind: 'street', clearance: LAYER_RULES.clearance.utilidor, elements: edges.map((i) => streetElement(graph, 'utilidor', i, graph.edges[i].a, graph.edges[i].b, width, [0, 0], [0, 0])) }, bed], 0).map(([a, b]) => ceilCm(Math.max(a, b)));

@@ -7,8 +7,8 @@
 import { DM } from './detmath.js';
 import { resolveLey, findNexuses } from './ley.js';
 import { LAYER_RULES } from './layers.js';
-import { resolveRivers, buildWaters, waterStats, waterChecks } from './hydrology.js';
-import { resolveEarthworks, gradeStreets, earthworksChecks } from './earthworks.js';
+import { resolveRivers, buildWaters, waterStats, waterChecks, isletsOf } from './hydrology.js';
+import { resolveEarthworks, piecesOf, gradeStreets, earthworksChecks } from './earthworks.js';
 
 export const ENGINE_VERSION = '1.7.9';
 const TAU = Math.PI * 2;
@@ -1280,7 +1280,7 @@ export function generateCity(input = {}) {
 
   const buildings = [], trees = [];
   let terraceRise = null;
-  let greenLots = 0, roadLots = 0, accessLots = 0, riverLots = 0;
+  let greenLots = 0, roadLots = 0, accessLots = 0, riverLots = 0, islandLots = 0;
   const binding = { material: 0, slenderness: 0, core: 0 };
 
   const frame = (P, u, v) => {
@@ -1529,12 +1529,19 @@ export function generateCity(input = {}) {
       if (wet) { r.bridge = true; bridges++; bridgeLength += planLen; }
       if (planLen > 0) maxGrade = Math.max(maxGrade, Math.abs(zb - za) / planLen);
     }
+    // islets: ground whose every street out crosses water too deep to dig a sewer under stays unbuilt
+    let cutOff = null;
+    if (waters && waters.lakes.length && !pr.arcology) {
+      const net = piecesOf(rd.roads), pos = net.nodes.map(([x, y], i) => ({ pos: [x, net.height[i], y] }));
+      cutOff = isletsOf({ rivers: waters.rivers, lakes: waters.lakes }, { nodes: pos, edges: net.pieces.map((e) => ({ a: e.a, b: e.b, w: rd.roads[e.road].w, len: len3(sub(pos[e.a].pos, pos[e.b].pos)) })) });
+    }
     const keep = [];
     for (const b of buildings) {
       const [u, v] = dom.toNorm(b.pos);
       // shoreline: no building within the shore margin of the water (an arcology spans its basins on piers instead)
       if (!pr.arcology && terrain.z(u, v) < terrain.waterLevel + terrain.shore) { waterLots++; continue; }
       if (waters && !pr.arcology && !waters.clear(b.pos, b.fwd, b.w, b.d, terrain.shore)) { riverLots++; continue; }
+      if (cutOff && cutOff(terrain.lift(b.pos))) { islandLots++; continue; }
       b.pos = terrain.lift(b.pos); b.elevation = terrain.z(u, v);
       if (dom.kind === 'sphere') b.up = norm3(b.pos);
       keep.push(b);
@@ -1615,7 +1622,7 @@ export function generateCity(input = {}) {
     maxSlenderness: buildings.reduce((m, b) => (b.shape === 'dome' || b.shape === 'terrace' ? m : Math.max(m, b.h / Math.min(b.w, b.d))), 0),
     maxStreetDistance, minRoadClearance,
     terrain: { mode: terrain.mode, relief: terrain.relief, waterLevel: Number.isFinite(terrain.waterLevel) ? terrain.waterLevel : null, shore: terrain.shore, waterShare, bridges, bridgeLength, waterLots, maxGrade,
-      ...(waters ? { rivers: { ...waterStats(waters, rd.roads, terrain.shore, dom.area), lots: riverLots } } : null), ...(earthworks ? { earthworks: earthworks.stats } : null) },
+      ...(waters ? { rivers: { ...waterStats(waters, rd.roads, terrain.shore, dom.area), lots: riverLots, islandLots } } : null), ...(earthworks ? { earthworks: earthworks.stats } : null) },
     terraceRise,
     maxTerraceStep: steps ? steps.reduce((m, x) => Math.max(m, x), 0) : null,
     accessLimit: pr.arcology ? null : access,
