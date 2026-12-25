@@ -146,6 +146,22 @@ test('what the game would refuse is refused here, by name; every dungeon keeps i
   assert.throws(() => toOctaveMod(cityOf({ frequency: 60, preset: 'town', magic: { underworld: { deeps: true } } }), { id: 'no_deeps' }), /No dungeon: no deeps, as 30 Hz/);
 });
 
+test('a grid\'s key says what each class becomes, and a window or size that means nothing is refused (Phase 8 review)', () => {
+  const g0 = toOctaveGrid(planOf(), { window: [-1.1, 1.1, -1.1, 1.1], w: 60, h: 60 }), g = toOctaveGrid(planOf(), { window: [-1.1, 1.1, -1.1, 1.1], w: 60, h: 60, key: 'abcdef' });
+  assert.equal(g.key, 'abcdef');
+  assert.ok(g.rows.every((r) => /^[a-f]+$/.test(r)), 'the rows are written in the key given'); // they kept '.,=#H'
+  const to = { '.': 'a', ',': 'b', '=': 'c', '#': 'd', H: 'e' };
+  g.rows.forEach((r, j) => [...r].forEach((ch, i) => { const rim = ((i + 0.5) / 60 * 2.2 - 1.1) ** 2 + ((j + 0.5) / 60 * 2.2 - 1.1) ** 2 > 1; assert.equal(ch, rim ? 'f' : to[g0.rows[j][i]]); }));
+  assert.deepEqual(toOctaveGrid(planOf(), { preset: 'tiers92', key: '.,=#Hr' }).rows, toOctaveGrid(planOf(), { preset: 'tiers92' }).rows, 'the preset\'s own key changes nothing');
+  for (const key of ['abc', 'aabcd', 'abcd5', 'ab de']) assert.throws(() => toOctaveGrid(planOf(), { w: 9, h: 9, key }), /A key is/);
+  for (const window of [[1, -1, -1, 1], [0, 0, -1, 1], [NaN, 1, -1, 1]]) assert.throws(() => toOctaveGrid(planOf(), { window, w: 9, h: 9 }), /A window is/);
+  for (const [w, h] of [[20.5, 20], [1e5, 1e5]]) assert.throws(() => toOctaveGrid(planOf(), { w, h }), /whole number of cells/);
+  // a window off the plate and a plan with nothing on it are grids of gulf, not errors
+  assert.deepEqual(toOctaveGrid(planOf(), { window: [3, 4, 3, 4], w: 5, h: 5 }).counts, { '.': 25 });
+  assert.deepEqual(toOctaveGrid({ ...planOf(), roads: [], buildings: [] }, { w: 5, h: 5 }).counts, { '.': 25 });
+  assert.equal(octaveGridFile(g, { name: 'A', note: 'one\nalert(1)' }).split('\n')[0].endsWith('one alert(1)'), true, 'a note stays a comment');
+});
+
 test('Resonance: Oakhaven\'s master plan keeps off what the zone keeps, and nothing overlaps', async () => {
   const { toResonanceZone } = await import('../src/adapters/resonance.js');
   const L = generateCity({ frequency: 174, fundamentalHz: 48, seed: 1, preset: 'city' });
