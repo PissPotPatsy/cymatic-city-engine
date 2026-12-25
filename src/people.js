@@ -108,6 +108,8 @@ export function people(layout, infra, opts = {}) {
   const residents = resAt.reduce((s, x) => s + x, 0), jobs = jobsAt.reduce((s, x) => s + x, 0);
   const commutersTotal = Math.min(residents * TRAFFIC.commuters, jobs); // nobody commutes to a job that is not there
   const jobNodes = []; for (let i = 0; i < N; i++) if (jobsAt[i] > 0) jobNodes.push(i);
+  const assign = (origins, originCommuters, originResidents, metro, lanes, capacity, freeMin) => assignTrips({ layout, infra, T: TRAFFIC, origins, originCommuters, originResidents, jobsAt, resAt, metro, lanes, capacity, freeMin,
+    bpr: bprMinutes, sample: weightedSample, rngOf: (p) => (p === 0 ? rng : mulberry32(((layout.meta.seed ?? 1) ^ Math.imul(p, 0x85ebca6b) ^ 0x9e3779b9) >>> 0)), iterations, options: ext, onProgress });
   if (!commutersTotal || !jobNodes.length) {
     // nobody to move: the full result shape, all zero, so anything reading it still works
     const modeShare = { walk: 0, metro: 0, car: 0 }, lanesArr = Int8Array.from(graph.edges.map(laneCount)), capArr = Float64Array.from(graph.edges.map(edgeCapacity));
@@ -115,7 +117,9 @@ export function people(layout, infra, opts = {}) {
     let streetKm = 0; for (const e of graph.edges) if (e.kind !== 'service' && e.kind !== 'corridor') streetKm += e.len / 1000;
     const stats = { residents: Math.round(residents), jobs: Math.round(jobs), commuters: 0, sampledOrigins: 0, meanTripKm: 0, meanTripMin: 0, modeShare, peakVehicles: 0, vkt: 0, congestedKm: 0, streetKm, underbuiltKm: 0, overbuiltKm: 0, maxVC: 0, metroDaily: 0, metroTrips: 0, carKmPerCommuter: 0, carKm: 0, zoneAgreement: 0, meanLandValue: 0 };
     const checks = [{ id: 'commute', label: 'Mean commute', value: 'nobody commutes', status: 'info', basis: residents ? 'There are people but no jobs to go to' : 'There is nobody here' }];
-    return { sample: { origins: [], commuters: new Float64Array(0) }, trips: { total: 0, meanKm: 0, meanMin: 0, modeShare, assigned: 0 }, traffic: { edgeFlow: new Float64Array(E), vc: new Float64Array(E), speedKmh: speed, lanes: lanesArr, lanesNeeded: new Int8Array(E).fill(1), capacity: capArr, congestedKm: 0, vkt: 0, underbuiltKm: 0, overbuiltKm: 0 }, access: new Float64Array(N), landValue: new Float64Array(layout.buildings.length), emergentZone: layout.buildings.map((b) => b.zone), zoneAgreement: 0, stats, checks, timingMs: Date.now() - t0 };
+    const idle = ext ? assign([], new Float64Array(0), new Float64Array(0), null, lanesArr, capArr, graph.edges.map(freeFlowMinutes)) : null; // signals and lots stand even so
+    if (idle) { Object.assign(stats, extensionStats(idle)); checks.push(...extensionChecks(idle, residents)); }
+    return { sample: { origins: [], commuters: new Float64Array(0) }, trips: { total: 0, meanKm: 0, meanMin: 0, modeShare, assigned: 0 }, traffic: { edgeFlow: new Float64Array(E), vc: new Float64Array(E), speedKmh: speed, lanes: lanesArr, lanesNeeded: new Int8Array(E).fill(1), capacity: capArr, congestedKm: 0, vkt: 0, underbuiltKm: 0, overbuiltKm: 0 }, access: new Float64Array(N), landValue: new Float64Array(layout.buildings.length), emergentZone: layout.buildings.map((b) => b.zone), zoneAgreement: 0, stats, checks, ...(idle ? extensionResults(idle) : null), timingMs: Date.now() - t0 };
   }
 
   // sampled origins carry their neighbours' commuters: every resident node is assigned to the sampled node nearest to it by street distance
@@ -144,8 +148,7 @@ export function people(layout, infra, opts = {}) {
   let hourly = null; // what the extensions found
   if (ext) {
     const cells = new Float64Array(origins.length); for (const i of resNodes) if (originOf[i] >= 0) cells[originOf[i]] += resAt[i];
-    hourly = assignTrips({ layout, infra, T: TRAFFIC, origins, originCommuters, originResidents: cells, jobsAt, resAt, metro, lanes, capacity, freeMin: t0min, bpr: bprMinutes, sample: weightedSample,
-      rngOf: (p) => (p === 0 ? rng : mulberry32(((layout.meta.seed ?? 1) ^ Math.imul(p, 0x85ebca6b) ^ 0x9e3779b9) >>> 0)), iterations, options: ext, onProgress });
+    hourly = assign(origins, originCommuters, cells, metro, lanes, capacity, t0min);
     const c = hourly.commute; flow = hourly.flow; edgeMin.set(hourly.edgeMin); access.set(hourly.access);
     trips = c.trips; byOriginSum = c.trips; tripKm = c.km; tripMin = c.min; walkTrips = c.walk; metroTrips = c.metro; carTrips = c.car; carKm = c.carKm;
   } else for (let it = 1; it <= iterations; it++) {
@@ -251,7 +254,7 @@ export function people(layout, infra, opts = {}) {
     metroDaily: Math.round(metroTrips * 2), metroTrips, carKmPerCommuter: carTrips ? carKm / carTrips : 0, carKm,
     zoneAgreement, meanLandValue: B.length ? landValue.reduce((s, x) => s + x, 0) / B.length : 0,
   };
-  if (hourly) Object.assign(stats, extensionStats(hourly, residents));
+  if (hourly) Object.assign(stats, extensionStats(hourly));
   const checks = [];
   const check = (id, label, value, status, basis) => checks.push({ id, label, value, status, basis });
   const congShare = streetKm ? congestedKm / streetKm : 0;
@@ -282,7 +285,7 @@ function extensionChecks(h, residents) {
   if (h.trips) {
     // every origin's trips leave it, each purpose at its own rate
     let worst = 0; for (const [k, due] of Object.entries(h.trips.due)) due.forEach((d, i) => { worst = Math.max(worst, Math.abs(h.trips.assigned[k][i] - d) / Math.max(1, d)); });
-    out.push({ id: 'trips', label: 'Trips of every purpose', value: `${Math.round(h.trips.perDay).toLocaleString('en-US')} a day, ${(h.trips.perDay / Math.max(1, residents)).toFixed(2)} a resident; busiest for cars at ${h.trips.peakHour}:00`, status: worst < 1e-6 ? 'pass' : 'fail', basis: 'US NHTS 2022 rates by purpose (table 4-5) beside the commute; every trip an origin owes is assigned' });
+    out.push({ id: 'trips', label: 'Trips of every purpose', value: `${Math.round(h.trips.perDay).toLocaleString('en-US')} a day, ${(h.trips.perDay / Math.max(1, residents)).toFixed(2)} a resident; busiest for cars at ${h.trips.peakHour}:00`, status: !(h.trips.perDay > 0) ? 'info' : worst < 1e-6 ? 'pass' : 'fail', basis: 'US NHTS 2022 rates by purpose (table 4-5) beside the commute; every trip an origin owes is assigned' });
   }
   if (h.signals) out.push(...h.signals.checks);
   if (h.parking) out.push(...h.parking.checks);
