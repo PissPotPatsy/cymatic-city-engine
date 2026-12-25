@@ -167,6 +167,8 @@ test('walls in files and queries, the drawn ground, and --earthworks', { skip: !
   const C = cityOf(L), tall = query(C, { from: 'walls', orderBy: [{ field: 'height', dir: 'desc' }], limit: 1 }).rows[0]; assert.equal(tall.height, Math.max(...L.earthworks.walls.map((w) => w.height)));
   assert.match(ask(C, 'How many retaining walls are there?').answer, new RegExp(`^${L.earthworks.walls.length.toLocaleString('en-US')} sections of retaining wall`));
   assert.ok(ask(C, 'how much earth is moved').answer.startsWith(`${Math.round(L.earthworks.cutM3).toLocaleString('en-US')} m³ cut`));
+  const most = (k) => Math.max(0, ...L.earthworks.walls.filter((w) => w.kind === k).map((w) => w.height)), row = query(C, { from: 'levels', where: [{ field: 'layer', op: '=', value: 'walls' }] }).rows[0];
+  assert.ok(most('cut') > 0 && most('fill') > 0); assert.ok(Math.abs(row.top - most('fill')) < 0.011 && Math.abs(row.bottom + most('cut')) < 0.011, 'a fill wall stands up, a cut wall goes down');
   const out = []; run(['summary', '-f', '300', '--preset', 'town', '--terrain', 'relief', '--earthworks'], { log: (s) => out.push(s) }); assert.match(out.join('\n'), /earthworks cutM3 [\d,]+ · fillM3/);
 });
 

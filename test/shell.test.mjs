@@ -220,6 +220,8 @@ test('deterministic, and the files name both chords and both parts', () => {
   assert.equal(G.features.filter((f) => f.properties.gate != null).length, L.gates.length);
   assert.ok(Buffer.from(toGLB(L)).toString('latin1').includes('"part":"shell"'));
   assert.ok(toCityJSON(L).includes('"part":"shell"'));
+  const roads = Object.values(JSON.parse(toCityJSON(L)).CityObjects).filter((o) => o.type === 'Road');
+  assert.deepEqual([...new Set(roads.map((o) => o.attributes.part))].sort(), ['interior', 'shell']);
   const bare = JSON.parse(toGeoJSON(city(MEGA).layout, { origin: [45, 7] }));
   assert.ok(bare.features.every((f) => !('part' in f.properties)) && !('shellChord' in bare.cymatic));
 });

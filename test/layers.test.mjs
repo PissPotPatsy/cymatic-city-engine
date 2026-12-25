@@ -460,4 +460,9 @@ test('a lift station\'s well: from the street to its sump, entered by its own se
   const slid = (along) => { const w = well(other); w.elements[0].along = along; return w; }, elsewhere = G.edges.findIndex((x, i) => i !== E);
   assert.equal(layerClearance(L, G, [sewer, slid([elsewhere, E])]).conflictCount, 0);
   assert.equal(layerClearance(L, G, [sewer, slid([elsewhere])]).conflictCount, 1);
+  // and a pump chamber opens off the tunnels at its node only
+  const tunnel = { name: 'utilidor', kind: 'street', clearance: LAYER_RULES.clearance.utilidor, elements: [{ edge: E, a: e.a, b: e.b, offset: 0, width: 4, top: [6, 6], bottom: [9, 9] }] };
+  const chamber = (node) => { const w = well(node); Object.assign(w.elements[0], { top: 6, bottom: 9, chamber: true }); return w; };
+  assert.equal(layerClearance(L, G, [tunnel, chamber(e.a)]).conflictCount, 0);
+  assert.equal(layerClearance(L, G, [tunnel, chamber(other)]).conflictCount, 1);
 });
