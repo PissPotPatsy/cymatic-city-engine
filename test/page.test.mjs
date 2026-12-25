@@ -217,3 +217,55 @@ test('a year of growth saved from the page names its year and horizon, and the c
   await page.close();
   assert.ok(existsSync(out));
 });
+
+test('the Levels menu: every level listed, the ticks are what is drawn, the stack is in order, and the city is untouched', async (t) => {
+  if (!browser) return t.skip(why);
+  const page = await browser.newPage({ viewport: { width: 1300, height: 850 }, reducedMotion: 'reduce' }), errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto(`${base}/dist/cymatic-city-standalone.html`);
+  await page.waitForFunction(() => !!window.cymatic?.layout?.infra, null, { timeout: 120000 });
+  const profile = { frequency: 432, preset: 'town', magic: { ley: true, underworld: { catacombs: true, deeps: true } } };
+  await page.evaluate((p) => window.cymatic.applyProfile(p), profile);
+  await page.waitForFunction(() => window.cymatic.layout?.meta?.magic?.ley && !!window.cymatic.layout.infra, null, { timeout: 120000 });
+  const city = () => page.evaluate(() => { const { field, infraToOBJ, __lines, ...L } = window.cymatic.layout; return [JSON.stringify(window.cymatic.profile()), JSON.stringify([L.meta, L.roads, L.buildings, L.infra.sewer.pipes])].map((x) => { let h = 0; for (let i = 0; i < x.length; i++) h = (Math.imul(h, 31) + x.charCodeAt(i)) | 0; return `${x.length}:${h}`; }).join(' '); });
+  const before = await city(), S = (f) => page.evaluate(f);
+  const sorted = (a) => [...a].sort();
+
+  // the menu lists the levels the engine finds, each with its layers
+  const { cityOf } = await import('../src/query.js'), { cityLevels } = await import('../src/levels.js');
+  const c = cityOf(profile), want = cityLevels(c.layout, c.infra);
+  await page.click('#levels-btn');
+  assert.deepEqual(await S(() => [...document.querySelectorAll('.lv')].map((e) => e.dataset.level)), want.map((l) => l.id));
+  assert.deepEqual(await S(() => window.cymatic.levels.list.map((l) => [l.id, l.top, l.bottom, l.count])), want.map((l) => [l.id, l.top, l.bottom, l.count]));
+
+  // one layer unticked goes, one level alone leaves only its layers, and stepping walks down
+  await page.uncheck('#ly-trees');
+  assert.ok(!(await S(() => window.cymatic.levels.visible())).includes('trees'));
+  assert.equal(await S(() => document.getElementById('lv-street').indeterminate), true, 'a level partly shown is marked so');
+  for (const l of want) {
+    await S(`window.cymatic.levels.only('${l.id}')`);
+    assert.deepEqual(sorted(await S(() => window.cymatic.levels.visible())), sorted(l.layers.map((x) => x.id)), `${l.id} alone`);
+  }
+  await S(`window.cymatic.levels.only('${want[0].id}')`);
+  await page.click('#lv-next');
+  assert.deepEqual(sorted(await S(() => window.cymatic.levels.visible())), sorted(want[1].layers.map((x) => x.id)), 'Down goes one level down');
+
+  // all at once: every layer in view, and each level clear of the next in the order of the city
+  await page.click('#lv-apart');
+  await page.waitForFunction(() => window.cymatic.levels.spread === 1);
+  assert.deepEqual(sorted(await S(() => window.cymatic.levels.visible())), sorted(want.flatMap((l) => l.layers.map((x) => x.id))));
+  const off = await S(() => window.cymatic.levels.list.map((l) => window.cymatic.levels.offsetOf(l.layers[0].id)));
+  for (let i = 1; i < want.length; i++) assert.ok(off[i - 1] + want[i - 1].bottom > off[i] + want[i].top, `${want[i - 1].id} hangs clear above ${want[i].id}`);
+  assert.equal(off[want.findIndex((l) => l.id === 'street')], 0, 'the street stays where it is');
+  assert.equal(await S(() => document.querySelectorAll('#level-tags button:not([hidden])').length), want.length, 'a tag for every level');
+
+  // back together: what was shown before, where it was before
+  await page.keyboard.press('x');
+  await page.waitForFunction(() => window.cymatic.levels.spread === 0);
+  assert.deepEqual(sorted(await S(() => window.cymatic.levels.visible())), sorted(want[1].layers.map((x) => x.id)));
+  await page.click('#lv-reset');
+  assert.ok(!(await S(() => window.cymatic.levels.shown)).includes('foundations'), 'foundations and service lines start off');
+  assert.equal(await city(), before, 'looking at a city changes nothing in it');
+  assert.deepEqual(errors, []);
+  await page.close();
+});

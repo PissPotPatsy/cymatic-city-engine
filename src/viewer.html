@@ -26,6 +26,7 @@
   --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
   --step--1: 0.78rem; --step-0: 0.9rem; --step-1: 1.05rem; --step-3: 2.6rem;
 }
+[hidden] { display: none !important; }
 html, body { height: 100%; }
 body { background: var(--night); color: var(--ink); font: 400 var(--step-0)/1.45 var(--body); overflow: hidden; }
 #app { position: relative; height: 100%; overflow: hidden; }
@@ -151,7 +152,8 @@ textarea { font: 400 var(--step--1)/1.3 var(--mono); resize: vertical; }
   background: color-mix(in srgb, var(--plate) 92%, transparent); color: var(--ink-dim); cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
 }
 .chip i { width: 9px; height: 9px; border-radius: 50%; background: var(--c, var(--ink-dim)); opacity: 0.4; }
-.chip[aria-pressed=true] { color: var(--ink); border-color: color-mix(in srgb, var(--c, var(--brass)) 60%, var(--rule)); }
+.chip[aria-pressed=true] { background: color-mix(in srgb, var(--plate) 92%, transparent); color: var(--ink); border-color: color-mix(in srgb, var(--c, var(--brass)) 60%, var(--rule)); }
+.chip[aria-pressed=false] { opacity: 0.72; }
 .chip[aria-pressed=true] i { opacity: 1; }
 .keys { font: 400 0.7rem/1.4 var(--mono); color: var(--ink-dim); text-shadow: 0 1px 8px rgba(10, 14, 18, 0.9); }
 .keys kbd { border: 1px solid var(--rule); border-radius: 3px; padding: 0 4px; color: var(--ink); }
@@ -164,6 +166,54 @@ textarea { font: 400 var(--step--1)/1.3 var(--mono); resize: vertical; }
 #pick .kind { font: 500 0.68rem/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--c, var(--brass)); margin-bottom: 4px; }
 .slider-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; font-size: var(--step--1); color: var(--ink-dim); }
 .slider-row input[type=range] { grid-column: 1 / -1; }
+/* Levels: a dropdown of every level and layer, and the city pulled apart into a stack */
+.view-row { display: flex; gap: 8px; align-items: stretch; }
+#levels-btn { display: inline-flex; align-items: center; gap: 8px; background: color-mix(in srgb, var(--plate) 92%, transparent); border-radius: 10px; padding: 8px 12px; white-space: nowrap; }
+#levels-btn svg { width: 12px; height: 14px; }
+#levels-panel {
+  width: min(400px, calc(100vw - 24px)); max-height: min(68vh, 640px); overflow: hidden; padding: 0; color: var(--ink);
+  background: color-mix(in srgb, var(--plate) 97%, transparent); border: 1px solid var(--rule); border-radius: 14px;
+}
+#levels-panel:popover-open { display: flex; flex-direction: column; }
+@supports (position-area: block-start) {
+  .viewbar { anchor-name: --viewbar; }
+  #levels-panel { position-anchor: --viewbar; inset: auto; margin: 8px 0; position-area: block-start span-inline-end; position-try-fallbacks: flip-block; }
+}
+@supports not (position-area: block-start) {
+  #levels-panel { position: fixed; inset: auto auto calc(118px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px)); margin: 0; }
+}
+.lv-head { display: grid; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--rule); }
+.lv-title { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.lv-title strong { font: 400 1.35rem/1 var(--display); }
+.lv-title button { padding: 6px 9px; }
+.lv-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.lv-list { overflow-y: auto; overscroll-behavior: contain; padding: 6px 14px 10px 0; }
+.lv { display: grid; grid-template-columns: 14px minmax(0, 1fr); }
+.lv > i { background: var(--c); opacity: 0.85; }
+.lv.off > i { opacity: 0.22; }
+.lv > div { padding: 5px 0 7px 12px; border-bottom: 1px solid color-mix(in srgb, var(--rule) 55%, transparent); }
+.lv:last-child > div { border-bottom: 0; }
+.lv-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; min-height: 28px; font-size: var(--step--1); }
+.lv-row label { display: flex; align-items: center; gap: 8px; cursor: pointer; min-width: 0; }
+.lv-row input { accent-color: var(--brass); width: 16px; height: 16px; margin: 0; flex: none; }
+.lv-row .band, .lv-row .n { font: 400 0.72rem/1.2 var(--mono); color: var(--ink-dim); font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+.lv-row.top label { font-weight: 600; font-size: var(--step-0); }
+.lv-row.top button { padding: 5px 9px; }
+.lv-row.top button[aria-pressed=true] { background: var(--brass); }
+.lv-row.sub { padding-left: 24px; color: var(--ink); grid-template-columns: minmax(0, 1fr) 6ch 15ch; }
+.lv-foot { border-top: 1px solid var(--rule); padding: 10px 14px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; font-size: var(--step--1); text-align: center; }
+.lv-foot button { padding: 8px 12px; }
+.lv-none { margin: 8px 0 0 26px; }
+#level-tags { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+#level-tags button {
+  position: absolute; left: 0; top: 0; pointer-events: auto; padding: 5px 9px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--c) 55%, var(--rule)); border-right: 3px solid var(--c);
+  background: color-mix(in srgb, var(--plate) 90%, transparent); font: 600 var(--step--1)/1.2 var(--body); white-space: nowrap; text-align: right;
+}
+#level-tags button small { display: block; font: 400 0.7rem/1.2 var(--mono); color: var(--ink-dim); }
+#app.apart #layer-chips, #app.apart .keys { display: none; }
+@media (max-width: 860px) { #level-tags button { padding: 3px 7px; } #level-tags button small { font-size: 0.64rem; } .lv-row.sub { padding-left: 16px; grid-template-columns: minmax(0, 1fr) 6ch 13ch; } }
+@media (pointer: coarse) { .lv-row { min-height: 40px; } .lv-row input { width: 20px; height: 20px; } }
+
 @media (max-width: 860px) {
   .viewbar { bottom: auto; top: calc(96px + env(safe-area-inset-top, 0px)); }
   #pick { top: auto; bottom: calc(66% + 8px); left: auto; right: 12px; }
@@ -194,14 +244,32 @@ textarea { font: 400 var(--step--1)/1.3 var(--mono); resize: vertical; }
     <div class="mode" id="hud-mode">A4 −32¢ · mode (m 8, n 5)</div>
     <div class="year" id="hud-year" hidden></div>
   </div>
+  <div id="level-tags" aria-label="Levels in view" role="group"></div>
   <div id="busy" hidden>Resonating…</div>
   <div id="pick" hidden></div>
   <div class="viewbar">
+    <div class="view-row">
     <div class="seg" role="group" aria-label="View" id="view-seg">
       <button data-v="surface" aria-pressed="true">Surface</button><button data-v="xray">X-ray</button><button data-v="underground">Underground</button>
     </div>
+    <button id="levels-btn" type="button" popovertarget="levels-panel" title="Every level and layer (L)"><svg viewBox="0 0 12 14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1 3h10M1 7h10M1 11h10"/></svg>Levels</button>
+    </div>
+    <div id="levels-panel" popover="manual" aria-label="Levels and layers">
+      <div class="lv-head">
+        <div class="lv-title"><strong>Levels</strong><button type="button" popovertarget="levels-panel" popovertargetaction="hide">Close</button></div>
+        <div class="lv-tools">
+          <button id="lv-apart" type="button" aria-pressed="false" title="Pull every level apart (X)">See all at once</button>
+          <button id="lv-all" type="button">Tick everything</button>
+          <button id="lv-reset" type="button">Reset</button>
+        </div>
+        <div class="slider-row" id="lv-spread-row" hidden><label for="lv-spread">Space between levels</label><span id="lv-spread-label">1×</span>
+          <input type="range" id="lv-spread" min="0.2" max="2.5" step="0.1" value="1"></div>
+      </div>
+      <div class="lv-list" id="lv-list"></div>
+      <div class="lv-foot"><button id="lv-prev" type="button" aria-label="One level up">Up</button><span id="lv-where" aria-live="polite">Step through one level at a time</span><button id="lv-next" type="button" aria-label="One level down">Down</button></div>
+    </div>
     <div class="chips" id="layer-chips" role="group" aria-label="Layers"></div>
-    <div class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> fly · <kbd>Q</kbd><kbd>E</kbd> down / up · <kbd>Shift</kbd> fast · drag to orbit · scroll to zoom · click anything to inspect · double-click to focus</div>
+    <div class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> fly · <kbd>Q</kbd><kbd>E</kbd> down / up · <kbd>Shift</kbd> fast · <kbd>L</kbd> levels · <kbd>X</kbd> pull apart · <kbd>[</kbd><kbd>]</kbd> level by level · drag to orbit · scroll to zoom · click anything to inspect · double-click to focus</div>
   </div>
 
   <aside id="panel" aria-label="Engine controls">
@@ -226,6 +294,8 @@ textarea { font: 400 var(--step--1)/1.3 var(--mono); resize: vertical; }
       <div class="seg" role="group" aria-label="Settlement type" id="preset-seg">
         <button data-v="town">Town</button><button data-v="city">City</button><button data-v="megastructure">Mega</button><button data-v="alien">Alien</button><button data-v="custom">Custom</button>
       </div>
+      <label class="field" for="shell-chord" id="shell-row" hidden>Outer shell's own chord (Hz, up to 6, commas between)
+        <input type="text" class="text" id="shell-chord" inputmode="decimal" placeholder="same as inside" autocomplete="off"></label>
     </div>
 
     <div class="scroll">
@@ -267,6 +337,8 @@ textarea { font: 400 var(--step--1)/1.3 var(--mono); resize: vertical; }
           </label>
         </div>
         <label class="check" for="canals" id="canals-row"><input type="checkbox" id="canals"><span>Flood the valleys into canals</span></label>
+        <label class="check" for="rivers" id="rivers-row"><input type="checkbox" id="rivers"><span>Rivers and lakes: rain drains to the rim, streets bridge what they cross</span></label>
+        <label class="check" for="earthworks" id="earthworks-row"><input type="checkbox" id="earthworks"><span>Earthworks: ramps, cut and fill, retaining walls</span></label>
         <div class="inline" id="heightmap-row">
           <button id="heightmap-load" type="button">Load heightmap PNG</button>
           <input type="file" id="heightmap-file" accept="image/png,image/jpeg,image/webp" hidden>
@@ -385,6 +457,10 @@ textarea { font: 400 var(--step--1)/1.3 var(--mono); resize: vertical; }
         <div class="stats" id="flow-stats"></div>
         <ul class="checks" id="flow-flags"></ul>
         <h2>People, traffic, land</h2>
+        <label class="check" for="ext-signals"><input type="checkbox" id="ext-signals"><span>Signals and turns: waiting at junctions</span></label>
+        <label class="check" for="ext-parking"><input type="checkbox" id="ext-parking"><span>Parking: spaces by zone, and the search when they run short</span></label>
+        <label class="check" for="ext-trips"><input type="checkbox" id="ext-trips"><span>Every trip: school, shopping and leisure beside the commute</span></label>
+        <label class="check" for="ext-value"><input type="checkbox" id="ext-value"><span>Growth follows land value as well as the wave</span></label>
         <div class="inline">
           <button class="primary" id="people-run">Run people and traffic</button>
           <span class="hint" id="people-progress"></span>
@@ -400,6 +476,7 @@ textarea { font: 400 var(--step--1)/1.3 var(--mono); resize: vertical; }
           <input type="text" id="ask-text" class="text" placeholder="Which districts lose water if tank 3 fails?" aria-label="Ask the city a question">
           <button class="primary" id="ask-run">Ask</button>
         </div>
+        <label class="check" for="ask-loose"><input type="checkbox" id="ask-loose" checked><span>Understand other wordings of the same questions</span></label>
         <div class="chips" id="ask-examples"></div>
         <p class="hint" id="ask-answer" aria-live="polite"></p>
         <details id="ask-details" hidden><summary>The query it ran</summary><pre id="ask-query" class="hint" style="white-space:pre-wrap;margin:0"></pre><div id="ask-table"></div></details>
@@ -489,7 +566,7 @@ const $ = (id) => document.getElementById(id);
 const DEFAULTS = { frequency: 432, plate: "circle", preset: "city", seed: 1, Q: 100, inverse: false,
   gravity: null, material: null, fundamentalHz: null, driveOffset: null, azimuthal: null,
   enforce: true, theme: "realistic", custom: { base: "city" }, customMaterial: null,
-  terrain: { mode: "flat", relief: null, waterLevel: null, canals: false }, voices: [], weight0: 1, magic: null };
+  terrain: { mode: "flat", relief: null, waterLevel: null, canals: false }, voices: [], weight0: 1, magic: null, traffic: null, growth: null, shellChord: null };
 // voices: extra chord voices beyond the drive frequency, [{ hz, weight }] (up to MAX_VOICES − 1)
 let heightmapData = null; // { width, height, data: Float32Array, name } — kept in memory, not in the profile
 let params = { ...DEFAULTS };
@@ -509,8 +586,12 @@ const engineParams = () => {
   o.terrain = terrainSpec();
   if (params.voices?.length) o.chord = [{ hz: params.frequency, weight: params.weight0 ?? 1 }, ...params.voices.slice(0, MAX_VOICES - 1).map((v) => ({ hz: v.hz, weight: v.weight ?? 1 }))];
   const mg = magicSpec(); if (mg) o.magic = mg;
+  // the optional extensions (Phase 9): sent only when on, so a city without them keeps its bytes
+  for (const k of ["traffic", "growth"]) { const v = onlyOn(params[k]); if (v) o[k] = v; }
+  if (params.shellChord?.length && params.preset === "megastructure") o.shellChord = params.shellChord.map((v) => (typeof v === "object" ? { ...v } : v));
   return o;
 };
+const onlyOn = (x) => { const e = Object.entries(x ?? {}).filter(([, v]) => v !== false && v != null); return e.length ? JSON.parse(JSON.stringify(Object.fromEntries(e))) : null; };
 // the `magic` key: only what is on, so a city without magic keeps its bytes
 function magicSpec() {
   const m = params.magic; if (!m) return null;
@@ -527,6 +608,7 @@ function terrainSpec() {
   const o = { mode: t.mode, canals: !!t.canals };
   if (t.relief != null) o.relief = t.relief;
   if (t.waterLevel != null) o.waterLevel = t.waterLevel;
+  Object.assign(o, onlyOn({ rivers: t.rivers, earthworks: t.earthworks }) ?? {});
   if (t.mode === "heightmap") {
     if (!heightmapData) return "flat"; // nothing loaded yet: build flat and say so
     o.heightmap = { width: heightmapData.width, height: heightmapData.height, data: heightmapData.data };
@@ -565,12 +647,14 @@ function applyProfile(p) {
   }
   if (p.terrain) {
     const t = typeof p.terrain === "string" ? { mode: p.terrain } : p.terrain;
-    n.terrain = { mode: TERRAIN_MODES.includes(t.mode) ? t.mode : "flat", relief: Number.isFinite(+t.relief) && t.relief !== "auto" && t.relief != null ? +t.relief : null, waterLevel: Number.isFinite(+t.waterLevel) && t.waterLevel !== "auto" && t.waterLevel != null ? +t.waterLevel : null, canals: !!t.canals };
+    n.terrain = { mode: TERRAIN_MODES.includes(t.mode) ? t.mode : "flat", relief: Number.isFinite(+t.relief) && t.relief !== "auto" && t.relief != null ? +t.relief : null, waterLevel: Number.isFinite(+t.waterLevel) && t.waterLevel !== "auto" && t.waterLevel != null ? +t.waterLevel : null, canals: !!t.canals, ...(onlyOn({ rivers: t.rivers, earthworks: t.earthworks }) ?? {}) };
   }
+  for (const k of ["traffic", "growth"]) if (p[k] != null) { if (typeof p[k] !== "object" || Array.isArray(p[k])) throw new Error(`The profile's ${k} must be an object`); n[k] = JSON.parse(JSON.stringify(p[k])); }
+  if (p.shellChord != null) { if (!Array.isArray(p.shellChord)) throw new Error("The profile's shellChord must be a list of frequencies"); n.shellChord = JSON.parse(JSON.stringify(p.shellChord)); }
   if (p.magic != null) { if (typeof p.magic !== "object" || Array.isArray(p.magic)) throw new Error("The profile's magic must be an object { wards, ley, underworld }"); n.magic = JSON.parse(JSON.stringify(p.magic)); }
   $("sim-years").value = horizonP;
   pendingYear = p.year ?? null; // a saved year of growth: opened once its plan is built
-  params = n; applyTheme(); syncMagicUI(); regenerate(0);
+  params = n; applyTheme(); syncMagicUI(); syncExtras(); regenerate(0);
 }
 
 // ------------------------------------------------------------ themes: names and colours only
@@ -646,7 +730,7 @@ self.onmessage = (e) => {
       const target = k != null && SIM ? SIM.keyframes[k].layout : CITY;
       if (!target) throw new Error("No city yet");
       const B = bundleOf(target);
-      const r = type === "ask" ? askCity(B, e.data.text) : query(B, e.data.q);
+      const r = type === "ask" ? askCity(B, e.data.text, { paraphrase: !!e.data.loose }) : query(B, e.data.q);
       self.postMessage({ id, gen, ok: true, A: { answer: r.answer ?? null, understood: r.understood ?? r.query, rows: (r.rows ?? []).slice(0, 200), count: r.count ?? (r.rows ?? []).length } });
     }
     else if (type === "search") {
@@ -680,7 +764,7 @@ function ask(type, payload, onProgress) {
       else if (type === "simulate") { if (!LOCAL.city) throw new Error("No city to simulate yet"); LOCAL.sim = simulate(LOCAL.city, { years: payload.years, keyframes: payload.keyframes, onKeyframe: (i, K) => onProgress?.(i + 1, K) }); if (payload.at != null) addYear(LOCAL.sim, LOCAL.city, payload.at); resolve({ id, gen, sim: { years: LOCAL.sim.years, founding: LOCAL.sim.founding, events: LOCAL.sim.events, eraStarts: LOCAL.sim.eraStarts, keyframes: LOCAL.sim.keyframes.map((x) => ({ year: x.year, stats: x.stats, infraStats: x.infra.stats })) } }); }
       else if (type === "keyframe") { if (!LOCAL.sim) throw new Error("The simulation belongs to an earlier city"); const K = LOCAL.sim.keyframes[payload.k]; resolve({ id, gen, L: strip(K.layout), R: resilience(K.layout, K.infra), k: payload.k }); }
       else if (type === "people") { const target = payload.k != null && LOCAL.sim ? LOCAL.sim.keyframes[payload.k].layout : LOCAL.city; if (!target) throw new Error("No city yet"); const P = people(target, target.infra, { onProgress: (it, i, n) => onProgress?.(i, n, it) }); localBundle(target).adoptPeople(P); resolve({ id, gen, P }); }
-      else if (type === "ask" || type === "query") { const target = payload.k != null && LOCAL.sim ? LOCAL.sim.keyframes[payload.k].layout : LOCAL.city; if (!target) throw new Error("No city yet"); const B = localBundle(target), r = type === "ask" ? askCity(B, payload.text) : query(B, payload.q); resolve({ id, gen, A: { answer: r.answer ?? null, understood: r.understood ?? r.query, rows: (r.rows ?? []).slice(0, 200), count: r.count ?? (r.rows ?? []).length } }); }
+      else if (type === "ask" || type === "query") { const target = payload.k != null && LOCAL.sim ? LOCAL.sim.keyframes[payload.k].layout : LOCAL.city; if (!target) throw new Error("No city yet"); const B = localBundle(target), r = type === "ask" ? askCity(B, payload.text, { paraphrase: !!payload.loose }) : query(B, payload.q); resolve({ id, gen, A: { answer: r.answer ?? null, understood: r.understood ?? r.query, rows: (r.rows ?? []).slice(0, 200), count: r.count ?? (r.rows ?? []).length } }); }
       else if (type === "search") resolve({ id, gen, S: search(payload.spec, (i, n) => onProgress?.(i, n)) });
       else throw new Error("Unknown request " + type);
     } catch (err) { reject(err); }
@@ -730,18 +814,25 @@ let pickTargets = [];
 let dirty = true;
 const invalidate = () => { dirty = true; };
 controls.addEventListener("change", invalidate);
+let sphereWorld = false;
+let apartNow = () => false; // set once the stack exists
+function freeBox(r) {
+  const panel = $("panel").getBoundingClientRect(), menu = $("levels-panel").matches(":popover-open") ? $("levels-panel").getBoundingClientRect() : null;
+  if (r.width > 860) return { x0: menu && r.width > 1100 ? menu.right - r.left : 0, x1: Math.max(r.width * 0.5, panel.left - r.left), y0: 0, y1: r.height };
+  const bar = apartNow() ? document.querySelector(".viewbar").getBoundingClientRect().bottom - r.top : 0;
+  return { x0: 0, x1: r.width, y0: bar, y1: r.height - Math.min(r.height * 0.6, panel.height) };
+}
 function resize() {
   const r = canvas.getBoundingClientRect();
   renderer.setSize(r.width, r.height, false);
   camera.aspect = r.width / Math.max(1, r.height);
-  // on wide screens, centre the city in the area left of the docked panel
-  // centre the city in the part of the screen the panel leaves free
-  const panel = document.getElementById("panel").getBoundingClientRect();
-  if (r.width > 860) camera.setViewOffset(r.width, r.height, Math.min(200, panel.width / 2), 0, r.width, r.height);
-  else camera.setViewOffset(r.width, r.height, 0, Math.min(r.height * 0.3, panel.height / 2), r.width, r.height);
+  // centre the city in the part of the screen the controls, and the Levels menu when it is open, leave free
+  const f = freeBox(r), tags = apartNow() && !sphereWorld && r.width > 860 ? 130 : 0; // the level tags stand left of the plates
+  camera.setViewOffset(r.width, r.height, r.width / 2 - (f.x0 + tags + f.x1) / 2, r.height / 2 - (f.y0 + f.y1) / 2, r.width, r.height);
   camera.updateProjectionMatrix(); invalidate();
 }
 new ResizeObserver(resize).observe(canvas);
+$("levels-panel").addEventListener("toggle", () => { resize(); if (apartNow()) frameStack(); });
 resize();
 // fly keys: move the camera and its orbit target together along the view axes
 const keys = new Set();
@@ -764,10 +855,10 @@ renderer.setAnimationLoop((now) => {
     if (keys.has("e")) mv.add(up); if (keys.has("q")) mv.sub(up);
     if (mv.lengthSq()) { mv.multiplyScalar(speed); camera.position.add(mv); controls.target.add(mv); invalidate(); }
   }
+  stepStack(now);
   controls.update();
-  if (dirty) { dirty = false; renderer.render(scene, camera); }
+  if (dirty) { dirty = false; renderer.render(scene, camera); placeLevelTags(); }
 });
-let sphereWorld = false;
 
 const PALETTES = {
   town: { pos: ["#cdb48f", "#e4d3b4"], neg: ["#a9b4b6", "#d0d7d6"], roofPos: "#9c4f35", roofNeg: "#4c5f6b", tree: "#4f7a4a" },
@@ -795,9 +886,27 @@ const LAYERS = [
   ["ley", "Ley", NET.ley.color], ["catacombs", "Catacombs", NET.catacombs.color], ["deeps", "Deeps", NET.deeps.color],
 ];
 const MAGIC_LAYERS = ["ley", "catacombs", "deeps"];
-const layerOn = { buildings: true, roads: true, water: true, sewer: true, power: true, transit: true, utilidor: true, laterals: false, ley: true, catacombs: true, deeps: true };
+// The levels and layers come from the engine (src/levels.js). Which layers are shown is one set of ids; a chip is a
+// group of them, and every mesh carries the id of its layer.
+const CHIP_LAYERS = {
+  buildings: ["skyscrapers", "highrise", "midrise", "lowrise", "trees"], roads: ["streets"], water: ["water", "waterworks"], sewer: ["sewers", "manholes", "lifts", "sewageworks"],
+  power: ["power", "transmission", "powerworks"], transit: ["metro", "stations"], utilidor: ["utilidors"], laterals: ["service"], ley: ["nexuses", "leylines"], catacombs: ["galleries", "entrances"], deeps: ["deeproads", "shafts"],
+};
+const LAYER_OF_KIND = {
+  road: "streets", lateral: "service", power: "power", transmission: "transmission", water: "water", tower: "waterworks", waterplant: "waterworks", plant: "powerworks", substation: "powerworks",
+  sewer: "sewers", manhole: "manholes", lift: "lifts", treatment: "sewageworks", foundation: "foundations", utilidor: "utilidors", catacombs: "galleries", entrance: "entrances", transit: "metro", station: "stations",
+  deep: "deeproads", shaft: "shafts", nexus: "nexuses", leyline: "leylines",
+};
+const LEVEL_OF = Object.fromEntries(LEVELS.flatMap((l) => l.layers.map((x) => [x.id, l.id])));
+const ABOVE = ["sky", "rooftops", "street"]; // levels the surface view shows
+const OFF_AT_FIRST = ["service", "foundations"];
+const defaultShown = () => new Set(Object.keys(LEVEL_OF).filter((id) => !OFF_AT_FIRST.includes(id)));
+let shown = defaultShown();
 const layerMeshes = {};
 let viewMode = "surface";
+let levelsNow = [], plateShape = null, cityFog = null;
+const stack = { on: false, t: 0, spread: 1, at: new Map(), plates: new Map(), tween: null, before: null, home: null };
+apartNow = () => stack.on;
 const mkMat = (opts) => { const m = new THREE.MeshStandardMaterial(opts); allMaterials.push(m); return m; };
 const unitPipe = new THREE.CylinderGeometry(0.5, 0.5, 1, 8);        // along y, centred
 const unitTube = new THREE.CylinderGeometry(0.5, 0.5, 1, 14);
@@ -830,6 +939,7 @@ const GEOM = { block: unitBox, tower: unitBox, terrace: unitBox, house: unitBox,
 
 function disposeWorld() {
   world.traverse((o) => {
+    if (o.isLineSegments) { o.geometry.dispose(); o.material.dispose(); return; }
     if (!o.isMesh) return;
     if (o.geometry && !Object.values(GEOM).includes(o.geometry) && ![unitRoof, unitTree, unitCone].includes(o.geometry)) o.geometry.dispose();
     o.material.dispose();
@@ -912,7 +1022,7 @@ function show(L) {
   // roads
   const m4 = new THREE.Matrix4();
   const roads = new THREE.InstancedMesh(unitBox, mkMat({ roughness: 0.9 }), L.roads.length);
-  roads.userData = { kind: "road", records: L.roads };
+  roads.userData = { kind: "road", records: L.roads, layer: "streets" };
   L.roads.forEach((r, i) => {
     const dx = r.b[0] - r.a[0], dy = r.b[1] - r.a[1], dz = r.b[2] - r.a[2], len = Math.hypot(dx, dy, dz) || 1e-6;
     const mid = [(r.a[0] + r.b[0]) / 2, (r.a[1] + r.b[1]) / 2, (r.a[2] + r.b[2]) / 2];
@@ -944,16 +1054,18 @@ function show(L) {
       basisMatrix(m4, foot, up, dir, Math.max(1.2, r.w * 0.25), h, Math.max(1.2, r.w * 0.7), 0);
       piers.setMatrixAt(i, m4);
     });
+    piers.userData = { layer: "streets" };
     world.add(piers); layerMeshes.roads.push(piers);
   }
 
   // buildings, grouped by shape
   layerMeshes.buildings = [];
   const groups = {};
-  L.buildings.forEach((b, i) => { (groups[b.shape] ??= []).push(i); });
+  L.buildings.forEach((b, i) => { (groups[`${heightLayer(b.h)}|${b.shape}`] ??= []).push(i); });
   const lo = new THREE.Color(), hi = new THREE.Color();
   const maxH = Math.max(1, L.stats.maxHeight);
-  for (const [shape, idx] of Object.entries(groups)) {
+  for (const [key, idx] of Object.entries(groups)) {
+    const [cls, shape] = key.split("|");
     const mat = mkMat({ roughness: style === "alien" ? 0.35 : 0.75, metalness: style === "alien" ? 0.25 : 0.05, flatShading: shape !== "dome" });
     if (style === "alien") { mat.emissive = new THREE.Color("#140b1c"); }
     const mesh = new THREE.InstancedMesh(GEOM[shape] ?? unitBox, mat, idx.length);
@@ -968,25 +1080,28 @@ function show(L) {
       if (b.landmark) tmp.lerp(new THREE.Color("#ffd27a"), 0.55);
       mesh.setColorAt(j, tmp);
     });
-    mesh.userData = { kind: "building", index: idx, records: L.buildings };
+    mesh.userData = { kind: "building", index: idx, records: L.buildings, layer: cls };
     idx.forEach((bi, j) => { buildingInstance[bi] = [mesh, j]; });
     world.add(mesh); pickTargets.push(mesh); layerMeshes.buildings.push(mesh);
   }
   // pitched roofs for town houses, crowns for landmarks
-  const houses = groups.house ?? [];
-  if (houses.length) {
+  for (const [key, houses] of Object.entries(groups)) {
+    const [cls, shape] = key.split("|"); if (shape !== "house") continue;
     const roof = new THREE.InstancedMesh(unitRoof, mkMat({ roughness: 0.8, flatShading: true }), houses.length);
     houses.forEach((bi, j) => {
       const b = L.buildings[bi];
       basisMatrix(m4, b.pos, b.up, b.fwd, b.w, Math.min(b.w, b.d) * 0.45, b.d, b.h);
       roof.setMatrixAt(j, m4); roof.setColorAt(j, tmp.set(b.polarity >= 0 ? pal.roofPos : pal.roofNeg));
     });
+    roof.userData = { layer: cls };
     world.add(roof); layerMeshes.buildings.push(roof);
   }
-  const marks = L.buildings.filter((b) => b.landmark && b.shape !== "spire" && b.shape !== "dome");
-  if (marks.length) {
+  for (const [cls] of HEIGHT_CLASSES) {
+    const marks = L.buildings.filter((b) => b.landmark && b.shape !== "spire" && b.shape !== "dome" && heightLayer(b.h) === cls);
+    if (!marks.length) continue;
     const crown = new THREE.InstancedMesh(unitCone, mkMat({ color: "#d3a658", emissive: "#5c3d0c", metalness: 0.6, roughness: 0.35 }), marks.length);
     marks.forEach((b, j) => { const s = Math.min(b.w, b.d) * 0.5; basisMatrix(m4, b.pos, b.up, b.fwd, s, Math.max(6, b.h * 0.14), s, b.h); crown.setMatrixAt(j, m4); });
+    crown.userData = { layer: cls };
     world.add(crown); layerMeshes.buildings.push(crown);
   }
   // trees
@@ -999,6 +1114,7 @@ function show(L) {
       basisMatrix(m4, t.pos, t.up, f, base * t.s, base * 1.8 * t.s, base * t.s);
       tr.setMatrixAt(j, m4);
     });
+    tr.userData = { layer: "trees" };
     world.add(tr); layerMeshes.buildings.push(tr);
   }
 
@@ -1016,12 +1132,16 @@ function show(L) {
     controls.minDistance = 2;
     controls.target.set(0, 0, 0);
     camera.far = E * 30; camera.updateProjectionMatrix();
-    scene.fog = sphere ? null : new THREE.Fog(NIGHT, E * 3, E * 7);
+    cityFog = sphere ? null : new THREE.Fog(NIGHT, E * 3, E * 7);
+    if (stack.on) { stack.home = null; frameStack(); }
     const cut = $("cut-pos"); cut.min = -Math.round(F.extent); cut.max = Math.round(F.extent); cut.value = 0;
   }
   updateCut(); // new materials need the clipping plane re-applied
   // the fantasy layers' chips are offered only for a city that has them
   for (const chip of $("layer-chips").children) if (MAGIC_LAYERS.includes(chip.dataset.layer)) chip.hidden = !(layerMeshes[chip.dataset.layer]?.length);
+  plateShape = { extent: F.extent, round: F.shape === "circle", sphere, R: F.Rs };
+  levelsNow = cityLevels(L, L.infra ?? null);
+  drawLevelsMenu();
   pickedBuilding = null; syncWardButtons();
   applyView();
   drawFigure(F);
@@ -1043,7 +1163,7 @@ function showNetworks(L) {
   const m4 = new THREE.Matrix4(), tmp = new THREE.Color();
   const under = (P, depth) => underground(L, P, depth);
   const px = pipeScale();
-  const add = (layer, mesh, kind, records) => { mesh.userData = { kind, records }; world.add(mesh); pickTargets.push(mesh); (layerMeshes[layer] ??= []).push(mesh); };
+  const add = (layer, mesh, kind, records) => { mesh.userData = { kind, records, layer: LAYER_OF_KIND[kind] }; world.add(mesh); pickTargets.push(mesh); (layerMeshes[layer] ??= []).push(mesh); };
   const pipes = (layer, kind, records, radiusOf, depthA, depthB, geom = unitPipe) => {
     if (!records.length) return;
     const mesh = new THREE.InstancedMesh(geom, mkMat({ color: NET[kind].color, emissive: NET[kind].emissive, roughness: 0.55, metalness: 0.15 }), records.length);
@@ -1085,6 +1205,26 @@ function showNetworks(L) {
   struct("power", "substation", I.power.substations, unitBox, "#e8b84a", (s) => [12 + 4 * s.banks, 5, 10]);
   struct("transit", "station", I.transit.stations, unitBox, "#c7d6e2", () => [TRANSIT.stationLength, 9, TRANSIT.stationWidth], (st) => st.depth + 4.5);
 
+  // pulled apart, the city is seen from far away and a pipe is thinner than a pixel: every network also has a line
+  // drawn along each of its pieces (from the same matrices, so in the same places), shown only in the stack
+  L.__lines = () => {
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), m = new THREE.Matrix4();
+    for (const mesh of [...world.children]) {
+      const ud = mesh.userData; if (!["sewer", "water", "power", "transmission", "transit", "utilidor", "lateral", "leyline", "catacombs", "deep"].includes(ud.kind)) continue;
+      const pos = new Float32Array(mesh.count * 6);
+      for (let i = 0; i < mesh.count; i++) { mesh.getMatrixAt(i, m); a.set(0, -0.5, 0).applyMatrix4(m); b.set(0, 0.5, 0).applyMatrix4(m); pos.set([a.x, a.y, a.z, b.x, b.y, b.z], i * 6); }
+      const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      const line = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: new THREE.Color(mesh.material.color).lerp(new THREE.Color("#ffffff"), 0.15), transparent: true, opacity: ud.kind === "lateral" ? 0.35 : 0.9 }));
+      line.userData = { layer: ud.layer, stackOnly: true }; allMaterials.push(line.material); world.add(line);
+    }
+  };
+  // foundations: a block under every building, as deep as the clearance rule takes it
+  {
+    const f = new THREE.InstancedMesh(unitBox, mkMat({ color: "#a39c8c", emissive: "#1d1b17", roughness: 0.95 }), L.buildings.length);
+    L.buildings.forEach((b, i) => { const d = foundationDepth(b); f.setMatrixAt(i, basisMatrix(m4, b.pos, b.up, b.fwd, b.w, d, b.d, -d)); });
+    add("foundations", f, "foundation", L.buildings);
+  }
+
   // the fantasy layers (Phase 7): the ley at the ground, the catacombs and the deeps at their depth
   const ground = (P) => (groundSampler && L.meta.terrain?.mode !== "flat" ? [P[0], groundSampler(P[0], P[2]), P[2]] : P);
   const nex = L.meta.magic?.ley?.nexuses;
@@ -1111,33 +1251,218 @@ function showNetworks(L) {
   }
 }
 
-// which layers and how translucent, per view mode
+// which layers and how translucent, per view mode; pulled apart, every ticked layer is solid and in the open
 function applyView() {
-  const under = viewMode === "underground", xray = viewMode === "xray";
+  const under = viewMode === "underground", xray = viewMode === "xray", apart = stack.on, ball = apart && sphereWorld;
   const auto = $("ground-alpha").value === "100" && !$("ground-alpha").dataset.touched;
-  const groundAlpha = auto ? (under ? 0.12 : xray ? 0.4 : 1) : +$("ground-alpha").value / 100;
+  const groundAlpha = auto ? (ball ? 0.35 : apart ? 0.9 : under ? 0.12 : xray ? 0.4 : 1) : +$("ground-alpha").value / 100;
   $("ground-alpha-label").textContent = auto ? `auto (${Math.round(groundAlpha * 100)}%)` : `${Math.round(groundAlpha * 100)}%`;
   const setAlpha = (meshes, a) => { for (const m of meshes ?? []) { m.material.transparent = a < 1; m.material.opacity = a; m.material.depthWrite = a >= 0.5; m.material.needsUpdate = true; } };
   setAlpha(layerMeshes.ground, groundAlpha);
-  setAlpha(layerMeshes.buildings, under ? 0.16 : xray ? 0.45 : 1);
-  setAlpha(layerMeshes.roads, under ? 0.35 : 1);
-  for (const [key] of LAYERS) {
-    const netLayer = !["buildings", "roads"].includes(key);
-    const visible = layerOn[key] && (!netLayer || under || xray);
-    for (const m of layerMeshes[key] ?? []) m.visible = visible || (netLayer && !under && !xray && m.userData.kind && ["treatment", "tower", "waterplant", "plant", "substation", "nexus", "leyline"].includes(m.userData.kind) && layerOn[key]);
-  }
-  controls.maxPolarAngle = under || xray || sphereWorld ? Math.PI : Math.PI * 0.49;
-  for (const b of $("view-seg").children) b.setAttribute("aria-pressed", String(b.dataset.v === viewMode));
+  setAlpha(layerMeshes.buildings, apart ? 1 : under ? 0.16 : xray ? 0.45 : 1);
+  setAlpha(layerMeshes.roads, !apart && under ? 0.35 : 1);
+  const streetShown = levelsNow.find((l) => l.id === "street")?.layers.some((x) => shown.has(x.id));
+  if (apart && layout?.__lines) { layout.__lines(); delete layout.__lines; updateCut(); }
+  for (const m of world.children) if (m.userData.layer) m.visible = shown.has(m.userData.layer) && (apart || !m.userData.stackOnly) && (apart || under || xray || ABOVE.includes(LEVEL_OF[m.userData.layer]));
+  for (const m of layerMeshes.ground ?? []) m.visible = !apart || !!streetShown;
+  $("app").classList.toggle("apart", apart);
+  controls.maxPolarAngle = apart || under || xray || sphereWorld ? Math.PI : Math.PI * 0.49;
+  for (const b of $("view-seg").children) b.setAttribute("aria-pressed", String(!apart && b.dataset.v === viewMode));
+  for (const chip of $("layer-chips").children) chip.setAttribute("aria-pressed", String(CHIP_LAYERS[chip.dataset.layer].some((id) => shown.has(id))));
+  scene.fog = apart ? null : cityFog;
+  syncLevelsMenu(); layStack();
   invalidate();
 }
-$("view-seg").addEventListener("click", (e) => { const v = e.target.closest("button")?.dataset.v; if (v) { viewMode = v; applyView(); } });
+$("view-seg").addEventListener("click", (e) => { const v = e.target.closest("button")?.dataset.v; if (v) { viewMode = v; if (stack.on) setApart(false); else applyView(); } });
 $("layer-chips").replaceChildren(...LAYERS.map(([key, label, color]) => {
   const b = document.createElement("button"); b.className = "chip"; b.style.setProperty("--c", color); b.dataset.layer = key;
-  b.setAttribute("aria-pressed", String(layerOn[key]));
   const i = document.createElement("i"); b.append(i, document.createTextNode(label));
-  b.addEventListener("click", () => { layerOn[key] = !layerOn[key]; b.setAttribute("aria-pressed", String(layerOn[key])); if (layerOn[key] && !["buildings", "roads"].includes(key) && viewMode === "surface") { viewMode = "xray"; } applyView(); });
+  b.addEventListener("click", () => {
+    const on = !CHIP_LAYERS[key].some((id) => shown.has(id));
+    for (const id of CHIP_LAYERS[key]) on ? shown.add(id) : shown.delete(id);
+    if (on && !["buildings", "roads"].includes(key) && viewMode === "surface") viewMode = "xray";
+    applyView();
+  });
   return b;
 }));
+
+// ------------------------------------------------------------ levels: the dropdown, one level at a time, and the stack
+const LEVEL_TINT = { sky: "#9db8c6", rooftops: "#e4d3b4", street: "#c9b98f", shallow: "#3fa7e0", sewers: "#a8864a", foundations: "#a39c8c", tunnels: "#d7cbb0", catacombs: "#d9b36a", metro: "#9fb6c8", deeps: "#6f8296" };
+const LAYER_THEME = { power: "power", transmission: "transmission", water: "water", sewers: "sewer", utilidors: "utilidor", metro: "transit", stations: "station", service: "lateral", manholes: "manhole", lifts: "lift", galleries: "catacombs", deeproads: "deeps", leylines: "ley" };
+const metres = (x) => { const a = Math.abs(x); return `${x < 0 ? "−" : x > 0 ? "+" : ""}${a >= 100 || a === Math.round(a) ? Math.round(a) : a.toFixed(1)}`; };
+const bandText = (x) => (x.top === 0 && x.bottom === 0 ? "on the ground" : x.top === x.bottom ? `${metres(x.top)} m` : x.top > 0 && x.bottom === 0 ? `up to ${metres(x.top).slice(1)} m` : x.top === 0 ? `down to ${metres(x.bottom).slice(1)} m` : x.top < 0 ? `${metres(x.top).slice(1)} to ${metres(x.bottom).slice(1)} m down` : `${metres(x.top)} to ${metres(x.bottom)} m`);
+const layersOf = (level) => level.layers.map((x) => x.id);
+const onlyLevel = () => { const on = levelsNow.filter((l) => l.layers.some((x) => shown.has(x.id))); return on.length === 1 && levelsNow.length > 1 ? on[0] : null; };
+function drawLevelsMenu() {
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const row = (cls, id, text, band, last) => {
+    const r = el("div", `lv-row ${cls}`), label = el("label"), box = el("input");
+    box.type = "checkbox"; box.id = id; label.htmlFor = id; label.append(box, el("span", "", text));
+    r.append(label, ...(cls === "sub" ? [last, el("span", "band", band)] : [el("span", "band", band), last]));
+    return [r, box];
+  };
+  $("lv-list").replaceChildren(...levelsNow.map((l) => {
+    const g = el("div", "lv"), body = el("div"); g.dataset.level = l.id; g.style.setProperty("--c", LEVEL_TINT[l.id]); g.setAttribute("role", "group"); g.setAttribute("aria-label", l.label);
+    const only = el("button", "", "Only"); only.type = "button"; only.title = `Show ${l.label.toLowerCase()} alone`; only.addEventListener("click", () => showOnly(onlyLevel()?.id === l.id ? null : l.id));
+    const [head, box] = row("top", `lv-${l.id}`, l.label, bandText(l), only);
+    box.addEventListener("change", () => { for (const id of layersOf(l)) box.checked ? shown.add(id) : shown.delete(id); reveal(l.id, box.checked); });
+    body.append(head);
+    if (l.layers.length > 1 || l.layers[0].label !== l.label) for (const x of l.layers) {
+      const [r, b] = row("sub", `ly-${x.id}`, themeName(LAYER_THEME[x.id], x.label), bandText(x), el("span", "n", x.count.toLocaleString("en-US")));
+      r.title = x.doc;
+      b.addEventListener("change", () => { b.checked ? shown.add(x.id) : shown.delete(x.id); reveal(l.id, b.checked); });
+      body.append(r);
+    }
+    g.append(el("i"), body); return g;
+  }));
+  const none = LEVELS.filter((l) => !levelsNow.some((x) => x.id === l.id)).map((l) => l.label.toLowerCase());
+  if (none.length) { const p = el("p", "hint lv-none", `Not in this city: ${none.join(", ")}.`); $("lv-list").append(p); }
+  drawLevelTags(); syncLevelsMenu();
+}
+function syncLevelsMenu() {
+  for (const l of levelsNow) {
+    const ids = layersOf(l), on = ids.filter((id) => shown.has(id)).length, box = $(`lv-${l.id}`); if (!box) continue;
+    box.checked = on > 0; box.indeterminate = on > 0 && on < ids.length;
+    for (const id of ids) { const b = $(`ly-${id}`); if (b) b.checked = shown.has(id); }
+    const g = box.closest(".lv"); g.classList.toggle("off", on === 0);
+    g.querySelector("button").setAttribute("aria-pressed", String(onlyLevel()?.id === l.id));
+  }
+  const one = onlyLevel(), k = one ? levelsNow.indexOf(one) : -1;
+  $("lv-where").textContent = one ? `${one.label}, ${bandText(one)}` : "Step through one level at a time";
+  $("lv-prev").disabled = one ? k === 0 : false; $("lv-next").disabled = one ? k === levelsNow.length - 1 : false;
+  $("lv-apart").setAttribute("aria-pressed", String(stack.on)); $("lv-apart").textContent = stack.on ? "Put it back together" : "See all at once";
+  $("lv-spread-row").hidden = !stack.on;
+}
+// a level ticked on below ground needs a view that shows below ground
+function reveal(levelId, on) { if (on && !stack.on && viewMode === "surface" && !ABOVE.includes(levelId)) viewMode = "xray"; applyView(); }
+// one level alone (null: back to the usual layers)
+function showOnly(id) {
+  const l = levelsNow.find((x) => x.id === id);
+  shown = l ? new Set(layersOf(l)) : stack.on ? new Set(Object.keys(LEVEL_OF)) : defaultShown();
+  if (l && !stack.on) viewMode = ABOVE.includes(l.id) ? "surface" : "underground";
+  if (!l && !stack.on) viewMode = "surface";
+  applyView(); if (stack.on) frameStack();
+}
+function stepLevel(by) {
+  const one = onlyLevel(), k = one ? levelsNow.indexOf(one) + by : by > 0 ? 0 : levelsNow.length - 1;
+  if (levelsNow[k]) showOnly(levelsNow[k].id);
+}
+$("lv-prev").addEventListener("click", () => stepLevel(-1)); $("lv-next").addEventListener("click", () => stepLevel(1));
+$("lv-all").addEventListener("click", () => { shown = new Set(Object.keys(LEVEL_OF)); if (!stack.on && viewMode === "surface") viewMode = "xray"; applyView(); });
+$("lv-reset").addEventListener("click", () => { shown = defaultShown(); stack.before = null; viewMode = "surface"; $("lv-spread").value = 1; stack.spread = 1; $("lv-spread-label").textContent = "1×"; if (stack.on) setApart(false); else applyView(); });
+$("lv-apart").addEventListener("click", () => setApart(!stack.on));
+$("lv-spread").addEventListener("input", (e) => { stack.spread = +e.target.value; $("lv-spread-label").textContent = `${stack.spread}×`; layStack(); frameStack(); invalidate(); });
+window.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const inField = /^(SELECT|TEXTAREA)$/.test(document.activeElement?.tagName ?? "") || (document.activeElement?.tagName === "INPUT" && document.activeElement.type !== "checkbox");
+  if (e.key === "Escape" && $("levels-panel").matches(":popover-open")) { $("levels-panel").hidePopover(); $("levels-btn").focus(); return; }
+  if (inField) return;
+  if (e.key === "l" || e.key === "L") $("levels-panel").togglePopover();
+  else if (e.key === "x" || e.key === "X") setApart(!stack.on);
+  else if (e.key === "[") stepLevel(-1); else if (e.key === "]") stepLevel(1);
+});
+
+// The stack: the street stays where it is, the levels above rise and those below sink, each clear of the next by the
+// same gap. On a sphere the levels are shells: each grows or shrinks about the centre, and a section cut opens them.
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+function stackOffsets() {
+  const out = new Map([["street", 0]]), on = levelsNow.filter((l) => l.layers.some((x) => shown.has(x.id)));
+  const gap = (plateShape.sphere ? 0.09 * plateShape.R : 0.33 * plateShape.extent) * stack.spread;
+  let y = 0; // the top of the level last placed, going up
+  for (const id of ["rooftops", "sky"]) { const l = on.find((x) => x.id === id); if (!l) continue; y += gap; out.set(id, y); y += l.top; }
+  let z = 0; // the bottom of the level last placed, going down
+  for (const l of on.filter((x) => !ABOVE.includes(x.id))) { z -= gap; out.set(l.id, z - l.top); z += l.bottom - l.top; }
+  return out;
+}
+const offsetOf = (layer) => (stack.at.get(LEVEL_OF[layer]) ?? 0) * stack.t;
+const shifted = (P, layer) => { const d = offsetOf(layer); if (!d) return P; if (!plateShape.sphere) return [P[0], P[1] + d, P[2]]; const k = Math.max(0.05, 1 + d / plateShape.R); return P.map((c) => c * k); };
+function layStack() {
+  if (!plateShape) return;
+  stack.at = stackOffsets();
+  for (const m of world.children) {
+    if (!m.userData.layer) continue;
+    const d = offsetOf(m.userData.layer);
+    if (plateShape.sphere) m.scale.setScalar(Math.max(0.05, 1 + d / plateShape.R)); else m.position.y = d;
+  }
+  // a thin plate under each level, tinted like its row in the menu
+  const want = stack.on && !plateShape.sphere ? levelsNow.filter((l) => l.id !== "street" && l.layers.some((x) => shown.has(x.id))) : [];
+  for (const p of [...stack.plates.keys()]) if (!want.some((l) => l.id === p) || stack.plates.get(p).parent !== world) { const m = stack.plates.get(p); world.remove(m); m.geometry.dispose(); m.material.dispose(); stack.plates.delete(p); }
+  for (const l of want) {
+    let m = stack.plates.get(l.id);
+    if (!m) {
+      const E = plateShape.extent * 1.02;
+      m = new THREE.Mesh((plateShape.round ? new THREE.CircleGeometry(E, 96) : new THREE.PlaneGeometry(2 * E, 2 * E)).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: LEVEL_TINT[l.id], transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false }));
+      m.renderOrder = -1; stack.plates.set(l.id, m); world.add(m);
+    }
+    m.position.y = (stack.at.get(l.id) + (ABOVE.includes(l.id) ? -0.5 : l.bottom - 0.5)) * stack.t;
+  }
+}
+// the camera that holds the whole stack, a little above its middle
+function frameStack() {
+  if (!stack.on || !plateShape) return;
+  const ys = levelsNow.filter((l) => l.layers.some((x) => shown.has(x.id))).flatMap((l) => [stack.at.get(l.id) + l.top, stack.at.get(l.id) + l.bottom]);
+  if (!ys.length) return;
+  const hi = Math.max(...ys), lo = Math.min(...ys), E = plateShape.sphere ? plateShape.R + Math.max(0, hi) : plateShape.extent;
+  const r = canvas.getBoundingClientRect(), f = freeBox(r), room = Math.max(180, f.x1 - f.x0 - (plateShape.sphere ? 40 : 190)), high = Math.max(160, f.y1 - f.y0 - 90); // the tags stand left of the plates
+  const tall = plateShape.sphere ? 2.1 * E : hi - lo + 0.95 * E, fov = (camera.fov * Math.PI) / 360;
+  const dist = Math.max((tall * r.height) / high, (2.15 * E * r.height) / room) / (2 * Math.tan(fov));
+  const target = new THREE.Vector3(0, plateShape.sphere ? 0 : (hi + lo) / 2, 0), dir = (plateShape.sphere ? new THREE.Vector3(0.9, 0.36, 0.5) : new THREE.Vector3(0.25, 0.33, 0.9)).normalize(); // a sphere is opened by the cut, so look into it
+  controls.maxDistance = Math.max(controls.maxDistance, dist * 3); camera.far = Math.max(camera.far, dist * 6); camera.updateProjectionMatrix();
+  glide(target.clone().add(dir.multiplyScalar(dist)), target, stack.t < 1 ? 1 : null);
+}
+function glide(pos, target, t = null) {
+  if (calm.matches) { camera.position.copy(pos); controls.target.copy(target); if (t != null) stack.t = t; layStack(); invalidate(); return; }
+  stack.tween = { from: camera.position.clone(), to: pos, tf: controls.target.clone(), tt: target, s0: stack.t, s1: t ?? stack.t, at: performance.now() };
+  invalidate();
+}
+function stepStack(now, at = null) {
+  const w = stack.tween; if (!w || (stack.held && at == null)) return;
+  const k = at ?? Math.min(1, (now - w.at) / 900), e = k * k * (3 - 2 * k);
+  camera.position.lerpVectors(w.from, w.to, e); controls.target.lerpVectors(w.tf, w.tt, e); stack.t = w.s0 + (w.s1 - w.s0) * e;
+  layStack(); invalidate();
+  if (k === 1) { stack.tween = null; if (!stack.on && stack.t === 0) layStack(); }
+}
+canvas.addEventListener("pointerdown", () => { if (stack.tween) { stack.t = stack.tween.s1; stack.tween = null; layStack(); } });
+canvas.addEventListener("wheel", () => { if (stack.tween) { stack.t = stack.tween.s1; stack.tween = null; layStack(); } }, { passive: true });
+function setApart(on) {
+  if (on === stack.on || !layout) return;
+  clearPick();
+  if (on) {
+    stack.before = { shown, cut: $("cut-on").checked }; stack.home = { pos: camera.position.clone(), target: controls.target.clone() };
+    shown = new Set(Object.keys(LEVEL_OF)); // all of them, at once
+    stack.sheet = matchMedia("(max-width: 860px)").matches && !$("panel").classList.contains("collapsed"); if (stack.sheet) { $("sheet-toggle").click(); $("levels-panel").hidePopover(); }
+    stack.on = true; if (plateShape.sphere && !$("cut-on").checked) { $("cut-on").checked = true; updateCut(); }
+    resize(); applyView(); frameStack();
+  } else {
+    if (stack.before) { shown = stack.before.shown; if ($("cut-on").checked !== stack.before.cut) { $("cut-on").checked = stack.before.cut; updateCut(); } }
+    stack.on = false; stack.before = null; if (stack.sheet && $("panel").classList.contains("collapsed")) $("sheet-toggle").click(); resize();
+    const h = stack.home; stack.home = null;
+    if (h) glide(h.pos, h.target, 0); else stack.t = 0;
+    applyView();
+  }
+}
+// a tag at the left rim of every plate, with its band; press one to see that level alone, again for all
+function drawLevelTags() {
+  $("level-tags").replaceChildren(...levelsNow.map((l) => {
+    const b = document.createElement("button"), sm = document.createElement("small"); b.type = "button"; b.dataset.level = l.id; b.style.setProperty("--c", LEVEL_TINT[l.id]); b.hidden = true;
+    sm.textContent = bandText(l); b.append(document.createTextNode(l.label), sm);
+    b.addEventListener("click", () => showOnly(onlyLevel()?.id === l.id ? null : l.id)); return b;
+  }));
+}
+function placeLevelTags() {
+  const box = $("level-tags"), on = stack.on && stack.t > 0.35, r = on ? canvas.getBoundingClientRect() : null, left = on ? freeBox(r).x0 + 8 : 0, placed = [];
+  for (const b of box.children) {
+    const l = levelsNow.find((x) => x.id === b.dataset.level), live = on && l && l.layers.some((x) => shown.has(x.id));
+    b.hidden = !live; if (!live) continue;
+    const side = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0); side.y = 0; side.normalize();
+    const d = stack.at.get(l.id) * stack.t, P = plateShape.sphere ? (() => { const k = levelsNow.indexOf(l), a = 0.25 + (2.6 * k) / Math.max(1, levelsNow.length - 1), q = (plateShape.R + d) * 0.985; return new THREE.Vector3(0, q * Math.cos(a), q * Math.sin(a)); })() : side.multiplyScalar(-plateShape.extent * 1.02).add(new THREE.Vector3(0, d + (ABOVE.includes(l.id) ? 0 : l.bottom), 0));
+    P.project(camera);
+    placed.push({ b, x: ((P.x + 1) / 2) * r.width, y: ((1 - P.y) / 2) * r.height, w: b.offsetWidth, h: b.offsetHeight });
+  }
+  placed.sort((p, q) => p.y - q.y);
+  for (let i = 1; i < placed.length; i++) placed[i].y = Math.max(placed[i].y, placed[i - 1].y + placed[i - 1].h + 3);
+  for (const p of placed) p.b.style.transform = `translate(${Math.max(left, p.x - p.w - 6).toFixed(1)}px, ${(p.y - p.h / 2).toFixed(1)}px)`;
+}
 $("pipe-scale").addEventListener("input", () => { $("pipe-scale-label").textContent = `${pipeScale()}×`; });
 $("pipe-scale").addEventListener("change", () => { if (layout) show(layout); });
 $("ground-alpha").addEventListener("input", (e) => { e.target.dataset.touched = "1"; applyView(); });
@@ -1282,7 +1607,7 @@ function syncControls() {
   $("seed").value = params.seed; $("q").value = params.Q; $("inverse").checked = params.inverse;
   const t = params.terrain ?? DEFAULTS.terrain;
   for (const b2 of $("terrain-seg").children) b2.setAttribute("aria-pressed", b2.dataset.v === t.mode);
-  $("terrain-fields").hidden = t.mode === "flat"; $("canals-row").hidden = t.mode !== "valleys"; $("heightmap-row").hidden = t.mode !== "heightmap";
+  $("terrain-fields").hidden = t.mode === "flat"; $("canals-row").hidden = t.mode !== "valleys"; $("rivers-row").hidden = $("earthworks-row").hidden = t.mode === "flat" || params.plate === "sphere"; syncExtras(); $("heightmap-row").hidden = t.mode !== "heightmap";
   if (document.activeElement !== $("relief")) $("relief").value = t.relief ?? "";
   if (document.activeElement !== $("water-level")) $("water-level").value = t.waterLevel ?? "";
   $("canals").checked = !!t.canals;
@@ -1420,7 +1745,7 @@ $("azimuthal").addEventListener("change", (e) => { const v = numOrNull(e.target,
 $("sheet-toggle").addEventListener("click", () => {
   const p = $("panel"); const c = p.classList.toggle("collapsed");
   $("sheet-toggle").setAttribute("aria-expanded", String(!c));
-  resize();
+  resize(); if (apartNow()) frameStack();
 });
 
 // click anything to inspect it; double-click to focus the camera on it
@@ -1443,6 +1768,7 @@ function describe(kind, r, L) {
         ...(peopleResult ? (() => { const bi = L.buildings.indexOf(r); return bi < 0 ? [] : [["Land value", `${Math.round(100 * peopleResult.landValue[bi])} / 100`], ["Access to jobs", lat ? `${Math.round(100 * peopleResult.access[lat.node])} / 100` : "—"], ["Market zoning", peopleResult.emergentZone[bi] + (peopleResult.emergentZone[bi] === r.zone ? "" : ` (the wave says ${r.zone})`)]]; })() : []),
       ] };
     }
+    case "foundation": return { title: "Foundation", color: "#a39c8c", pos: r.pos, size: Math.max(r.w, r.d), rows: [["Depth", `${fmt(foundationDepth(r))} m`], ["Footprint", `${fmt(r.w, 0)} × ${fmt(r.d, 0)} m`], ["Building above", `${fmt(r.h, 0)} m, ${r.floors} floors`]] };
     case "road": {
       const planLen = L.meta.plate === "sphere" ? dist3(r.a, r.b) : Math.hypot(r.b[0] - r.a[0], r.b[2] - r.a[2]);
       const rise = L.meta.plate === "sphere" ? Math.hypot(...r.b) - Math.hypot(...r.a) : r.b[1] - r.a[1];
@@ -1495,6 +1821,7 @@ function clearPick() {
 }
 function focusOn(pos, size) {
   const target = new THREE.Vector3(...pos);
+  if (stack.tween) { stack.tween = null; }
   const dir = camera.position.clone().sub(controls.target).normalize();
   controls.target.copy(target);
   camera.position.copy(target.clone().add(dir.multiplyScalar(Math.max(12, size * 2.5))));
@@ -1526,7 +1853,7 @@ canvas.addEventListener("pointerup", (e) => {
   const dl = document.createElement("dl");
   for (const [k, v] of d.rows) { const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = v; dl.append(dt, dd); }
   const actions = document.createElement("div"); actions.className = "pick-actions";
-  const fpos = d.depth ? underground(layout, d.pos, d.depth) : d.pos;
+  const fpos = shifted(d.depth ? underground(layout, d.pos, d.depth) : d.pos, ud.layer);
   const focus = document.createElement("button"); focus.textContent = "Focus"; focus.addEventListener("click", () => focusOn(fpos, d.size));
   const close = document.createElement("button"); close.textContent = "Close"; close.addEventListener("click", clearPick);
   actions.append(focus, close);
@@ -1763,7 +2090,7 @@ async function runAsk(text) {
   $("ask-run").disabled = true; $("ask-answer").textContent = "Working it out…";
   const forLayout = layout, k = currentKeyframe >= 0 ? currentKeyframe : null;
   try {
-    const r = await ask("ask", { text, k });
+    const r = await ask("ask", { text, k, loose: $("ask-loose").checked });
     if (r.gen !== genSeq || layout !== forLayout) return;
     const A = r.A;
     $("ask-answer").textContent = A.answer;
@@ -2012,6 +2339,25 @@ function setMagic(change) {
   params.magic = Object.keys(m).length ? m : null;
   syncMagicUI(); regenerate();
 }
+// the optional extensions (Phase 9)
+function syncExtras() {
+  const t = params.terrain ?? {}, tr = params.traffic ?? {};
+  $("rivers").checked = !!t.rivers; $("earthworks").checked = !!t.earthworks;
+  $("ext-signals").checked = !!tr.signals; $("ext-parking").checked = !!tr.parking; $("ext-trips").checked = tr.trips === "all"; $("ext-value").checked = !!params.growth?.valueFeedback;
+  $("shell-row").hidden = params.preset !== "megastructure";
+  if (document.activeElement !== $("shell-chord")) $("shell-chord").value = (params.shellChord ?? []).map((v) => (typeof v === "object" ? v.hz : v)).join(", ");
+}
+for (const k of ["rivers", "earthworks"]) $(k).addEventListener("change", (e) => setTerrain({ [k]: e.target.checked ? true : undefined }));
+const setExtra = (key, name, value) => { const o = { ...(params[key] ?? {}) }; if (value) o[name] = value; else delete o[name]; params[key] = Object.keys(o).length ? o : null; syncExtras(); regenerate(0); };
+$("ext-signals").addEventListener("change", (e) => setExtra("traffic", "signals", e.target.checked));
+$("ext-parking").addEventListener("change", (e) => setExtra("traffic", "parking", e.target.checked));
+$("ext-trips").addEventListener("change", (e) => setExtra("traffic", "trips", e.target.checked ? "all" : null));
+$("ext-value").addEventListener("change", (e) => setExtra("growth", "valueFeedback", e.target.checked));
+$("shell-chord").addEventListener("change", (e) => {
+  const hz = e.target.value.split(/[,;\s]+/).filter(Boolean).map(Number);
+  if (hz.some((x) => !(x > 0)) || hz.length > MAX_VOICES) { $("status").textContent = `The shell's chord is 1 to ${MAX_VOICES} frequencies in Hz, with commas between.`; return; }
+  params.shellChord = hz.length ? hz : null; regenerate(0);
+});
 $("magic-ley").addEventListener("change", (e) => setMagic((m) => { if (e.target.checked) m.ley = true; else delete m.ley; }));
 for (const [id, k] of [["magic-catacombs", "catacombs"], ["magic-deeps", "deeps"]]) $(id).addEventListener("change", (e) => setMagic((m) => { m.underworld ??= {}; if (e.target.checked) m.underworld[k] = true; else delete m.underworld[k]; if (!Object.keys(m.underworld).length) delete m.underworld; }));
 const wardValues = () => { const o = {}; for (const [id, k] of [["ward-gravity", "gravity"], ["ward-strength", "strength"], ["ward-pressure", "pressure"], ["ward-height", "height"]]) { const v = parseFloat($(id).value); if (Number.isFinite(v) && v !== 1) o[k] = v; } return o; };
@@ -2021,7 +2367,8 @@ $("ward-district").addEventListener("click", () => { const d = pickedBuilding?.d
 $("ward-all").addEventListener("click", () => setMagic((m) => { m.wards = [{ where: "all", ...wardValues() }]; }));
 
 // small debugging hook: window.cymatic.layout / camera / controls
-window.cymatic = { get layout() { return layout; }, get sim() { return sim; }, get flows() { return currentFlows; }, get people() { return peopleResult; }, camera, controls, invalidate, focusOn, profile: profileOf, applyProfile, showKeyframe, showImpact, pickBuilding: (i) => { pickedBuilding = layout.buildings[i]; syncWardButtons(); } };
+window.cymatic = { get layout() { return layout; }, get sim() { return sim; }, get flows() { return currentFlows; }, get people() { return peopleResult; }, camera, controls, invalidate, focusOn, profile: profileOf, applyProfile, showKeyframe, showImpact, levels: { get list() { return levelsNow; }, get shown() { return [...shown]; }, get apart() { return stack.on; }, get spread() { return stack.t; }, only: showOnly, setApart, offsetOf, pose: (k) => { stack.held = k < 1; stepStack(0, k); }, // hold the glide at a moment, to film it
+     visible: () => [...new Set(world.children.filter((m) => m.visible && m.userData.layer).map((m) => m.userData.layer))] }, pickBuilding: (i) => { pickedBuilding = layout.buildings[i]; syncWardButtons(); } };
 applyTheme();
 syncMagicUI();
 regenerate(0);
