@@ -36,6 +36,7 @@ export function buildCatacombs(layout, spec, ctx) {
   graph.edges.forEach((e, ei) => {
     if (!(d[e.a] <= reach && d[e.b] <= reach)) return;
     if (e.bridge) { skipped.bridge++; return; } // a street over water has nothing under it
+    if (e.len > 2 * egress) { skipped.long = (skipped.long ?? 0) + 1; return; } // entrances stand at street corners: none could be near enough to its middle
     cand.push(ei);
   });
   // crowns: below every layer above that the gallery shares plan position with, by the larger clearance

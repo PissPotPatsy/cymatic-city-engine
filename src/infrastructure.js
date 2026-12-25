@@ -1179,7 +1179,7 @@ export function buildInfrastructure(layout) {
     if (underworld.catacombs) checks.push(egressCheck(underworld.catacombs));
     if (underworld.deeps) checks.push(deepAccessCheck(underworld.deeps));
     const c = underworld.catacombs;
-    if (c) stats.catacombs = { km: c.km, galleries: c.galleries.length, entrances: c.entrances.length, seeds: c.seeds, skipped: c.skipped.metro + c.skipped.bridge };
+    if (c) stats.catacombs = { km: c.km, galleries: c.galleries.length, entrances: c.entrances.length, seeds: c.seeds, skipped: c.skipped.metro + c.skipped.bridge + (c.skipped.long ?? 0) };
     const dp = underworld?.deeps;
     if (dp) stats.deeps = dp.reason ? { reason: dp.reason } : { hz: dp.hz, km: dp.km, depth: dp.depth, shafts: dp.shafts.length, pieces: dp.pieces };
   }

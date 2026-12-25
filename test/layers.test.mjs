@@ -298,6 +298,16 @@ test('catacombs fit: under every utility on their street by 1 m, over the metro 
   assert.equal(check(I, 'layer-clearance').status, 'pass');
 });
 
+// Phase 9 review (1.7.9 too): a corridor over 500 m long has a middle that no entrance at a street corner is near enough
+// to, and the build stopped with "entrance placement did not converge".
+test('egress: a street too long for any entrance to reach its middle has no gallery, and the city is built', () => {
+  const p = { chord: [432, 540, 648], preset: 'megastructure', magic: { ley: true, ...CAT } }, { I } = built(p), c = I.underworld.catacombs;
+  assert.ok(I.graph.edges.some((e) => e.len > 2 * c.egress), 'no street here is that long');
+  assert.ok(c.galleries.length > 500 && c.galleries.every((g) => g.length <= 2 * c.egress));
+  assert.ok(c.skipped.long > 0 && I.stats.catacombs.skipped === c.skipped.metro + c.skipped.bridge + c.skipped.long, JSON.stringify(c.skipped));
+  assert.equal(check(I, 'catacomb-egress').status, 'pass', check(I, 'catacomb-egress').value);
+  assert.equal(check(I, 'layer-clearance').status, 'pass', check(I, 'layer-clearance').value);
+});
 test('egress: no gallery point is farther than 250 m from an entrance, by a separate search; removing an entrance can break it', () => {
   for (const p of [{ frequency: 432, magic: { ley: true, ...CAT } }, { frequency: 432, terrain: 'relief', magic: { ley: true, ...CAT } }]) {
     const { I } = built(p), c = I.underworld.catacombs;
