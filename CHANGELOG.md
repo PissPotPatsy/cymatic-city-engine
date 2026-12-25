@@ -19,7 +19,10 @@ streets that cross empty lakes, because they are the pattern.
   where it would come out deeper than 8 m. A shore that streets reach only over such water has its own treatment plant at its
   lowest free corner. While a city grows it can have many shores, and so many small plants, until its bridges are built.
   Where a main dives under a lake, a sewer at the bank passes over it by the same 18 in (Illinois 35 IAC 604.1440 allows the main
-  below where it cannot be above).
+  below where it cannot be above). On a slope too steep to pass under a pipe within 8 m, the sewer passes over it, or takes
+  another street.
+- **Checked** on 70 random and named hilly cities: the rule finds no conflict. The independent check agrees but for 1 to 2 cm
+  on two spherical cities, less than its own error there (it takes a street on the sphere as straight).
 
 ### Moved
 - The networks of every city with terrain. No plan moved, and no flat city: of the ten pinned cities, only `relief` and `canals`,
