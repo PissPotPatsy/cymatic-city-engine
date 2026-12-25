@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { generateCity, fieldPreview, toJSON, resolveTerrain } from '../src/cymatic-engine.js';
 import { buildInfrastructure } from '../src/infrastructure.js';
 import { simulate } from '../src/simulation.js';
-import { designWall, wallForces, gradeLimit, gradedGround, wallMesh } from '../src/earthworks.js';
+import { designWall, wallForces, gradeLimit, gradedGround, wallMesh, piecesOf } from '../src/earthworks.js';
 import { cityOf, query, ask } from '../src/query.js';
 import { toGLB, toGeoJSON } from '../src/export.js';
 import { run } from '../bin/cymatic.mjs';
@@ -168,4 +168,15 @@ test('walls in files and queries, the drawn ground, and --earthworks', { skip: !
   assert.match(ask(C, 'How many retaining walls are there?').answer, new RegExp(`^${L.earthworks.walls.length.toLocaleString('en-US')} sections of retaining wall`));
   assert.ok(ask(C, 'how much earth is moved').answer.startsWith(`${Math.round(L.earthworks.cutM3).toLocaleString('en-US')} m³ cut`));
   const out = []; run(['summary', '-f', '300', '--preset', 'town', '--terrain', 'relief', '--earthworks'], { log: (s) => out.push(s) }); assert.match(out.join('\n'), /earthworks cutM3 [\d,]+ · fillM3/);
+});
+
+// Phase 9 review: the pairs of streets already compared were kept in one Set, which holds 16.7 million at most. The alien
+// city { frequency: 474.4, plate: 'square', seed: 880, terrain: { mode: 'valleys', rivers: true, earthworks: true } }
+// stopped with "Set maximum size exceeded".
+test('streets crowded into one place are cut at their joints, however many pairs that is', () => {
+  const roads = []; for (let y = 0; y < 158; y++) for (let x = 0; x < 53; x++) roads.push({ a: [0.75 * x, 0, 0.25 * y], b: [0.75 * x + 0.5, 0, 0.25 * y], w: 4, kind: 'ring' });
+  assert.ok((roads.length * (roads.length - 1)) / 2 > 2 ** 24);
+  roads.push({ a: [100, 0, 0], b: [120, 0, 0], w: 4, kind: 'ring' }, { a: [110, 0, -10], b: [110, 0, 10], w: 4, kind: 'ring' }); // two that cross
+  const { pieces, nodes } = piecesOf(roads);
+  assert.equal(pieces.length, roads.length + 2); assert.equal(nodes.length, 2 * roads.length + 1);
 });

@@ -92,11 +92,11 @@ export function piecesOf(roads) {
   // two streets crossing
   const by = new Map(), splits = pieces.map(() => []);
   pieces.forEach((p, i) => { for (const k of cellsOf(nodes[p.a], nodes[p.b], 0)) (by.get(k) ?? by.set(k, []).get(k)).push(i); });
-  const had = new Set();
+  const had = new Int32Array(pieces.length).fill(-1); // had[j]: the last street compared with j (a pair shares many cells)
   pieces.forEach((p, i) => {
     for (const k of cellsOf(nodes[p.a], nodes[p.b], 0)) for (const j of by.get(k)) {
-      const q = pieces[j], pair = i * pieces.length + j;
-      if (j <= i || had.has(pair)) continue; had.add(pair);
+      const q = pieces[j];
+      if (j <= i || had[j] === i) continue; had[j] = i;
       if (p.a === q.a || p.a === q.b || p.b === q.a || p.b === q.b) continue;
       const A = nodes[p.a], B = nodes[p.b], C = nodes[q.a], D = nodes[q.b];
       const ux = B[0] - A[0], uy = B[1] - A[1], vx = D[0] - C[0], vy = D[1] - C[1], den = ux * vy - uy * vx;
