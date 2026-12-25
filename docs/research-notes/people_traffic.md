@@ -36,4 +36,4 @@ Lanes needed = ⌈peak flow / (1,800 × 0.9)⌉ against lanes provided by the pr
 
 ## What is not modelled
 
-Non-commute trips (shopping, school, freight), which are more than half of all urban trips; turning delays and signal timing; parking supply; route choice between equal paths (all-or-nothing on the shortest); induced demand; income, car ownership and household structure; land-value feedback on densities over time (the simulation's growth is amplitude-led, not value-led).
+Since Phase 9 other purposes, turns and signals, parking and value feedback are optional: see `trips_parking_signals.md`. Without them: non-commute trips (shopping, school, freight), which are more than half of all urban trips; turning delays and signal timing; parking supply; route choice between equal paths (all-or-nothing on the shortest); induced demand; income, car ownership and household structure; land-value feedback on densities over time (the simulation's growth is amplitude-led, not value-led).

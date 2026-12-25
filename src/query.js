@@ -46,12 +46,14 @@ const FIELDS = {
     residents: { doc: 'residents', needs: 'infra' }, jobs: { doc: 'jobs', needs: 'infra' }, node: { doc: 'street node it connects to', needs: 'infra' },
     substation: { doc: 'substation that feeds it, or null', needs: 'infra' }, nexus: { doc: 'ley nexus its substation taps, or null', needs: 'infra' },
     landValue: { doc: 'land-value index (0–1)', needs: 'people' }, access: { doc: 'accessibility to jobs (0–1)', needs: 'people' }, marketZone: { doc: 'zone the land market would produce', needs: 'people' },
+    spaces: { doc: 'parking spaces open to arrivals (traffic.parking; else null)', needs: 'people' }, parkingFull: { doc: 'occupancy of the parking around it at the busiest hour, over 1 when wanted by more cars than fit (traffic.parking; else null)', needs: 'people' },
     status: { doc: 'with `fail`: lost | degraded | ok', needs: 'fail' },
   },
   streets: {
     index: 'graph edge index', kind: 'boulevard | ring | spoke | wall | service | corridor', w: 'width (m)', length: 'length (m)', era: 'chord voice or null', bridge: 'over water',
     flow: { doc: 'peak-hour cars, both ways', needs: 'people' }, vc: { doc: 'volume / capacity at the peak', needs: 'people' }, speed: { doc: 'peak speed (km/h)', needs: 'people' },
     lanes: { doc: 'lanes provided', needs: 'people' }, lanesNeeded: { doc: 'lanes the peak flow needs', needs: 'people' },
+    delay: { doc: 'seconds a car waits at the signals it ends at (traffic.signals; else null)', needs: 'people' },
   },
   districts: {
     district: 'district id', buildings: 'buildings', residents: { doc: 'residents', needs: 'infra' }, jobs: { doc: 'jobs', needs: 'infra' },
@@ -64,6 +66,9 @@ const FIELDS = {
   stations: { index: 'metro station index', district: 'district (−1 for an extra stop)', name: 'name', x: 'east (m)', z: 'south (m)' },
   liftStations: { index: 'lift station index', flow: 'peak flow (m³/s)', fromDepth: 'depth it lifts from (m)', x: 'east (m)', z: 'south (m)' },
   treatment: { index: 'treatment plant index', flowM3Day: 'flow (m³/day)', served: 'population equivalent', x: 'east (m)', z: 'south (m)' },
+  // Phase 9: empty unless the profile's traffic key turns them on
+  signals: { index: 'signal index (0-based; ask counts from 1)', node: 'street node', reason: 'arterial | volume', ways: 'approaches', phases: 'phases', cycle: 'cycle (s)', flow: 'cars in the peak hour', delay: 'mean delay (s a car)', saturation: 'flow / capacity of its worst approach', x: 'east (m)', z: 'south (m)' },
+  parking: { index: 'parking cell index (0-based)', lots: 'lots in it', spaces: 'spaces open to arrivals', reserved: "residents' own spaces", wanted: 'cars that would park if a space were sure', parked: 'cars that still come', occupancy: 'parked / spaces, over 1 when wanted by more cars than fit', searchMin: 'minutes to find a space', x: 'east of its middle (m)', z: 'south of its middle (m)' },
   pipes: { index: 'sewer pipe index', diameter: 'diameter (m)', slope: 'slope (m/m)', upDepth: 'upstream depth (m)', downDepth: 'downstream depth (m)', length: 'length (m)', forceMain: 'pumped', flow: 'peak flow (m³/s)' },
   // the fantasy layers (Phase 7): empty in a city without them
   wards: {
@@ -104,7 +109,7 @@ function rowsOf(city, coll, needs, failed) {
         r.substation = node >= 0 && feeder[node] >= 0 ? feeder[node] : null;
         r.nexus = r.substation == null ? null : tapOf.get(r.substation) ?? null;
       }
-      if (P) { r.landValue = P.landValue[i]; r.access = node >= 0 ? P.access[node] : null; r.marketZone = P.emergentZone[i]; }
+      if (P) { r.landValue = P.landValue[i]; r.access = node >= 0 ? P.access[node] : null; r.marketZone = P.emergentZone[i]; r.spaces = P.parking ? P.parking.open[i] : null; r.parkingFull = P.parking && P.parking.cell[i] >= 0 ? P.parking.occupancy[i] : null; }
       if (failed) r.status = failed.lost.has(i) ? 'lost' : failed.degraded.has(i) ? 'degraded' : 'ok';
       return r;
     });
@@ -113,7 +118,7 @@ function rowsOf(city, coll, needs, failed) {
     const G = city.infra.graph, P = needs.has('people') ? city.people : null;
     return G.edges.map((e, i) => {
       const r = { index: i, kind: e.kind, w: e.w, length: e.len, era: e.era ?? null, bridge: !!e.bridge };
-      if (P) { const T = P.traffic; r.flow = T.edgeFlow[i]; r.vc = T.vc[i]; r.speed = T.speedKmh[i]; r.lanes = T.lanes[i]; r.lanesNeeded = T.lanesNeeded[i]; }
+      if (P) { const T = P.traffic; r.flow = T.edgeFlow[i]; r.vc = T.vc[i]; r.speed = T.speedKmh[i]; r.lanes = T.lanes[i]; r.lanesNeeded = T.lanesNeeded[i]; r.delay = P.signals ? P.signals.edgeDelay[i] : null; }
       return r;
     });
   }
@@ -161,6 +166,8 @@ function rowsOf(city, coll, needs, failed) {
     return c.galleries.map((g, i) => { const A = N[g.a].pos, B = N[g.b].pos; return { index: i, edge: g.edge, length: g.length, crown: g.crown, floor: g.floor, toEntrance: farthestPoint(g, d), x: (A[0] + B[0]) / 2, z: (A[2] + B[2]) / 2 }; });
   }
   if (coll === 'leyLines') return (I.ley?.lines ?? []).map((l, i) => ({ index: i, a: l.a, b: l.b, length: l.length, capacityMW: l.capacityMW, loadMW: l.loadMW, loading: l.capacityMW > 0 ? l.loadMW / l.capacityMW : null }));
+  if (coll === 'signals') return (city.people.signals?.junctions ?? []).map((j, i) => ({ index: i, node: j.node, reason: j.reason, ways: j.legs.length, phases: j.phases, cycle: j.cycle, flow: j.flow, delay: j.delay, saturation: j.saturation, ...xz(j.pos) }));
+  if (coll === 'parking') return (city.people.parking?.cells ?? []).map((c, i) => ({ index: i, lots: c.lots, spaces: c.open, reserved: c.reserved, wanted: c.wanted, parked: c.parked, occupancy: c.occupancy, searchMin: c.searchMin, ...xz(c.pos) }));
   if (coll === 'towers') return I.water.towers.map((t, i) => ({ index: i, height: t.height, served: t.served, storageM3: t.storageM3, ...xz(t.pos) }));
   if (coll === 'substations') { const tapOf = tapsOf(I); return I.power.substations.map((s, i) => ({ index: i, loadMVA: s.loadMVA, ratingMVA: s.ratingMVA, loading: s.loadMVA / s.ratingMVA, nexus: tapOf.get(i) ?? null, ...xz(s.pos) })); }
   if (coll === 'stations') return I.transit.stations.map((s, i) => ({ index: i, district: s.district, name: s.name, ...xz(s.pos) }));
@@ -219,6 +226,7 @@ export function query(cityLike, q) {
   const touched = new Set([...input, ...(grouped ? [] : output)]);
   const needs = new Set([...touched].map((f) => needOf(coll, f)).filter(Boolean));
   if (!PLAN_LEVEL.has(coll)) needs.add('infra');
+  if (coll === 'signals' || coll === 'parking') needs.add('people');
   let failed = null;
   if (q.fail) {
     if (coll !== 'buildings' && coll !== 'districts') throw new Error('`fail` applies to buildings and districts');
@@ -343,6 +351,8 @@ export const ASK_MAGIC_EXAMPLES = [
   'How deep are the catacombs?',
   'How deep are the deeps?',
 ];
+// Questions about signals, parking and trips; they need the profile's traffic key.
+export const ASK_TRAFFIC_EXAMPLES = ['How many signals are there?', 'What is the slowest signal?', 'How many parking spaces are there?', 'Where is parking hardest?', 'How many trips are there a day?'];
 // Turn a question into a structured query (or a suggestion) and answer it. Returns { understood, answer, rows, ... }.
 export function ask(cityLike, text) {
   const t = String(text ?? '').trim().toLowerCase().replace(/\s*[?.!]+$/, '').replace(/\s+/g, ' ')
@@ -468,11 +478,39 @@ export function ask(cityLike, text) {
     if (!s) return { understood: q, rows: [], answer: 'No street carries peak-hour cars in this city.' };
     return { understood: q, rows: r.rows, answer: `Street edge ${s.index} (${s.kind}): ${fmtN(s.flow)} cars in the peak hour, ${Math.round(100 * s.vc)} % of capacity, ${s.speed.toFixed(0)} km/h on ${s.lanes} lane${s.lanes === 1 ? '' : 's'}.` };
   }
+  const needsKey = (what, key) => ({ understood: null, rows: [], answer: `This city has no ${what}. Add "traffic": ${key} to the profile.` });
+  if (/^how many (?:traffic )?(?:signals|lights)(?: are there)?$/.test(t)) {
+    if (!city.people.signals) return needsKey('signals', '{ "signals": true }');
+    const q = { from: 'signals', groupBy: 'reason', aggregate: { count: 'count' }, orderBy: [{ field: 'reason', dir: 'asc' }] }, r = query(city, q), of = (k) => r.rows.find((x) => x.reason === k)?.count ?? 0, s = city.people.stats.signals;
+    return { understood: q, rows: r.rows, answer: `${fmtN(s.count)} ${plural(s.count, 'signal', 'signals')}: ${fmtN(of('arterial'))} where arterials meet, ${fmtN(of('volume'))} by volume; ${s.meanDelaySec.toFixed(0)} s of delay a car on average.` };
+  }
+  if (/^(?:what|which) is the (?:slowest|worst) (?:traffic )?(?:signal|light|junction|intersection)$/.test(t)) {
+    if (!city.people.signals) return needsKey('signals', '{ "signals": true }');
+    const q = { from: 'signals', orderBy: [{ field: 'delay', dir: 'desc' }, { field: 'index', dir: 'asc' }], limit: 1 }, r = query(city, q), j = r.rows[0];
+    if (!j) return { understood: q, rows: [], answer: 'No junction in this city needs a signal.' };
+    return { understood: q, rows: r.rows, answer: `Signal ${j.index + 1} (street node ${j.node}): ${j.delay.toFixed(0)} s a car, ${j.ways} ways on a ${j.cycle.toFixed(0)} s cycle, its worst approach at ${Math.round(100 * j.saturation)} % of capacity.` };
+  }
+  if (/^how many parking (?:spaces|spots|places)(?: are there)?$/.test(t)) {
+    if (!city.people.parking) return needsKey('parking', '{ "parking": true }');
+    const q = { from: 'parking', aggregate: { spaces: 'sum:spaces', reserved: 'sum:reserved', parked: 'sum:parked' } }, r = query(city, q), x = r.rows[0];
+    return { understood: q, rows: r.rows, answer: `${fmtN(x.spaces)} spaces open to arrivals and ${fmtN(x.reserved)} for residents; ${fmtN(x.parked)} cars stand in the open ones at ${city.people.parking.hour}:00.` };
+  }
+  if (/^where is (?:it (?:hardest|most difficult) to park|parking (?:the )?(?:hardest|tightest|worst|most difficult))$/.test(t)) {
+    if (!city.people.parking) return needsKey('parking', '{ "parking": true }');
+    const q = { from: 'parking', orderBy: [{ field: 'searchMin', dir: 'desc' }, { field: 'occupancy', dir: 'desc' }, { field: 'index', dir: 'asc' }], limit: 1 }, r = query(city, q), c = r.rows[0];
+    if (!c) return { understood: q, rows: [], answer: 'This city has no lots.' };
+    return { understood: q, rows: r.rows, answer: `Around (${Math.round(c.x)}, ${Math.round(c.z)}): ${fmtN(c.parked)} cars for ${fmtN(c.spaces)} ${plural(c.spaces, 'space', 'spaces')}, ${c.searchMin.toFixed(1)} min to find one.` };
+  }
+  if (/^how many trips(?: are there| are made| do people make)? (?:a|per|each|every) day$/.test(t)) {
+    const S = city.people.stats, T = S.trips;
+    if (!T) return { understood: { stats: 'commuters' }, rows: [], answer: `${fmtN(S.commuters)} commutes a day, each way. Add "traffic": { "trips": "all" } to the profile for school, shopping, leisure and the rest.` };
+    return { understood: { stats: 'trips' }, rows: Object.entries(T.perPurpose).map(([purpose, trips]) => ({ purpose, trips: Math.round(trips) })), answer: `${fmtN(T.perDay)} trips a day: ${Object.entries(T.perPurpose).map(([k, n]) => `${k} ${fmtN(n)}`).join(', ')}.` };
+  }
   if (/^where (?:would|should|could) (?:a |an )?(?:new |another |extra |next |\d+(?:st|nd|rd|th) )?(?:metro |subway )?(?:station|stop|line) (?:pay off|help most|go|be built|do the most good)|^where to (?:put|build) (?:a |the )?(?:new |next )?(?:metro )?station/.test(t)) {
     const s = suggest(city, 'metro-station');
     return { understood: { suggest: 'metro-station' }, rows: s.candidates.map(({ pos, ...c }) => c), answer: s.text + (city.infra.transit.stations.length ? '' : ' (This city has no metro yet.)') };
   }
-  throw new Error(`I didn't understand that. Try one of: ${[...ASK_EXAMPLES, ...ASK_MAGIC_EXAMPLES].join(' · ')} — or send a structured query.`);
+  throw new Error(`I didn't understand that. Try one of: ${[...ASK_EXAMPLES, ...ASK_MAGIC_EXAMPLES, ...ASK_TRAFFIC_EXAMPLES].join(' · ')} — or send a structured query.`);
 }
 
 // ---------------------------------------------------------------- metrics for the inverse problem
@@ -501,6 +539,12 @@ export const METRICS = {
   meanCommuteMin: { stage: 'people', label: 'Commute (min)', doc: 'mean door-to-door commute (min)' },
   metroShare: { stage: 'people', label: 'Metro share', doc: 'commuters by metro' },
   congestedKm: { stage: 'people', label: 'Congested km', doc: 'street length over capacity at the peak (km)' },
+  // these need the profile's traffic key; without it they are null and meet no constraint
+  signals: { stage: 'people', label: 'Signals', doc: 'signalised junctions (needs traffic.signals)' },
+  signalDelaySec: { stage: 'people', label: 'Signal delay (s)', doc: 'mean delay at the signals, s a car (needs traffic.signals)' },
+  parkingFull: { stage: 'people', label: 'Parking full', doc: 'share of the open parking spaces taken at the busiest hour (needs traffic.parking)' },
+  parkingSearchMin: { stage: 'people', label: 'Parking search (min)', doc: 'mean minutes to find a space (needs traffic.parking)' },
+  tripsPerDay: { stage: 'people', label: 'Trips a day', doc: 'trips of every purpose a day (needs traffic.trips "all")' },
 };
 const STAGES = ['physics', 'plan', 'infra', 'people'];
 function physicsOf(p) {
@@ -521,7 +565,8 @@ function planOf(L) {
   };
 }
 const infraOf = (I) => ({ liftStations: I.stats.liftStations, substations: I.stats.substations, metroStations: I.stats.stations, waterTanks: I.stats.towers, excavationMm3: I.stats.excavationM3 / 1e6 });
-const peopleOf = (P) => ({ meanCommuteMin: P.stats.meanTripMin, metroShare: P.stats.modeShare.metro, congestedKm: P.stats.congestedKm });
+const peopleOf = (P) => ({ meanCommuteMin: P.stats.meanTripMin, metroShare: P.stats.modeShare.metro, congestedKm: P.stats.congestedKm,
+  signals: P.stats.signals?.count ?? null, signalDelaySec: P.stats.signals?.meanDelaySec ?? null, parkingFull: P.stats.parking?.occupancy ?? null, parkingSearchMin: P.stats.parking?.meanSearchMin ?? null, tripsPerDay: P.stats.trips?.perDay ?? null });
 
 // Evaluate the named metrics of a profile, building only the stages they need.
 // `opts.city` measures a city already built (a year of growth, say) instead of building the profile's plan
@@ -678,7 +723,7 @@ const summaryText = (n, evaluated, scanned, patterns = n) => `${n} plan${n === 1
 // ---------------------------------------------------------------- the engine as agent tools
 // JSON-schema tools with run(input, state): state.city holds the current city between calls.
 export function agentTools() {
-  const profileSchema = { type: 'object', description: 'a city profile: frequency or chord, plate, preset, seed, Q, gravity, material, terrain, enforce …; with year (and horizon, default 100) the city at that year of its growth', properties: { year: { type: 'number', description: 'a year of the growth (above 0, at most the horizon); omit for the plan' }, horizon: { type: 'number', description: 'years the growth takes to complete the plan (5 or more; default 100)' } }, additionalProperties: true };
+  const profileSchema = { type: 'object', description: 'a city profile: frequency or chord, plate, preset, seed, Q, gravity, material, terrain, enforce, traffic { signals, parking, trips: "all" }, growth { valueFeedback } …; with year (and horizon, default 100) the city at that year of its growth', properties: { year: { type: 'number', description: 'a year of the growth (above 0, at most the horizon); omit for the plan' }, horizon: { type: 'number', description: 'years the growth takes to complete the plan (5 or more; default 100)' } }, additionalProperties: true };
   const constraint = { type: 'object', properties: { metric: { type: 'string', enum: Object.keys(METRICS) }, op: { type: 'string', enum: ['=', '!=', '>', '>=', '<', '<=', 'between'] }, value: { type: ['number', 'boolean'] }, value2: { type: 'number', description: 'upper bound for between' } }, required: ['metric', 'op', 'value'] };
   return [
     { name: 'generate_city', description: `Generate a city (Cymatic City Engine ${ENGINE_VERSION}) from a profile and make it the current city. Returns its headline stats and failing checks.`,
@@ -687,7 +732,7 @@ export function agentTools() {
     { name: 'query_city', description: `Structured query over the current city. Collections and fields: ${COLLECTIONS.map((c) => `${c}(${Object.keys(FIELDS[c]).join(',')})`).join('; ')}. Operators: ${QUERY_OPS.join(' ')}. Aggregates: count, sum:f, mean:f, min:f, max:f. \`fail: {kind, index}\` (0-based) adds per-building status and per-district losses.`,
       input_schema: { type: 'object', properties: { from: { type: 'string', enum: COLLECTIONS }, where: { type: 'array', items: { type: 'object', properties: { field: { type: 'string' }, op: { type: 'string', enum: QUERY_OPS }, value: {} }, required: ['field', 'op', 'value'] } }, fail: { type: 'object', properties: { kind: { type: 'string', enum: ['tower', 'waterplant', 'water', 'treatment', 'lift', 'sewer', 'plant', 'substation', 'power', 'transmission', 'transit', 'station', 'ward'] }, index: { type: 'integer', minimum: 0, description: '0-based' } }, required: ['kind', 'index'] }, groupBy: { type: 'string' }, aggregate: { type: 'object', additionalProperties: { type: 'string' } }, orderBy: { type: 'array', items: { type: 'object', properties: { field: { type: 'string' }, dir: { type: 'string', enum: ['asc', 'desc'] } } } }, limit: { type: 'integer' }, fields: { type: 'array', items: { type: 'string' } } }, required: ['from'] },
       run: (q, state) => { if (!state.city) throw new Error('Generate a city first'); const r = query(state.city, q); return { rows: r.rows.slice(0, 200), count: r.count, total: r.total, failure: r.failure ?? null }; } },
-    { name: 'ask_city', description: `Ask the current city a question in plain English (template parser). Examples: ${ASK_EXAMPLES.join(' | ')}; with wards or the ley: ${ASK_MAGIC_EXAMPLES.join(' | ')}`,
+    { name: 'ask_city', description: `Ask the current city a question in plain English (template parser). Examples: ${ASK_EXAMPLES.join(' | ')}; with wards or the ley: ${ASK_MAGIC_EXAMPLES.join(' | ')}; with traffic: ${ASK_TRAFFIC_EXAMPLES.join(' | ')}`,
       input_schema: { type: 'object', properties: { question: { type: 'string' } }, required: ['question'] },
       run: ({ question }, state) => { if (!state.city) throw new Error('Generate a city first'); const r = ask(state.city, question); return { answer: r.answer, understood: r.understood, rows: (r.rows ?? []).slice(0, 50) }; } },
     { name: 'suggest_metro_station', description: 'Where a new metro station would bring the most residents and jobs within 1.2 km of the metro, at the minimum spacing, with the street length to the nearest station.',
