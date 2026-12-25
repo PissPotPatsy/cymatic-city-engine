@@ -155,6 +155,10 @@ test('a chord search is deterministic for a seed, holds its budget, and leaves t
   assert.equal(a, JSON.stringify(search(spec)));
   assert.notEqual(JSON.stringify(search({ ...spec, seed: 5 }).candidates), JSON.stringify(JSON.parse(a).candidates));
   const pairs = search({ ...spec, vary: { chord: [2] } }); assert.ok([...pairs.candidates, ...pairs.nearMisses].every((c) => c.profile.chord.length === 2));
+  // the refinement moves one voice at a time and stays in the range it was given, two voices never closer than 1 %
+  const tried = []; search({ base: { preset: 'town' }, vary: { chord: [2], frequency: [300, 345] }, constraints: [{ metric: 'buildings', op: '>', value: 0 }], budget: 7, seed: 2 }, (_n, _b, r) => tried.push(r.profile.chord));
+  assert.equal(tried.length, 7); assert.equal(new Set(tried.map(String)).size, 7, 'nothing built twice');
+  for (const [a2, b2] of tried) assert.ok(a2 >= 300 && b2 <= 345 && b2 - a2 >= 0.01 * a2, `${a2} + ${b2} Hz`);
   // physics alone answers without building a city
   let built = 0; const phys = search({ base: { preset: 'town' }, vary: { chord: [3] }, constraints: [{ metric: 'sharpness', op: '>', value: 0.95 }], top: 5 }, () => built++);
   assert.equal(built, 0); assert.equal(phys.candidates.length, 5); for (const c of phys.candidates) assert.ok(metricsOf(c.profile, ['sharpness']).sharpness > 0.95);

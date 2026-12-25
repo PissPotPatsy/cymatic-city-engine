@@ -119,6 +119,17 @@ test('the gate check reports a wall without gates, and a street that crosses it 
   assert.equal(breached.status, 'fail', breached.value); assert.match(breached.value, /1 street/);
 });
 
+test('a stray street joins its own side, even where the street along the wall is not built yet', () => {
+  // a year of growth can look like this: a stretch of the shell is missing, and a lone piece there is nearer to the
+  // interior's streets, through the wall, than to its own
+  const L = generateCity(SHELLED), E = L.meta.world.extent, S = L.meta.shell, ahead = (r) => r.a[0] > 0 && Math.abs(r.a[2]) < 0.35 * r.a[0];
+  const R = (S.outer + 0.01) * E, lone = { a: [R, 0, -10], b: [R, 0, 10], w: 22, kind: 'boulevard', era: 1, part: 'shell' };
+  const roads = [...L.roads.filter((r) => r.part === 'interior' || !ahead(r)), lone];
+  const G = buildStreetGraph({ ...L, roads }), far = out(L), side = G.nodes.map((n) => far(n.pos) < S.middle);
+  assert.ok(G.connectors >= 1);
+  for (const e of G.edges) if (e.gate == null) assert.equal(side[e.a], side[e.b], 'a connector through the wall');
+});
+
 test('the gates are listed as they stand: on both rings, near enough, wide as their street', () => {
   for (const p of CASES) {
     const L = city(p).layout, S = L.meta.shell, far = out(L), E = L.meta.world.extent, name = JSON.stringify(p);

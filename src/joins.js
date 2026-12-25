@@ -63,13 +63,13 @@ export function readJoins(join, from, collections) {
 // one is left out, or kept with nulls when the join says `keep`.
 export function joinRows(rows, j, partners, fields) {
   const by = new Map();
-  for (const p of partners) { const k = p[j.right] ?? null; if (k !== null) (by.get(k) ?? by.set(k, []).get(k)).push(p); }
+  for (const p of partners) { const k = p[j.right]; (by.get(k) ?? by.set(k, []).get(k)).push(p); }
   const name = (p) => Object.fromEntries(Object.entries(p).map(([k, v]) => [`${j.as}.${k}`, v]));
   const none = j.keep ? Object.fromEntries((partners.length ? Object.keys(partners[0]) : Object.keys(fields)).map((k) => [`${j.as}.${k}`, null])) : null;
   const named = new Map();
   const out = [];
   for (const r of rows) {
-    const k = r[j.left] ?? null, got = k === null ? [] : by.get(k) ?? [];
+    const got = by.get(r[j.left]) ?? []; // one side of a link is always a row's own number, so two missing links never meet
     if (!got.length) { if (none) out.push({ ...r, ...none }); continue; }
     for (const p of got) { let n = named.get(p); if (!n) named.set(p, (n = name(p))); out.push({ ...r, ...n }); }
   }
