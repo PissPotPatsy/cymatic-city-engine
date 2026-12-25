@@ -7,8 +7,13 @@
 import { DM } from './detmath.js';
 import { resolveLey, findNexuses } from './ley.js';
 import { LAYER_RULES } from './layers.js';
+import { resolveTraffic, resolveGrowth } from './traffic.js';
+import { SHELL, shellGeometry, shellField, partAt, rhoOf, clipToPart, placeGates, longestGap, wallStreet, gateStreets, gateList, wallCheck } from './shell.js';
+import { eraVoices, voiceStreetKm, voiceCheck, VOICES_REPORTED_FROM } from './voices.js';
+import { resolveRivers, buildWaters, waterStats, waterChecks, isletsOf } from './hydrology.js';
+import { resolveEarthworks, piecesOf, gradeStreets, earthworksChecks, gradedGround } from './earthworks.js';
 
-export const ENGINE_VERSION = '1.7.9';
+export const ENGINE_VERSION = '1.8.1';
 const TAU = Math.PI * 2;
 const G0 = 9.80665;
 
@@ -274,7 +279,8 @@ function makeChordField(voices) {
   };
 }
 // Resolve the field(s) for a parameter set: one voice or a chord.
-function resolveFields(p) {
+function resolveFields(p, within = null) {
+  if (p.shellChord) return resolveShellFields(p);
   const modes = enumerateModes(p);
   if (!p.chord) {
     const resp = drivenResponse(modes, p.frequency, p.Q);
@@ -284,7 +290,7 @@ function resolveFields(p) {
   const voices = p.chord.map(({ hz, weight }) => {
     const resp = drivenResponse(modes, hz, p.Q);
     const field = makeField(p.plate, resp.active);
-    const grid = sampleGrid(dom, field); // normalises the voice to its own peak
+    const grid = sampleGrid(dom, field, within); // normalises the voice to its own peak (on its own side of a shell's wall)
     // envelope radius: half the voice's own nodal spacing (area / length of its sand lines)
     let nodal = 0;
     for (const [a, b] of marchingSquares(grid, 0)) nodal += len3(sub(gridPt(dom, grid, b), gridPt(dom, grid, a)));
@@ -296,6 +302,21 @@ function resolveFields(p) {
   const wsum = voices.reduce((s, v) => s + v.weight, 0);
   const resp = { active: voices[0].resp.active, psi: voices[0].resp.psi, sharpness: voices.reduce((s, v) => s + v.weight * v.resp.sharpness, 0) / wsum };
   return { field, resp, voices };
+}
+// A megastructure with a shell chord: two chords, each heard on its own side of the wall and scaled to its own peak
+// there. `voices` holds the interior's and then the shell's, the order their eras run in.
+function resolveShellFields(p) {
+  const dom = makeDomain(p), shell = shellGeometry(dom.shape, dom.extent, p.preset);
+  const part = (name, chord) => {
+    const within = (u, v) => (name === 'interior' ? rhoOf(shell.shape, u, v) <= shell.inner : rhoOf(shell.shape, u, v) >= shell.outer);
+    const r = resolveFields({ ...p, shellChord: null, chord }, within);
+    sampleGrid(dom, r.field, within);
+    return { name, ...r };
+  };
+  const inner = part('interior', p.chord ?? [{ hz: p.frequency, weight: 1 }]), outer = part('shell', p.shellChord);
+  const parts = [{ ...inner, era0: 0 }, { ...outer, era0: inner.voices.length }], n = inner.voices.length + outer.voices.length;
+  const resp = { ...inner.resp, sharpness: (inner.voices.length * inner.resp.sharpness + outer.voices.length * outer.resp.sharpness) / n };
+  return { field: shellField(shell, inner.field, outer.field), ground: shellField(shell, inner.field, outer.field, SHELL.groundBlend), resp, voices: [...inner.voices, ...outer.voices], shell: { ...shell, parts } };
 }
 
 // ---------------------------------------------------------------- presets and materials
@@ -404,20 +425,29 @@ export function resolveParams(input = {}) {
     if (f < lo - 0.01 || f > hi + 0.01) throw new Error(`${f} Hz is outside this plate's modelled range (${lo.toFixed(1)}–${hi.toFixed(1)} Hz). Change the lowest-mode frequency to move the range.`);
     return clamp(f, lo, hi);
   };
-  // a chord: two or three drive frequencies sounding together; the first voice is the frequency the city is named for
-  let chord = null;
-  if (input.chord != null) {
-    if (!Array.isArray(input.chord) || input.chord.length < 1 || input.chord.length > MAX_VOICES) throw new Error(`A chord is a list of 1 to ${MAX_VOICES} frequencies`);
-    chord = input.chord.map((v, i) => {
-      const hz = num(typeof v === 'object' && v !== null ? v.hz : v, `Voice ${i + 1}`);
-      const weight = typeof v === 'object' && v !== null && v.weight != null ? num(v.weight, `Voice ${i + 1} weight`) : 1;
-      if (!(weight >= 0.01) || weight > 1) throw new Error(`Voice ${i + 1} weight must be between 0.01 and 1`);
-      return { hz: checkHz(hz, `Voice ${i + 1}`), weight };
+  // a chord: two to six drive frequencies sounding together; the first voice is the frequency the city is named for
+  const readChord = (list, name, voice) => {
+    if (!Array.isArray(list) || list.length < 1 || list.length > MAX_VOICES) throw new Error(`${name} is a list of 1 to ${MAX_VOICES} frequencies`);
+    const chord = list.map((v, i) => {
+      const hz = num(typeof v === 'object' && v !== null ? v.hz : v, `${voice} ${i + 1}`);
+      const weight = typeof v === 'object' && v !== null && v.weight != null ? num(v.weight, `${voice} ${i + 1} weight`) : 1;
+      if (!(weight >= 0.01) || weight > 1) throw new Error(`${voice} ${i + 1} weight must be between 0.01 and 1`);
+      return { hz: checkHz(hz, `${voice} ${i + 1}`), weight };
     });
     // two voices within 1 % of each other drive the same modes: they would lay the same streets twice
     for (let i = 0; i < chord.length; i++) for (let j = 0; j < i; j++) {
-      if (Math.abs(chord[i].hz - chord[j].hz) < 0.01 * Math.min(chord[i].hz, chord[j].hz)) throw new Error(`Voices ${j + 1} and ${i + 1} (${chord[j].hz} and ${chord[i].hz} Hz) are within 1 % of each other; a chord needs distinct voices`);
+      if (Math.abs(chord[i].hz - chord[j].hz) < 0.01 * Math.min(chord[i].hz, chord[j].hz)) throw new Error(`${voice}s ${j + 1} and ${i + 1} (${chord[j].hz} and ${chord[i].hz} Hz) are within 1 % of each other; a chord needs distinct voices`);
     }
+    return chord;
+  };
+  let chord = input.chord != null ? readChord(input.chord, 'A chord', 'Voice') : null;
+  // a megastructure's outer shell may follow a chord of its own (Phase 9h); the frequency or chord is then the interior's
+  let shellChord = null;
+  if (input.shellChord != null) {
+    if (!preset.arcology || (preset.base ?? presetKey) !== 'megastructure') throw new Error(`shellChord is for megastructures (preset "megastructure", or a custom preset based on it); this is "${presetKey === 'custom' ? preset.label : presetKey}"`);
+    if (plate === 'sphere') throw new Error('shellChord: a sphere has no rim for a shell to stand at; use the circle or the square plate');
+    shellChord = readChord(input.shellChord, 'shellChord', 'Shell voice');
+    if (shellChord.length === 1) shellChord[0].weight = 1; // alone, its weight means nothing
   }
   let frequency;
   if (chord && chord.length === 1) { frequency = chord[0].hz; chord = null; } // a chord of one is the plain frequency
@@ -427,6 +457,8 @@ export function resolveParams(input = {}) {
   const az = input.azimuthal ?? 'auto';
   if (az !== 'auto' && !(Number.isInteger(az) && az >= 0)) throw new Error('Sphere meridian count must be "auto" or a whole number ≥ 0');
   const material = resolveMaterial(input.material ?? preset.material, preset.custom ? 'concrete' : preset.material);
+  const terrain = resolveTerrain(input.terrain);
+  if (plate === 'sphere') for (const k of ['rivers', 'earthworks']) if (terrain[k]) throw new Error(`terrain.${k} works on the circle and square plates: ${k === 'rivers' ? 'a sphere has no rim for water to leave by' : 'its cuts and walls are laid out on a plane'}`);
   return {
     frequency, plate, presetKey, preset, fundamentalHz, driveOffset, azimuthal: az,
     seed: (input.seed ?? 1) >>> 0,
@@ -436,12 +468,14 @@ export function resolveParams(input = {}) {
     // enforce: physical limits cap the buildings (realism); false reports them as checks only (fantasy)
     enforce: input.enforce !== false,
     inverse: !!input.inverse,
-    terrain: resolveTerrain(input.terrain),
+    terrain,
     chord,
+    ...(shellChord ? { shellChord } : null),
     magic: resolveMagic(input.magic, clamp(num(input.gravity ?? preset.gravity, 'Gravity'), 0.05, 5)),
+    traffic: resolveTraffic(input.traffic), growth: resolveGrowth(input.growth),
   };
 }
-export const MAX_VOICES = 3;
+export const MAX_VOICES = 6;
 
 const SHAPE_VOLUME = { block: 1, house: 1, tower: 1, terrace: 1, pod: 0.785, dome: 0.5, spire: 0.33 };
 const RES_SHARE = { residential: 0.9, mixed: 0.5, core: 0.25, green: 0 };
@@ -594,7 +628,7 @@ function makeEnvelope(dom, g, radius) {
   for (let i = 0; i <= ni; i++) {
     let Rj;
     if (sphere) { const sinT = Math.max(0.05, DM.sin((Math.PI * i) / ni)); Rj = Math.min(nj >> 1, Math.max(1, Math.round(radius / ((TAU * dom.Rs * sinT) / nj)))); }
-    else Rj = Math.max(1, Math.round(radius / ((dom.scale * (dom.hi - dom.lo)) / nj)));
+    else Rj = Math.min(nj, Math.max(1, Math.round(radius / ((dom.scale * (dom.hi - dom.lo)) / nj)))); // a voice near its lowest mode has hardly a sand line, and a radius of many plates
     for (let j = 0; j <= nj; j++) {
       let m = 0;
       for (let k = -Rj; k <= Rj; k++) {
@@ -625,7 +659,14 @@ export function resolveTerrain(t) {
   if (!t || t === 'flat') return { mode: 'flat', relief: 0, waterLevel: -Infinity, canals: false, heightmap: null };
   const spec = typeof t === 'string' ? { mode: t } : t;
   const mode = TERRAIN_MODES.includes(spec.mode) ? spec.mode : 'flat';
-  if (mode === 'flat') return { mode, relief: 0, waterLevel: -Infinity, canals: false, heightmap: null };
+  // rivers and earthworks (Phase 9): in the terrain only when asked for
+  const rivers = resolveRivers(spec.rivers), earthworks = resolveEarthworks(spec.earthworks);
+  const extras = { ...(rivers ? { rivers } : null), ...(earthworks ? { earthworks } : null) };
+  if (mode === 'flat') {
+    if (rivers) throw new Error('terrain.rivers needs ground that falls: set terrain.mode to relief, valleys or heightmap (flat ground drains nowhere)');
+    if (earthworks) throw new Error('terrain.earthworks needs ground with slopes: set terrain.mode to relief, valleys or heightmap');
+    return { mode, relief: 0, waterLevel: -Infinity, canals: false, heightmap: null };
+  }
   let heightmap = null;
   if (mode === 'heightmap') {
     const h = spec.heightmap;
@@ -638,7 +679,7 @@ export function resolveTerrain(t) {
   if (relief !== 'auto' && !Number.isFinite(relief)) throw new Error('Relief must be a number of metres or "auto"');
   const waterLevel = spec.waterLevel == null || spec.waterLevel === 'auto' ? 'auto' : Number(spec.waterLevel);
   if (waterLevel !== 'auto' && !Number.isFinite(waterLevel)) throw new Error('Water level must be a number of metres or "auto"');
-  return { mode, relief, waterLevel, canals: !!spec.canals, heightmap };
+  return { mode, relief, waterLevel, canals: !!spec.canals, heightmap, ...extras };
 }
 
 export function frequencyRange(plate, fundamentalHz) {
@@ -701,7 +742,7 @@ function gradWorld(dom, field, u, v) {
 }
 
 // ---------------------------------------------------------------- grid + marching squares
-function sampleGrid(dom, field) {
+function sampleGrid(dom, field, within = null) {
   const ni = dom.kind === 'plane' ? 220 : 120, nj = dom.kind === 'plane' ? 220 : 240;
   const W = nj + 1, n = (ni + 1) * W;
   const S = new Float64Array(n), Qd = new Float64Array(n), valid = new Uint8Array(n);
@@ -715,7 +756,7 @@ function sampleGrid(dom, field) {
       if (!dom.inside(u, v)) continue;
       const [s, q] = field.raw(u, v);
       S[id] = s; Qd[id] = q; valid[id] = 1;
-      maxA = Math.max(maxA, DM.hypot(s, q));
+      if (!within || within(u, v)) maxA = Math.max(maxA, DM.hypot(s, q));
     }
   }
   const k = maxA > 0 ? 1 / maxA : 1;
@@ -821,11 +862,13 @@ export function distToSegment(P, A, B) {
 }
 
 // ---------------------------------------------------------------- districts (sign regions)
-function labelDistricts(g) {
+// `partOf` (a shell's wall) keeps a district on one side of it
+function labelDistricts(g, partOf = null) {
   const { ni, nj, W, S, valid, wrap } = g;
   const label = new Int32Array((ni + 1) * W).fill(-1);
   const sizes = [], signs = [];
   const cols = wrap ? nj : nj + 1;
+  const side = partOf ? Uint8Array.from({ length: (ni + 1) * W }, (_, id) => (partOf(...g.coord(Math.floor(id / W), id % W)) === 'shell' ? 1 : 0)) : null;
   const stack = [];
   for (let i = 0; i <= ni; i++) {
     for (let j = 0; j < cols; j++) {
@@ -842,7 +885,7 @@ function labelDistricts(g) {
           if (a < 0 || a > ni) continue;
           if (wrap) b = (b + nj) % nj; else if (b < 0 || b > nj) continue;
           const nid = a * W + b;
-          if (valid[nid] && label[nid] < 0 && (S[nid] > 0) === sgn) { label[nid] = L; stack.push(nid); }
+          if (valid[nid] && label[nid] < 0 && (S[nid] > 0) === sgn && (!side || side[nid] === side[id0])) { label[nid] = L; stack.push(nid); }
         }
       }
       sizes.push(size); signs.push(sgn ? 1 : -1);
@@ -941,6 +984,21 @@ function buildRoads(p, dom, field, g, opts = {}) {
   }
 
   return { roads, nodalSpacing, ringLevels, spokeSpacing, targetLength, wBoulevard };
+}
+
+// The streets of a megastructure with a shell chord: each part's voices lay their boulevards as they would on a plate
+// of their own, cut at the wall; a street runs along each side of the wall, and the gates join the two.
+function buildShellRoads(p, dom, shell) {
+  const laid = shell.parts.map(({ name, voices, era0 }) => {
+    const parts = voices.map((v, i) => buildRoads(p, dom, v.field, v.grid, { era: era0 + i, wall: name === 'shell', ownWall: (P) => { const [u, w] = dom.toNorm(P); return dominantEnvelope(voices, u, w) === i; }, keep: (u, w) => inTerritory(voices, i, u, w) }));
+    const cut = clipToPart(shell, name, parts.flatMap((x) => x.roads), dom.toNorm, dom.toWorld);
+    return { name, parts, ...cut, eraOf: (u, w) => era0 + dominantEnvelope(voices, u, w) };
+  });
+  const gates = placeGates(shell, laid[0].meets);
+  const roads = laid.flatMap((x) => dropFragments([...x.roads, ...wallStreet(shell, x.name, [...x.meets, ...gates], x.eraOf, dom.toWorld)], FRAGMENT_MIN));
+  roads.push(...gateStreets(shell, gates, laid[1].eraOf, dom.toWorld));
+  const all = laid.flatMap((x) => x.parts);
+  return { ...all[0], roads, gates, nodalSpacing: Math.min(...all.map((x) => x.nodalSpacing)), targetLength: 0 };
 }
 
 function traceSpokes(dom, field, seeds, dsep, pr, keep = null) {
@@ -1190,7 +1248,16 @@ export function makeTerrain(p, field, dom, nodalSpacing, grid = null) {
     ? (P) => { const [u, v] = dom.toNorm(P); return [P[0], z(u, v), P[2]]; }
     : (P) => { const [u, v] = dom.toNorm(P); const k = (dom.Rs + z(u, v)) / len3(P); return [P[0] * k, P[1] * k, P[2] * k]; }; // exactly Rs + z from the centre
   const elevOf = dom.kind === 'plane' ? (P) => P[1] : (P) => len3(P) - dom.Rs;
-  return { mode: t.mode, relief, waterLevel, shore, z, lift, elevOf, waterAt: (u, v) => z(u, v) < waterLevel };
+  const terrain = { mode: t.mode, relief, waterLevel, shore, z, lift, elevOf, waterAt: (u, v) => z(u, v) < waterLevel };
+  if (!t.rivers) return terrain;
+  // rivers: shallow sinks are filled, so the ground everything stands on is the filled one
+  const norm = (x, y) => dom.toNorm([x, 0, y]);
+  const waters = buildWaters({
+    extent: dom.extent, waterLevel, shore, inside: (x, y) => dom.inside(...norm(x, y)), z: (x, y) => z(...norm(x, y)),
+    toRim: (x, y) => { const k = dom.extent / ((dom.shape === 'circle' ? DM.hypot(x, y) : Math.max(Math.abs(x), Math.abs(y))) || 1); return [x * k, y * k]; },
+  }, t.rivers);
+  const filled = (u, v) => { const P = dom.toWorld(u, v); return z(u, v) + waters.raise(P[0], P[2]); };
+  return { ...terrain, waters, z: filled, lift: (P) => [P[0], filled(...dom.toNorm(P)), P[2]], waterAt: (u, v) => filled(u, v) < waterLevel };
 }
 
 // ---------------------------------------------------------------- city
@@ -1201,14 +1268,16 @@ export function generateCity(input = {}) {
   const t0 = Date.now();
   const p = resolveParams(input);
   const pr = p.preset;
-  const { field, resp, voices } = resolveFields(p);
+  const { field, resp, voices, shell, ground } = resolveFields(p);
   const dom = makeDomain(p);
   const grid = sampleGrid(dom, field);
-  const districts = labelDistricts(grid);
+  const partOf = shell ? (u, v) => partAt(shell, u, v) : null;
+  const districts = labelDistricts(grid, partOf);
   // ley (magic): the nexuses and their outputs come from the field alone, so they are found here and ride in meta
   const leyFound = p.magic?.ley ? findNexuses(p.magic.ley, grid, dom, field.at) : null;
   let rd;
-  if (!voices) rd = buildRoads(p, dom, field, grid);
+  if (shell) rd = buildShellRoads(p, dom, shell);
+  else if (!voices) rd = buildRoads(p, dom, field, grid);
   else {
     // each voice lays its own streets (nodal boulevards, rings, spokes) as one era of the city, but only where it
     // shapes the plate (its territory, plus a narrow overlap band so the networks cross and join); its street
@@ -1219,7 +1288,8 @@ export function generateCity(input = {}) {
     rd.nodalSpacing = Math.min(...parts.map((x) => x.nodalSpacing));
   }
   // which voice built a lot: the one that moves the plate most there
-  const eraAt = voices ? (u, v) => dominantVoice(voices, u, v) : null;
+  const eraAt = shell ? (u, v) => { const x = shell.parts[partOf(u, v) === 'shell' ? 1 : 0]; return x.era0 + dominantVoice(x.voices, u, v); }
+    : voices ? (u, v) => dominantVoice(voices, u, v) : null;
   const maxW = Math.max(...Object.values(pr.widths));
   const access = pr.arcology ? Infinity : pr.streetSpacing * 0.8; // every building within reach of a street
   const planar = dom.kind === 'plane';
@@ -1260,7 +1330,7 @@ export function generateCity(input = {}) {
 
   const buildings = [], trees = [];
   let terraceRise = null;
-  let greenLots = 0, roadLots = 0, accessLots = 0;
+  let greenLots = 0, roadLots = 0, accessLots = 0, riverLots = 0, islandLots = 0;
   const binding = { material: 0, slenderness: 0, core: 0 };
 
   const frame = (P, u, v) => {
@@ -1276,7 +1346,7 @@ export function generateCity(input = {}) {
   };
 
   // terrain is decided before the lots: an arcology's terraces are measured from the ground under them
-  const terrain = makeTerrain(p, field, dom, rd.nodalSpacing, grid);
+  const terrain = makeTerrain(p, ground ?? field, dom, rd.nodalSpacing, ground ? sampleGrid(dom, ground) : grid);
   if (pr.arcology) {
     // One continuous terraced structure; nodal lines are open canyons, antinodes rise highest.
     // On a sphere the terraces form a shell; keep it under a quarter of the radius so it stays a crust, not spikes.
@@ -1295,6 +1365,7 @@ export function generateCity(input = {}) {
       const amp = p.inverse ? 1 - A : A;
       const c = hash.clearance(P);
       if (c < foot * 0.71 + 1) { roadLots++; cellOf.push(-1); continue; }
+      if (terrain.waters && !terrain.waters.clear(P, [1, 0, 0], foot, foot, 1)) { riverLots++; cellOf.push(-1); continue; } // rivers and lakes stay open, and the ground within 1 m of their level (a foundation there would stand in the bed)
       if (amp < 0.06) { greenLots++; trees.push({ pos: P, up: upAt(dom, P), s: 1 + rng() }); cellOf.push(-1); continue; }
       const wi = lotWard ? lotWard[li] : -1;
       let want = pr.designHeight * DM.pow(amp * (0.94 + 0.12 * rng()), 1.15), top = hTop, cap = H, mat = hMat;
@@ -1306,7 +1377,7 @@ export function generateCity(input = {}) {
       buildings.push({
         pos: P, up, fwd, w: foot, d: foot, h, floors: Math.round(h / pr.floorH), zone: zoneOf(amp),
         shape: 'terrace', polarity: S >= 0 ? 1 : -1, amp, district: districtAt(u, v), landmark: false,
-        ...(eraAt ? { era: eraAt(u, v) } : {}), ...warded(wi),
+        ...(eraAt ? { era: eraAt(u, v) } : {}), ...(partOf ? { part: partOf(u, v) } : null), ...warded(wi),
       });
     }
     // Terracing: no cell may rise more than `rise` above any neighbour (an open cell counts as 0 m),
@@ -1484,26 +1555,43 @@ export function generateCity(input = {}) {
   // lift moves); the walking reach is kept per building so the shore removal below can drop its lots from the figure
   const minRoadClearance = buildings.reduce((m, b) => Math.min(m, footprintClearance(hash, b, 2)), Infinity);
   const reachOf = pr.arcology ? null : new Map(buildings.map((b) => [b, reach.clearance(b.pos)]));
-  let waterLots = 0, bridges = 0, bridgeLength = 0, maxGrade = 0, waterShare = 0;
+  let waterLots = 0, bridges = 0, bridgeLength = 0, maxGrade = 0, waterShare = 0, earthworks = null;
+  const waters = terrain.waters ?? null;
   if (terrain.mode !== 'flat') {
     const deck = terrain.waterLevel + terrain.shore;
     // every street point takes one elevation from its own plan position: the ground, or the embankment level
     // where the ground is within the freeboard of the water, so streets meeting at a point agree on its height
-    const streetZ = (P) => { const [u, v] = dom.toNorm(P); return Math.max(terrain.z(u, v), deck); };
-    for (const r of rd.roads) {
+    // (rivers and lakes: their own bridge decks, and the approaches down from them)
+    const over = new Map(); if (waters) for (const r of rd.roads) { const h = waters.crossing(r.a, r.b, r.w); if (h !== null) over.set(r, h); }
+    const overWater = waters ? waters.deckField(over) : null;
+    const streetZ = (P) => { const [u, v] = dom.toNorm(P), h = Math.max(terrain.z(u, v), deck); return overWater ? Math.max(h, overWater(P[0], P[2])) : h; };
+    if (p.terrain.earthworks) {
+      earthworks = gradeStreets(rd.roads, { ground: (x, y) => terrain.z(...dom.toNorm([x, 0, y])), waterLevel: terrain.waterLevel, shore: terrain.shore, waters, gravity: p.gravity, before: streetZ }, p.terrain.earthworks);
+      rd.roads = earthworks.roads;
+      for (const r of rd.roads) { const planLen = DM.hypot(r.b[0] - r.a[0], r.b[2] - r.a[2]); if (r.bridge) { bridges++; bridgeLength += planLen; } maxGrade = Math.max(maxGrade, Math.abs(r.b[1] - r.a[1]) / planLen); }
+    } else for (const r of rd.roads) {
       const za = streetZ(r.a), zb = streetZ(r.b);
       let wet = false;
       for (let k = 0; k <= 8 && !wet; k++) { const [u, v] = dom.toNorm(add(r.a, scale3(sub(r.b, r.a), k / 8))); if (terrain.z(u, v) < terrain.waterLevel) wet = true; }
+      if (over.has(r)) wet = true;
       const planLen = len3(sub(r.b, r.a));
       r.a = liftTo(dom, r.a, za); r.b = liftTo(dom, r.b, zb);
       if (wet) { r.bridge = true; bridges++; bridgeLength += planLen; }
       if (planLen > 0) maxGrade = Math.max(maxGrade, Math.abs(zb - za) / planLen);
+    }
+    // islets: ground whose every street out crosses water too deep to dig a sewer under stays unbuilt
+    let cutOff = null;
+    if (waters && waters.lakes.length && !pr.arcology) {
+      const net = piecesOf(rd.roads), pos = net.nodes.map(([x, y], i) => ({ pos: [x, net.height[i], y] }));
+      cutOff = isletsOf({ rivers: waters.rivers, lakes: waters.lakes }, { nodes: pos, edges: net.pieces.map((e) => ({ a: e.a, b: e.b, w: rd.roads[e.road].w, len: len3(sub(pos[e.a].pos, pos[e.b].pos)) })) });
     }
     const keep = [];
     for (const b of buildings) {
       const [u, v] = dom.toNorm(b.pos);
       // shoreline: no building within the shore margin of the water (an arcology spans its basins on piers instead)
       if (!pr.arcology && terrain.z(u, v) < terrain.waterLevel + terrain.shore) { waterLots++; continue; }
+      if (waters && !pr.arcology && !waters.clear(b.pos, b.fwd, b.w, b.d, terrain.shore)) { riverLots++; continue; }
+      if (cutOff && cutOff(terrain.lift(b.pos))) { islandLots++; continue; }
       b.pos = terrain.lift(b.pos); b.elevation = terrain.z(u, v);
       if (dom.kind === 'sphere') b.up = norm3(b.pos);
       keep.push(b);
@@ -1511,7 +1599,7 @@ export function generateCity(input = {}) {
     buildings.length = 0; buildings.push(...keep);
     // landmarks that drowned are re-picked below, trees that drowned go
     const keepT = [];
-    for (const t of trees) { const [u, v] = dom.toNorm(t.pos); if (terrain.z(u, v) < terrain.waterLevel) continue; t.pos = terrain.lift(t.pos); if (dom.kind === 'sphere') t.up = norm3(t.pos); keepT.push(t); }
+    for (const t of trees) { const [u, v] = dom.toNorm(t.pos); if (terrain.z(u, v) < terrain.waterLevel || (waters && !waters.dry(t.pos[0], t.pos[2]))) continue; t.pos = terrain.lift(t.pos); if (dom.kind === 'sphere') t.up = norm3(t.pos); keepT.push(t); }
     trees.length = 0; trees.push(...keepT);
     // share of the plate under water, from the field grid
     let wet = 0, cells = 0;
@@ -1556,6 +1644,7 @@ export function generateCity(input = {}) {
     }));
     wardInfo = wardReport(statics, buildings, { arcology: !!pr.arcology }, { heightLimit: hLimit, slendernessLimit: sLimit, terraceLimit }, steps);
   }
+  const heard = eraVoices(p); // the voices, in the order they settle
   const stats = {
     areaKm2: km2,
     buildings: buildings.length,
@@ -1583,15 +1672,21 @@ export function generateCity(input = {}) {
     // measured, not assumed
     maxSlenderness: buildings.reduce((m, b) => (b.shape === 'dome' || b.shape === 'terrace' ? m : Math.max(m, b.h / Math.min(b.w, b.d))), 0),
     maxStreetDistance, minRoadClearance,
-    terrain: { mode: terrain.mode, relief: terrain.relief, waterLevel: Number.isFinite(terrain.waterLevel) ? terrain.waterLevel : null, shore: terrain.shore, waterShare, bridges, bridgeLength, waterLots, maxGrade },
+    terrain: { mode: terrain.mode, relief: terrain.relief, waterLevel: Number.isFinite(terrain.waterLevel) ? terrain.waterLevel : null, shore: terrain.shore, waterShare, bridges, bridgeLength, waterLots, maxGrade,
+      ...(waters ? { rivers: { ...waterStats(waters, rd.roads, terrain.shore, dom.area), lots: riverLots, islandLots } } : null), ...(earthworks ? { earthworks: earthworks.stats } : null) },
     terraceRise,
     maxTerraceStep: steps ? steps.reduce((m, x) => Math.max(m, x), 0) : null,
     accessLimit: pr.arcology ? null : access,
     patternSharpness: resp.sharpness,
     eras: voices ? voices.map((_, i) => buildings.filter((b) => b.era === i).length) : null,
     ...(wardInfo ? { wards: wardInfo.stats } : null),
+    ...(heard && (shell || heard.length >= VOICES_REPORTED_FROM) ? { voiceStreetKm: voiceStreetKm(rd.roads, heard) } : null),
   };
+  const gates = shell ? gateList(rd.roads) : null;
+  if (shell) stats.shell = { gates: gates.length, longestGap: longestGap(shell, rd.gates), shellBuildings: buildings.filter((b) => b.part === 'shell').length, interiorBuildings: buildings.filter((b) => b.part === 'interior').length };
   const checks = plausibilityChecks(p, stats);
+  const describeVoice = (v) => ({ hz: v.hz, weight: v.weight, note: noteName(v.hz), dominant: modeLabel(v.resp.active[0]), sharpness: v.resp.sharpness, modes: v.resp.active.map((m) => ({ label: modeLabel(m), f: m.f, weight: m.weight, detuneHz: m.detuneHz })) });
+  const chordVoices = !shell ? voices : p.chord ? shell.parts[0].voices : null; // a plain interior is a frequency, not a chord
   const dominant = resp.active[0];
   return {
     meta: {
@@ -1606,9 +1701,12 @@ export function generateCity(input = {}) {
       world: { shape: dom.shape, extent: dom.extent, area: dom.area, Rs: dom.Rs ?? null },
       ringLevels: rd.ringLevels, spokeSpacing: rd.spokeSpacing, boulevardWidth: rd.wBoulevard,
       azimuthal: p.azimuthal, sharpness: resp.sharpness,
-      chord: voices ? voices.map((v) => ({ hz: v.hz, weight: v.weight, note: noteName(v.hz), dominant: modeLabel(v.resp.active[0]), sharpness: v.resp.sharpness, modes: v.resp.active.map((m) => ({ label: modeLabel(m), f: m.f, weight: m.weight, detuneHz: m.detuneHz })) })) : null,
-      terrain: { mode: terrain.mode, relief: terrain.relief, waterLevel: Number.isFinite(terrain.waterLevel) ? terrain.waterLevel : null, freeboard: terrain.shore, canals: p.terrain.canals, heightmap: p.terrain.heightmap ? { width: p.terrain.heightmap.width, height: p.terrain.heightmap.height } : null },
+      chord: chordVoices ? chordVoices.map(describeVoice) : null,
+      ...(shell ? { shellChord: shell.parts[1].voices.map(describeVoice), shell: { shape: shell.shape, inner: shell.inner, outer: shell.outer, middle: shell.middle, streetWidth: shell.width, thickness: shell.thickness } } : null),
+      terrain: { mode: terrain.mode, relief: terrain.relief, waterLevel: Number.isFinite(terrain.waterLevel) ? terrain.waterLevel : null, freeboard: terrain.shore, canals: p.terrain.canals, heightmap: p.terrain.heightmap ? { width: p.terrain.heightmap.width, height: p.terrain.heightmap.height } : null,
+         ...(p.terrain.rivers ? { rivers: p.terrain.rivers } : null), ...(p.terrain.earthworks ? { earthworks: p.terrain.earthworks } : null) },
       ...magicMeta(wardInfo, p.magic?.ley, leyFound, p.magic?.underworld),
+      ...(p.traffic ? { traffic: p.traffic } : null), ...(p.growth ? { growth: p.growth } : null), // read by people() and schedule()
     },
     roads: rd.roads,
     buildings,
@@ -1616,6 +1714,9 @@ export function generateCity(input = {}) {
     stats,
     checks,
     ...(wardInfo ? { wards: wardInfo.wards } : null),
+    ...(gates ? { gates } : null),
+    ...(waters ? { rivers: waters.rivers, lakes: waters.lakes } : null),
+    ...(earthworks ? { earthworks: earthworks.works } : null),
     timingMs: Date.now() - t0, // excluded from toJSON so identical inputs give identical files
     // not serializable: lets a viewer paint the plate field onto the ground
     field: { at: (u, v) => field.at(u, v), toNorm: dom.toNorm, toWorld: dom.toWorld },
@@ -1675,7 +1776,7 @@ export function wardReport(statics, buildings, meta, world, steps = null, terrac
 
 // Recompute the plausibility checks for a layout whose buildings changed (a simulation keyframe).
 export function checksFor(meta, stats) {
-  return plausibilityChecks({ presetKey: meta.preset, preset: { arcology: !!meta.arcology }, enforce: meta.enforce !== false }, stats);
+  return plausibilityChecks({ presetKey: meta.preset, preset: { arcology: !!meta.arcology }, enforce: meta.enforce !== false, frequency: meta.frequency, chord: meta.chord, shellChord: meta.shellChord }, stats);
 }
 function plausibilityChecks(p, s) {
   const urban = !p.preset.arcology;
@@ -1715,23 +1816,28 @@ function plausibilityChecks(p, s) {
   if (s.wards) add('ward-dependence', 'Standing only while a ward holds', `${s.wards.dependent} of ${s.wards.buildings} warded building${s.wards.buildings === 1 ? '' : 's'}, ${s.wards.dependentResidents} resident${s.wards.dependentResidents === 1 ? '' : 's'}`,
     'info', 'Buildings inside a ward that break the world\'s own limits (material height, slenderness or terrace step); impact() with kind "ward" lists them');
   if (s.terrain && s.terrain.mode !== 'flat') {
-    add('street-grade', 'Steepest street', `${(100 * s.terrain.maxGrade).toFixed(1)} %`,
+    if (s.terrain.earthworks) out.push(...earthworksChecks(s.terrain.earthworks));
+    else add('street-grade', 'Steepest street', `${(100 * s.terrain.maxGrade).toFixed(1)} %`,
       s.terrain.maxGrade <= 0.10 ? 'pass' : s.terrain.maxGrade <= 0.15 ? 'warn' : 'fail', 'Arterials up to 6–8 %, local streets to 10 %; above 15 % streets become stairs');
     add('water', 'Water', `${(100 * s.terrain.waterShare).toFixed(0)} % of the plate, ${(s.terrain.bridgeLength / 1000).toFixed(1)} km of bridges`, 'info', `Relief ${s.terrain.relief.toFixed(0)} m; ${s.terrain.waterLots} lots left to the shore`);
+    if (s.terrain.rivers) out.push(...waterChecks(s.terrain.rivers));
   }
   if (!p.enforce) add('enforce', 'Physical limits', 'reported, not enforced', 'warn', 'Fantasy mode: buildings keep their generated heights; the checks above say what real materials would allow');
   add('setback', 'Closest building to a road edge', `${s.minRoadClearance.toFixed(1)} m`,
     s.minRoadClearance >= 0 ? 'pass' : 'fail', 'Footprints clear every road; overlap between lots is ruled out by lot spacing');
   add('sharpness', 'Pattern sharpness', `${(s.patternSharpness * 100).toFixed(0)}%`,
     s.patternSharpness >= 0.8 ? 'pass' : 'warn', 'Share of plate motion in the standing pattern; between modes the nodal lines blur');
+  if (s.shell) out.push(wallCheck(s.shell));
+  if (s.voiceStreetKm) out.push(voiceCheck(eraVoices(p), s.voiceStreetKm));
   return out;
 }
 
 // ---------------------------------------------------------------- export
 // Wavefront OBJ of buildings (prisms) and roads (flat strips). y is up, units are metres.
 export function toOBJ(layout) {
+  const shellNote = layout.meta.shellChord ? `, shell ${layout.meta.shellChord.map((v) => `${v.hz} Hz × ${v.weight}`).join(' + ')}` : '';
   const lines = [`# Cymatic City Engine ${ENGINE_VERSION}`,
-    `# ${layout.meta.chord ? `chord ${layout.meta.chord.map((v) => `${v.hz} Hz × ${v.weight}`).join(' + ')}` : `${layout.meta.frequency} Hz (${layout.meta.note})`} on ${layout.meta.plateLabel}, preset ${layout.meta.presetLabel}, seed ${layout.meta.seed}`];
+    `# ${layout.meta.chord ? `chord ${layout.meta.chord.map((v) => `${v.hz} Hz × ${v.weight}`).join(' + ')}` : `${layout.meta.frequency} Hz (${layout.meta.note})`}${shellNote} on ${layout.meta.plateLabel}, preset ${layout.meta.presetLabel}, seed ${layout.meta.seed}`];
   let vi = 1;
   const emit = (verts, faces, name) => {
     lines.push(`o ${name}`);
@@ -1846,21 +1952,39 @@ export function octaveBelow(meta) {
   return { hz, segs, cell: len3(sub(gridPt(dom, g, [1, 0]), gridPt(dom, g, [0, 0]))), field: (P) => field.at(...dom.toNorm(P)).S };
 }
 
+// The ground of a finished layout: P → the same plan position at the height of the ground there (with the cuts and fills
+// of graded streets), or null where the layout cannot say (a heightmap's data is not kept in it). Flat: P itself.
+export function groundOf(layout) {
+  const m = layout.meta, t = m.terrain;
+  if (!t || t.mode === 'flat') return (P) => P;
+  if (t.mode === 'heightmap') return null;
+  const voices = (c) => c.map(({ hz, weight }) => ({ hz, weight }));
+  const F = fieldPreview({
+    frequency: m.frequency, ...(m.chord ? { chord: voices(m.chord) } : null), ...(m.shellChord ? { shellChord: voices(m.shellChord) } : null),
+    plate: m.plate, preset: m.preset === 'custom' ? m.presetSpec : m.preset, fundamentalHz: m.fundamentalHz, driveOffset: m.driveOffset, azimuthal: m.azimuthal, Q: m.Q, seed: m.seed, inverse: m.inverse,
+    terrain: { mode: t.mode, relief: t.relief, ...(t.waterLevel === null ? null : { waterLevel: t.waterLevel }), ...(t.canals ? { canals: true } : null), ...(t.rivers ? { rivers: t.rivers } : null) },
+  });
+  if (F.kind === 'sphere') return F.terrain.lift;
+  const z = gradedGround(layout, (x, y) => F.terrain.z(...F.toNorm([x, 0, y])));
+  return (P) => [P[0], z(P[0], P[2]), P[2]];
+}
+
 // Field only (no city) — for painting the plate under the city and the 2D sand figure.
 export function fieldPreview(input = {}) {
   const p = resolveParams(input);
-  const { field, voices } = resolveFields(p);
+  const { field, voices, ground } = resolveFields(p);
   const dom = makeDomain(p);
   const grid = sampleGrid(dom, field);
   // the nodal spacing the city would have (for the automatic relief), from the zero contour length; a chord's city
   // takes the smallest spacing of its voices, so the preview does too
   const spacingOf = (g) => { let nodal = 0; for (const [a, b] of marchingSquares(g, 0)) { const A = gridPt(dom, g, a), B = gridPt(dom, g, b); nodal += len3(sub(B, A)); } return nodal > 0 ? dom.area / nodal : Infinity; };
   const nodalSpacing = voices ? Math.min(...voices.map((v) => spacingOf(v.grid))) : spacingOf(grid);
-  const terrain = makeTerrain(p, field, dom, nodalSpacing, grid);
+  const terrain = makeTerrain(p, ground ?? field, dom, nodalSpacing, ground ? sampleGrid(dom, ground) : grid);
   return {
     at: field.at, toNorm: dom.toNorm, toWorld: dom.toWorld, inside: dom.inside,
     kind: dom.kind, shape: dom.shape, extent: dom.extent, Rs: dom.Rs ?? null, lo: dom.lo, hi: dom.hi,
     terrain: { mode: terrain.mode, relief: terrain.relief, waterLevel: terrain.waterLevel, shore: terrain.shore, z: terrain.z, lift: terrain.lift, waterAt: terrain.waterAt },
+    ...(terrain.waters ? { waters: { rivers: terrain.waters.rivers, lakes: terrain.waters.lakes } } : null),
     voices: voices ? voices.map((v) => ({ hz: v.hz, weight: v.weight, at: v.field.at, S: v.field.S, env: v.env })) : null,
   };
 }

@@ -3,6 +3,10 @@
 // when an asset fails; N-1 resilience). Constants and formulas are in docs/research-notes/simulation_standards.md.
 import { generateCity, mulberry32, CORE_FLOORS, MIN_CORE_SIDE, checksFor, wardReport } from './cymatic-engine.js';
 import { buildInfrastructure, wardGravity, SEWER, TRANSIT } from './infrastructure.js';
+import { people } from './people.js';
+import { blendValue } from './traffic.js';
+import { eraVoices } from './voices.js';
+import { earthworksFor } from './earthworks.js';
 import { DM } from './detmath.js';
 
 const G0 = 9.80665;
@@ -131,7 +135,7 @@ export function schedule(layout, opts = {}) {
   // founding nucleus: the strongest antinode nearest the drive point
   const dp = drivePointWorld(meta), E = meta.world.extent;
   // in a chord the first voice is the old city: the nucleus is drawn from it and later voices settle after it
-  const chord = Array.isArray(layout.meta.chord) && layout.meta.chord.length > 1;
+  const chord = eraVoices(layout.meta) !== null; // with a shell, the interior's voices and then the shell's
   const eraOf = (b) => (chord ? b.era ?? 0 : 0);
   let fb = 0, fs = -Infinity;
   layout.buildings.forEach((b, i) => { const s = b.amp - dist(b.pos, dp) / E + (b.landmark ? 0.3 : 0) - (eraOf(b) ? 10 : 0); if (s > fs) { fs = s; fb = i; } });
@@ -144,43 +148,64 @@ export function schedule(layout, opts = {}) {
   const routed = chord ? dijkstraFrom(graph, founding, (e) => e.len * (1 + 4 * (e.era ?? 0))) : null;
   const parent = chord ? routed.parent : plainParent;
 
-  // settlement order: street distance from the nucleus, pulled earlier by amplitude, with a little noise
-  const score = layout.buildings.map((b, i) => {
-    const dd = Number.isFinite(dist0[nodeOf[i]]) ? dist0[nodeOf[i]] : 4 * E;
-    return { i, s: eraOf(b) * 1e9 + (dd + 15) * (1.3 - 0.6 * b.amp) * (1 + 0.25 * (rng() - 0.5)), distance: dd };
-  }).sort((x, y) => x.s - y.s || x.i - y.i);
-  // compounding at a fixed rate over a long horizon puts almost everything in its last decades (at 3.7 %/yr half of
-  // a 1000-year plan comes after year 981); past `paceYears` the rate eases so the curve has its 100-year shape
-  const r = GROWTH.rate * Math.min(1, GROWTH.paceYears / years), denom = DM.exp(r * years) - 1;
-  const history = new Array(layout.buildings.length);
-  score.forEach((sc, rank) => {
-    const q = score.length > 1 ? rank / (score.length - 1) : 0; // first building at year 0, last at the horizon
-    const built = Math.round(10 * DM.log(1 + q * denom) / r) / 10;
-    const b = layout.buildings[sc.i], side = Math.min(b.w, b.d), F = b.floors;
-    const amp = b.amp, arc = b.shape === 'terrace', ward = wardLimit(b);
-    const hMat = ward && enforce ? ward.heightLimit : hMatWorld, slender = ward && enforce ? ward.slendernessLimit ?? Infinity : slenderWorld;
-    const cap = (floors) => {
-      let f = Math.max(1, Math.round(floors));
-      if (enforce) {
-        if (f > CORE_FLOORS && side < MIN_CORE_SIDE) f = CORE_FLOORS;
-        f = Math.min(f, Math.floor((Math.min(hMat, slender * side) + 1e-9) / floorH));
-      }
-      return Math.max(1, f); // never below one floor; the caps above keep it within structure
-    };
-    const gens = [];
-    let factor = arc ? 1 : Math.min(1, 0.55 + 0.45 * Math.sqrt(built / years));
-    let floors = cap(F * factor), year = built;
-    gens.push({ year, floors, h: floors * floorH });
-    for (;;) {
-      const life = weibull(rng(), LIFETIMES[b.shape] ?? 75);
-      year = Math.round(10 * (year + life)) / 10;
-      if (year > years) break;
-      factor = arc ? 1 : Math.min(1 + 0.4 * amp, factor + 0.25 + 0.1 * rng());
-      floors = Math.max(floors, cap(F * factor));
+  // Growth once through: when each building stands and how high, for one amplitude per building. The random draws
+  // belong to the building, so a second run in another order (land value feeding back) changes the order and nothing
+  // else; a building that needs more draws than it had takes them from a stream of its own.
+  const noise = layout.buildings.map(() => null), draws = layout.buildings.map(() => []);
+  const grow = (ampOf, ends) => {
+    // settlement order: street distance from the nucleus, pulled earlier by amplitude, with a little noise
+    const score = layout.buildings.map((b, i) => {
+      const dd = Number.isFinite(dist0[nodeOf[i]]) ? dist0[nodeOf[i]] : 4 * E;
+      return { i, s: eraOf(b) * 1e9 + (dd + 15) * (1.3 - 0.6 * ampOf(i)) * (1 + 0.25 * ((noise[i] ??= rng()) - 0.5)), distance: dd };
+    }).sort((x, y) => x.s - y.s || x.i - y.i);
+    // compounding at a fixed rate over a long horizon puts almost everything in its last decades (at 3.7 %/yr half of
+    // a 1000-year plan comes after year 981); past `paceYears` the rate eases so the curve has its 100-year shape
+    const r = GROWTH.rate * Math.min(1, GROWTH.paceYears / years), denom = DM.exp(r * years) - 1;
+    const history = new Array(layout.buildings.length);
+    score.forEach((sc, rank) => {
+      const q = score.length > 1 ? rank / (score.length - 1) : 0; // first building at year 0, last at the horizon
+      const built = Math.round(10 * DM.log(1 + q * denom) / r) / 10;
+      const b = layout.buildings[sc.i], side = Math.min(b.w, b.d), F = b.floors;
+      const amp = ampOf(sc.i), arc = b.shape === 'terrace', ward = wardLimit(b);
+      const hMat = ward && enforce ? ward.heightLimit : hMatWorld, slender = ward && enforce ? ward.slendernessLimit ?? Infinity : slenderWorld;
+      const cap = (floors) => {
+        let f = Math.max(1, Math.round(floors));
+        if (enforce) {
+          if (f > CORE_FLOORS && side < MIN_CORE_SIDE) f = CORE_FLOORS;
+          f = Math.min(f, Math.floor((Math.min(hMat, slender * side) + 1e-9) / floorH));
+        }
+        return Math.max(1, f); // never below one floor; the caps above keep it within structure
+      };
+      const own = draws[sc.i], spare = ends ? mulberry32((meta.seed * 7919 + 211 + Math.imul(sc.i + 1, 0x9e3779b1)) >>> 0) : null; let used = 0;
+      const draw = () => (ends ? own[used++] ?? spare() : (own.push(rng()), own[own.length - 1]));
+      const gens = [];
+      let factor = arc ? 1 : Math.min(1, 0.55 + 0.45 * Math.sqrt(built / years));
+      let floors = cap(F * factor), year = built;
       gens.push({ year, floors, h: floors * floorH });
-    }
-    history[sc.i] = { building: sc.i, built, distance: sc.distance, generations: gens };
-  });
+      for (;;) {
+        const life = weibull(draw(), LIFETIMES[b.shape] ?? 75);
+        year = Math.round(10 * (year + life)) / 10;
+        if (year > years) break;
+        factor = arc ? 1 : Math.min(1 + 0.4 * amp, factor + 0.25 + 0.1 * draw());
+        floors = Math.max(floors, cap(F * factor));
+        gens.push({ year, floors, h: floors * floorH });
+      }
+      // feedback changes where growth goes first, not what the city ends as: no building passes its height at the
+      // horizon, and its last form is that height
+      if (ends) { const top = ends[sc.i].generations.at(-1).floors; gens.forEach((g, k) => { g.floors = k === gens.length - 1 ? top : Math.min(g.floors, top); g.h = g.floors * floorH; }); }
+      history[sc.i] = { building: sc.i, built, distance: sc.distance, generations: gens };
+    });
+    return history;
+  };
+  const plain = grow((i) => layout.buildings[i].amp, null);
+  // growth.valueFeedback: the commute model is run once, on the finished plan (by the quicker of its two routers), or the
+  // land value an earlier schedule of this city found is handed in
+  const share = meta.growth?.valueFeedback ?? 0;
+  let history = plain, feedback = null;
+  if (share > 0) {
+    const landValue = Array.from(opts.landValue ?? people(layout, infra, { router: 'turns' }).landValue), pull = blendValue(layout.buildings.map((b) => b.amp), landValue, share);
+    if (landValue.some((v) => v > 0)) { history = grow((i) => pull[i], plain); feedback = { share, landValue, plain }; }
+  }
 
   // street activation: a building activates its node and the street path back to the nucleus
   const nodeYear = new Float64Array(graph.nodes.length).fill(Infinity);
@@ -220,7 +245,7 @@ export function schedule(layout, opts = {}) {
     if (e > 0 && y < (eraStart[e] ?? Infinity)) y = Math.min(routeYear[i], eraStart[e] ?? Infinity);
     return y;
   });
-  return { years, chord, founding: { building: fb, node: founding }, history, roadYear, eraStart };
+  return { years, chord, founding: { building: fb, node: founding }, history, roadYear, eraStart, ...(feedback ? { feedback } : null) };
 }
 
 // The complete city at one year of a schedule: what is built, at the height of its day, the streets that are
@@ -239,15 +264,18 @@ export function frameAt(layout, sched, year) {
   // a later voice's street that an older route opened early was built by the voice of its day: credit it to that
   // voice, and keep whose sand lines it follows
   const builtBy = (y) => { let e = 0; eraStart.forEach((ys, k) => { if (ys != null && ys <= y) e = Math.max(e, k); }); return e; };
-  const roads = [];
+  const roads = [], open = [];
   layout.roads.forEach((rd, i) => {
     if (roadYear[i] > year) return;
+    open.push(i);
     const e = chord ? rd.era ?? 0 : 0;
     if (e > 0 && roadYear[i] < (eraStart[e] ?? Infinity)) roads.push({ ...rd, era: builtBy(roadYear[i]), follows: e });
     else roads.push(rd);
   });
   const trees = layout.trees;
-  const sub = { meta: { ...meta, year, horizon: sched.years }, roads, buildings, trees, stats: { ...layout.stats }, checks: [] };
+  const sub = { meta: { ...meta, year, horizon: sched.years }, roads, buildings, trees, stats: { ...layout.stats }, checks: [], ...(layout.gates ? { gates: layout.gates.filter((g) => roads.some((r) => r.gate === g.index)) } : null),
+    // the land was there before the city: its waters, and the works along the streets that are open
+    ...(layout.rivers ? { rivers: layout.rivers, lakes: layout.lakes } : null), ...(layout.earthworks ? { earthworks: earthworksFor(layout.earthworks, open) } : null) };
   const inf = buildInfrastructure(sub);
   sub.infra = inf;
   const roadLen = roads.reduce((a, rd) => a + dist(rd.a, rd.b), 0), roadArea = roads.reduce((a, rd) => a + dist(rd.a, rd.b) * rd.w, 0);
@@ -264,8 +292,20 @@ export function frameAt(layout, sched, year) {
     sub.wards = r.wards; sub.stats.wards = r.stats;
   }
   sub.checks = checksFor(sub.meta, sub.stats);
+  // these are measured on the finished plan (its waters, works, gates and voices), not on the streets open this year: say so
+  if (roads.length < layout.roads.length) sub.checks = sub.checks.map((c) => (PLAN_CHECKS.includes(c.id) || (c.id === 'street-grade' && meta.terrain.earthworks) ? { ...c, value: `${c.value} (the finished plan)` } : c));
+  if (sched.feedback) sub.checks.push(feedbackCheck(layout, sched, year));
   const stats = { year, ...cs, roadSegments: roads.length };
   return { year, layout: sub, infra: inf, stats };
+}
+
+const PLAN_CHECKS = ['river-crossings', 'bridge-ramps', 'wall-stability', 'earth-balance', 'shell-wall', 'voice-streets'];
+// What land value did to a year of growth: the value its floor area stands on, against the wave alone.
+function feedbackCheck(layout, sched, year) {
+  const { landValue, plain, share } = sched.feedback;
+  const at = (history) => { let f = 0, v = 0; for (const h of history) { let g = null; for (const x of h.generations) if (x.year <= year) g = x; if (g) { const b = layout.buildings[h.building], a = b.w * b.d * g.floors; f += a; v += a * landValue[h.building]; } } return f ? v / f : 0; };
+  const on = at(sched.history), off = at(plain);
+  return { id: 'value-growth', label: 'Growth follows land value', value: `floors stand on land worth ${on.toFixed(3)} of the best lot, ${off.toFixed(3)} by the wave alone`, status: on >= off - 1e-9 ? 'pass' : 'warn', basis: `Densification order is ${Math.round(100 * share)} % land value (accessibility, amplitude, metro) from the finished plan's commute; the plan at the horizon is the same` };
 }
 
 // The city as it stood at `year` of a growth that completes the plan at `horizon` years. Equal to the keyframe
@@ -278,7 +318,7 @@ export function cityAt(layout, opts = {}) {
   // to a tenth, but never past the horizon: simulate's last keyframe is the horizon itself, which need not be a tenth
   const year = Math.min(Math.round(10 * y) / 10, horizon);
   if (!(year > 0 && year <= horizon && y <= horizon + 0.05)) throw new Error(`cityAt: year ${y} is outside the growth: it must be above 0 and at most the horizon, ${horizon}`);
-  const sched = schedule(layout, { years: horizon });
+  const sched = schedule(layout, { years: horizon, landValue: opts.landValue });
   try { return frameAt(layout, sched, year); }
   catch (e) { throw new Error(`cityAt: the city at year ${year} of ${horizon} could not be built: ${e.message}`); }
 }
@@ -299,7 +339,7 @@ export function addYear(sim, layout, year) {
   const y = Math.round(10 * year) / 10;
   let k = sim.keyframes.findIndex((f) => f.year === y);
   if (k < 0) {
-    const f = cityAt(layout, { year, horizon: sim.years });
+    const f = cityAt(layout, { year, horizon: sim.years, landValue: sim.landValue });
     sim.keyframes.push(f); sim.keyframes.sort((a, b) => a.year - b.year); k = sim.keyframes.indexOf(f);
   }
   return k;
@@ -330,10 +370,10 @@ export function simulate(layout, opts = {}) {
   // when each voice of a chord broke ground
   let eraStarts = null;
   if (chord) {
-    eraStarts = layout.meta.chord.map((v, e) => { let first = Infinity; history.forEach((h) => { if (eraOf(layout.buildings[h.building]) === e) first = Math.min(first, h.built); }); return { era: e, hz: v.hz, year: Number.isFinite(first) ? first : null }; });
+    eraStarts = eraVoices(layout.meta).map((v, e) => { let first = Infinity; history.forEach((h) => { if (eraOf(layout.buildings[h.building]) === e) first = Math.min(first, h.built); }); return { era: e, hz: v.hz, year: Number.isFinite(first) ? first : null }; });
     for (const ev of events) for (const es of eraStarts) if (es.year != null && es.era > 0 && es.year <= ev.year && es.year > (events[events.indexOf(ev) - 1]?.year ?? -1)) ev.note += `, voice ${es.era + 1} (${Math.round(es.hz)} Hz) breaks ground`;
   }
-  return { years, founding: sched.founding, history, keyframes, events, eraStarts };
+  return { years, founding: sched.founding, history, keyframes, events, eraStarts, ...(sched.feedback ? { landValue: sched.feedback.landValue } : null) };
 }
 function describeKeyframe(k, built, replaced, s, prev) {
   const bits = [`${built} built`];

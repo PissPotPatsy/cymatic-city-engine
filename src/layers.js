@@ -26,6 +26,7 @@ export const LAYER_RULES = {
     catacomb: 1,       // a gallery's crown 1 m below the deepest utility above it (decision 15)
     deep: 6,           // the deeps run 6 m below the deepest foundation and the metro's floor (decision 17)
     shaft: 0.5,
+    riverbed: 0.9,     // cover kept under a river or lake bed (Ten States Standards 36.1: 3 ft in earth)
     lift: 0.5,         // a lift station's wet well (a pit from the street down below the incoming sewer)
   },
   duct: { power: { width: 0.6, height: 0.3 }, transmission: { width: 0.6, height: 0.3 } }, // direct-buried cable bank
@@ -72,6 +73,7 @@ export function layerRegistry(layout, infra, extra = []) {
     utilidors: infra.utilidors, tunnels: infra.transit.tunnels, stations: infra.transit.stations, liftStations: infra.sewer.liftStations,
   });
   layers.push(foundationLayer(layout));
+  if (infra.beds) layers.push(infra.beds);
   for (const x of extra) layers.push(x);
   return layers;
 }
@@ -101,13 +103,16 @@ export function networkLayers(graph, { pipes, mains, feeders, transmission, util
   return out;
 }
 // A lift station's wet well: a box at its node, along the pipe it pumps into, from the street down to the incoming
-// invert plus the sump. The sewers that start or end at its node enter it.
+// invert plus the sump. The sewers that start or end at its node, and the ones it was slid along (`well.along`), enter
+// it. Where its own sewer runs in a utility tunnel the station is a pump chamber of that tunnel (`well.chamber`, the
+// tunnel's crown): it opens off the tunnels at its node instead of coming down from the street through them. The sewer lies
+// in the tunnel there, so the chamber's floor is measured from the crown where that is deeper than the sewer was sized at.
 export function liftWells(graph, pipes, liftStations) {
   const out = new Map(pipes.map((p) => [p.up, p]));
   return liftStations.map((ls, i) => {
     const p = out.get(ls.node), P = ls.well?.pos ?? graph.nodes[ls.node].pos, Q = p ? graph.nodes[p.down].pos : [P[0] + 1, P[1], P[2]];
     const D = p ? p.diameter : 0, axis = ls.well?.axis ?? [Q[0] - P[0], Q[1] - P[1], Q[2] - P[2]];
-    return { lift: i, node: ls.node, pos: P, axis, length: LAYER_RULES.lift.size, width: LAYER_RULES.lift.size, top: 0, bottom: Math.round((ls.fromDepth + D + LAYER_RULES.lift.sump) * 100) / 100 };
+    return { lift: i, node: ls.node, pos: P, axis, length: LAYER_RULES.lift.size, width: LAYER_RULES.lift.size, top: ls.well?.chamber ?? 0, ...(ls.well?.chamber === undefined ? null : { chamber: true }), ...(ls.well?.along ? { along: ls.well.along } : null), bottom: Math.round((Math.max(ls.fromDepth, ls.well?.chamber ?? 0) + D + LAYER_RULES.lift.sump) * 100) / 100 };
   });
 }
 export const foundationLayer = (layout) => layerOf('foundation', layout.buildings.map((b, i) => ({ building: i, top: 0, bottom: foundationDepth(b) })), 'footprint');
@@ -181,8 +186,12 @@ export function segBox(P, Q, B) {
 // Plan shapes of a registry's elements: street elements as offset segments, footprints as boxes.
 export function planShapes(layout, graph, layers) {
   const G = graph, sphere = layout.meta.plate === 'sphere';
-  const plan = (P) => (sphere ? P : [P[0], 0, P[2]]);
+  // (on a sphere with relief the plan is the sphere itself: every point goes straight up or down to it)
+  const hilly = sphere && (layout.meta.terrain?.mode ?? 'flat') !== 'flat', Rs = layout.meta.world.Rs;
+  const plan = (P) => (hilly ? scale(P, Rs / Math.sqrt(dot(P, P))) : sphere ? P : [P[0], 0, P[2]]);
   const upAt = (P) => (sphere ? unit(P) : [0, 1, 0]);
+  const rights = new Map(); // each street's right, once
+  const rightOf = (ei) => { let r = rights.get(ei); if (!r) { const E = G.edges[ei], ea = plan(G.nodes[E.a].pos); rights.set(ei, r = unit(cross(sub(plan(G.nodes[E.b].pos), ea), upAt(ea)))); } return r; };
   return layers.map((L) => L.elements.map((el) => {
     if (L.kind === 'box') { // { pos, axis, length, width }: a box along `axis`
       const up = upAt(el.pos), f = unit(sub(el.axis, scale(up, dot(el.axis, up))));
@@ -193,17 +202,33 @@ export function planShapes(layout, graph, layers) {
       return { box: { C: plan(b.pos), f, r: unit(cross(f, up)), hf: b.w / 2, hr: b.d / 2 } }; // w along fwd, d along its right
     }
     if (L.kind === 'segment') return { P: plan(el.from), Q: plan(el.to), half: el.width / 2 };
-    const E = G.edges[el.edge], A = plan(G.nodes[el.a].pos), B = plan(G.nodes[el.b].pos);
+    const A = plan(G.nodes[el.a].pos), B = plan(G.nodes[el.b].pos);
     if (!el.offset) return { P: A, Q: B, half: el.width / 2 };
     // the slot is measured to the right of the edge's own a → b, whichever way the element runs
-    const ea = plan(G.nodes[E.a].pos), eb = plan(G.nodes[E.b].pos), right = unit(cross(sub(eb, ea), upAt(ea)));
-    const o = scale(right, el.offset);
+    const o = scale(rightOf(el.edge), el.offset);
     return { P: add3(A, o), Q: add3(B, o), half: el.width / 2 };
   }));
 }
 
 // The depth band of an element at a fraction u of its length (footprints are level).
-const bandAt = (el, u) => (Array.isArray(el.top) ? [el.top[0] + (el.top[1] - el.top[0]) * u, el.bottom[0] + (el.bottom[1] - el.bottom[0]) * u] : [el.top, el.bottom]);
+const bandAt = (el, u, z = null) => {
+  const g = z ? z[0] + (z[1] - z[0]) * u : 0; // the ground over it there: with it the band is measured down from the plate's own level
+  return Array.isArray(el.top) ? [el.top[0] + (el.top[1] - el.top[0]) * u - g, el.bottom[0] + (el.bottom[1] - el.bottom[0]) * u - g] : [el.top - g, el.bottom - g];
+};
+
+// Every depth in the registry is measured below the ground over its own element: a street's between its two nodes, a
+// box's or a building's at its middle, a free segment's between its two ends (`ref` where it says otherwise). On a slope
+// two elements that share plan position can stand on different ground, so they are compared by height: the ground of
+// each element at its two ends, layer by layer, or null where the plate is flat (every ground is the same).
+export function groundsOf(layout, graph, layers) {
+  if ((layout.meta.terrain?.mode ?? 'flat') === 'flat') return null;
+  const Rs = layout.meta.plate === 'sphere' ? layout.meta.world.Rs : 0, elev = (P) => (Rs ? Math.sqrt(dot(P, P)) - Rs : P[1]);
+  const at = graph.nodes.map((n) => n.elev ?? elev(n.pos)), level = (e) => [e, e];
+  return layers.map((L) => L.elements.map((el) => (el.ref ? el.ref
+    : L.kind === 'box' ? level(elev(el.pos)) : L.kind === 'footprint' ? level(elev(layout.buildings[el.building].pos))
+      : L.kind === 'segment' ? [elev(el.from), elev(el.to)] : [at[el.a], at[el.b]])));
+}
+export const groundAt = (z, u) => (z ? z[0] + (z[1] - z[0]) * u : 0);
 // vertical gap between two bands (negative: they overlap by that much)
 export const bandGap = ([t1, b1], [t2, b2]) => Math.max(t2 - b1, t1 - b2);
 
@@ -212,47 +237,58 @@ export const bandGap = ([t1, b1], [t2, b2]) => Math.max(t2 - b1, t1 - b2);
 // ends (bands are linear between); at a junction, at the junction; elsewhere, at the closest approach.
 // A utility that meets a utility tunnel enters it there (the tunnel carries it): that is not visited.
 // grid cells as integers: plates span a few kilometres, so ±1024 cells of 60 m on each axis is ample
-const CELLS = 2048, HALF = 1024;
+const CELLS = 2048, HALF = 1024, OVERLAP_CELL = 60;
 const cellKey = (x, y, z) => ((x + HALF) * CELLS + (y + HALF)) * CELLS + (z + HALF);
 // `focus` (optional): only pairs that involve one of these layers are visited.
-export function overlaps(layout, graph, layers, visit, focus = null) {
+// `apart(li, ei, lj, ej)` (optional): true when the two are far enough apart in depth wherever they meet; such a pair is
+// visited without its places (`null`), which take most of the time to work out.
+export function overlaps(layout, graph, layers, visit, focus = null, apart = null) {
   const shapes = planShapes(layout, graph, layers);
-  const cell = 60, grid = new Map(), K = 4194304;
-  const boundsOf = (s) => {
-    if (s.box) { const r = Math.sqrt(s.box.hf * s.box.hf + s.box.hr * s.box.hr); return [sub(s.box.C, [r, r, r]), add3(s.box.C, [r, r, r])]; }
-    const h = s.half;
-    return [[Math.min(s.P[0], s.Q[0]) - h, Math.min(s.P[1], s.Q[1]) - h, Math.min(s.P[2], s.Q[2]) - h], [Math.max(s.P[0], s.Q[0]) + h, Math.max(s.P[1], s.Q[1]) + h, Math.max(s.P[2], s.Q[2]) + h]];
+  const cell = OVERLAP_CELL, grid = new Map(), sphere = layout.meta.plate === 'sphere';
+  // every element has one number, layer after layer: its layer, its cells and its bounds are read by it
+  const first = [0]; for (const l of shapes) first.push(first[first.length - 1] + l.length);
+  const total = first[first.length - 1], layerAt = new Int32Array(total), cells = new Int32Array(6 * total), bounds = new Float64Array(6 * total);
+  shapes.forEach((l, li) => layerAt.fill(li, first[li], first[li] + l.length));
+  const setBounds = (s, g) => {
+    const o = 6 * g;
+    if (s.box) { const r = Math.sqrt(s.box.hf * s.box.hf + s.box.hr * s.box.hr); for (let k = 0; k < 3; k++) { bounds[o + k] = s.box.C[k] - r; bounds[o + 3 + k] = s.box.C[k] + r; } }
+    else {
+      // (on a sphere, by the chord's sag too: length² / 8r)
+      const h = s.half + (sphere ? dot(sub(s.Q, s.P), sub(s.Q, s.P)) / (8 * Math.sqrt(dot(s.P, s.P))) : 0);
+      for (let k = 0; k < 3; k++) { bounds[o + k] = Math.min(s.P[k], s.Q[k]) - h; bounds[o + 3 + k] = Math.max(s.P[k], s.Q[k]) + h; }
+    }
+    for (let k = 0; k < 6; k++) cells[o + k] = Math.floor(bounds[o + k] / cell);
   };
   // each element's cell range; a pair is visited once, in the first cell both cover (no set of pairs seen). With a
   // focus, the focus layers are indexed first and the rest only in the cells those already cover.
-  const range = new Map(), inFocus = (li) => !focus || focus.has(li);
+  const inFocus = (li) => !focus || focus.has(li);
   const order = [...layers.keys()].sort((a, b) => (inFocus(b) ? 1 : 0) - (inFocus(a) ? 1 : 0) || a - b);
   for (const li of order) shapes[li].forEach((s, ei) => {
-    const [lo, hi] = boundsOf(s), r = [Math.floor(lo[0] / cell), Math.floor(lo[1] / cell), Math.floor(lo[2] / cell), Math.floor(hi[0] / cell), Math.floor(hi[1] / cell), Math.floor(hi[2] / cell), lo, hi];
-    range.set(li * K + ei, r);
-    for (let x = r[0]; x <= r[3]; x++) for (let y = r[1]; y <= r[4]; y++) for (let z = r[2]; z <= r[5]; z++) {
+    const g = first[li] + ei, o = 6 * g; setBounds(s, g);
+    for (let x = cells[o]; x <= cells[o + 3]; x++) for (let y = cells[o + 1]; y <= cells[o + 4]; y++) for (let z = cells[o + 2]; z <= cells[o + 5]; z++) {
       const k = cellKey(x, y, z), list = grid.get(k);
-      if (list) list.push(li * K + ei); else if (inFocus(li)) grid.set(k, [li * K + ei]);
+      if (list) list.push(g); else if (inFocus(li)) grid.set(k, [g]);
     }
   });
   const junction = (n) => graph.nodes[n].deg >= LAYER_RULES.junctionDegree;
   // a utility that meets a utility tunnel enters it; a station is its own line's box
+  const touches = (S, W) => S.a === W.node || S.b === W.node, intoWell = (S, W) => touches(S, W) || !!W.along?.includes(S.edge); // S: a street element, W: a wet well
   const enters = (a, b, A, B) => (a === 'utilidor' && CARRIED.has(b)) || (b === 'utilidor' && CARRIED.has(a)) || (a === 'metro' && b === 'station') || (a === 'station' && b === 'metro')
     || (a === 'deep' && b === 'shaft') || (a === 'shaft' && b === 'deep') // a shaft opens into its deep road
-    || (a === 'sewer' && b === 'lift' && (A.a === B.node || A.b === B.node)) || (a === 'lift' && b === 'sewer' && (B.a === A.node || B.b === A.node)); // a sewer that starts or ends at a lift station enters its well
+    || (a === 'sewer' && b === 'lift' && intoWell(A, B)) || (a === 'lift' && b === 'sewer' && intoWell(B, A)) // a sewer that starts or ends at a lift station enters its well
+    || (a === 'utilidor' && b === 'lift' && !!B.chamber && touches(A, B)) || (a === 'lift' && b === 'utilidor' && !!A.chamber && touches(B, A)); // a pump chamber opens off its own tunnels
+  const focused = layers.map((_, li) => inFocus(li));
   for (const k of [...grid.keys()].sort((a, b) => a - b)) { // order never depends on insertion
     const list = grid.get(k), cz = (k % CELLS) - HALF, cy = (Math.floor(k / CELLS) % CELLS) - HALF, cx = Math.floor(k / (CELLS * CELLS)) - HALF;
     for (let x = 0; x < list.length; x++) for (let y = x + 1; y < list.length; y++) {
-      const i = Math.min(list[x], list[y]), j = Math.max(list[x], list[y]);
-      const li = Math.floor(i / K), lj = Math.floor(j / K);
+      const p = list[x], q = list[y], i = p < q ? p : q, j = p < q ? q : p, li = layerAt[i], lj = layerAt[j];
       if (li === lj) continue; // a network meets itself at its own joints
-      if (!inFocus(li) && !inFocus(lj)) continue;
-      const ra = range.get(i), rb = range.get(j);
-      if (cx !== Math.max(ra[0], rb[0]) || cy !== Math.max(ra[1], rb[1]) || cz !== Math.max(ra[2], rb[2])) continue; // not their first shared cell
-      const [la, ha] = [ra[6], ra[7]], [lb, hb] = [rb[6], rb[7]];
-      if (la[0] > hb[0] || lb[0] > ha[0] || la[1] > hb[1] || lb[1] > ha[1] || la[2] > hb[2] || lb[2] > ha[2]) continue; // bounds apart
+      if (!focused[li] && !focused[lj]) continue;
+      const a = 6 * i, b = 6 * j;
+      if (bounds[a] > bounds[b + 3] || bounds[b] > bounds[a + 3] || bounds[a + 1] > bounds[b + 4] || bounds[b + 1] > bounds[a + 4] || bounds[a + 2] > bounds[b + 5] || bounds[b + 2] > bounds[a + 5]) continue; // bounds apart
+      if (cx !== Math.max(cells[a], cells[b]) || cy !== Math.max(cells[a + 1], cells[b + 1]) || cz !== Math.max(cells[a + 2], cells[b + 2])) continue; // not their first shared cell
       const LA = layers[li], LB = layers[lj];
-      const ei = i - li * K, ej = j - lj * K, A = LA.elements[ei], B = LB.elements[ej], sA = shapes[li][ei], sB = shapes[lj][ej];
+      const ei = i - first[li], ej = j - first[lj], A = LA.elements[ei], B = LB.elements[ej], sA = shapes[li][ei], sB = shapes[lj][ej];
       if (enters(LA.name, LB.name, A, B)) continue;
       if (sA.box && sB.box) {
         if (LA.kind === 'footprint' && LB.kind === 'footprint') continue;
@@ -263,14 +299,17 @@ export function overlaps(layout, graph, layers, visit, focus = null) {
         const streets = LA.kind === 'street' && LB.kind === 'street';
         // streets that meet at a node are compared along their real overlap like any other pair (and at junctions
         // at the node as well, below)
-        const [d, s, t] = segSeg(sA.P, sA.Q, sB.P, sB.Q);
+        const [fA, fB] = sphere ? flatPair(sA, sB) : [sA, sB];
+        const [d, s, t] = segSeg(fA.P, fA.Q, fB.P, fB.Q);
         if (d >= sA.half + sB.half - 1e-9) continue;
+        if (apart?.(li, ei, lj, ej)) { visit(li, ei, lj, ej, null, null); continue; }
         if (streets && A.edge === B.edge) { const same = A.a === B.a; visit(li, ei, lj, ej, [[0, same ? 0 : 1], [1, same ? 1 : 0]], { edge: A.edge }); }
-        else visit(li, ei, lj, ej, [...overlapSpan(sA, sB, s), ...overlapSpan(sB, sA, t).map(([v, u]) => [u, v])], { at: add3(sA.P, scale(sub(sA.Q, sA.P), s)).map((v) => Math.round(v * 100) / 100) });
+        else visit(li, ei, lj, ej, [...overlapSpan(fA, fB, s), ...overlapSpan(fB, fA, t).map(([v, u]) => [u, v])], { at: add3(sA.P, scale(sub(sA.Q, sA.P), s)).map((v) => Math.round(v * 100) / 100) });
       } else {
         const boxFirst = !!sA.box, S = boxFirst ? sB : sA, Bx = boxFirst ? sA : sB;
         const [d, u] = segBox(S.P, S.Q, Bx.box);
         if (d >= S.half - 1e-9) continue;
+        if (apart?.(li, ei, lj, ej)) { visit(li, ei, lj, ej, null, null); continue; }
         // the box is level and the segment's band linear along it: compare at both ends of the stretch under the box
         const reachOf = (x) => segBox(pointOn(S, x), pointOn(S, x), Bx.box)[0];
         const edgeOf = (out, inn) => { for (let k = 0; k < 40; k++) { const m = (out + inn) / 2; if (reachOf(m) < S.half) inn = m; else out = m; } return inn; };
@@ -305,6 +344,12 @@ export function overlaps(layout, graph, layers, visit, focus = null) {
   }
 }
 
+// On a sphere, streets are chords that sag below the ground by different amounts, so two that cross in plan pass each
+// other at a small radial distance: both are laid flat on the plane that touches the sphere between them.
+function flatPair(A, B) {
+  const n = unit(add3(add3(A.P, A.Q), add3(B.P, B.Q))), flat = (X) => sub(X, scale(n, dot(X, n)));
+  return [{ P: flat(A.P), Q: flat(A.Q), half: A.half }, { P: flat(B.P), Q: flat(B.Q), half: B.half }];
+}
 const pointOn = (S, x) => add3(S.P, scale(sub(S.Q, S.P), x));
 // Do two boxes in the plan overlap? Separating axes: each box's two axes.
 function boxesMeet(A, B) {
@@ -343,8 +388,8 @@ function overlapSpan(sA, sB, sStar) {
 // two linear functions, so it can be least where one band passes through the other, between the compared points:
 // between every two compared points (both shared positions, and the shared positions of two elements form a convex
 // set in their own fractions) the place where the two functions are equal is compared too.
-export function leastGap(A, B, at) {
-  const f = ([u, v]) => { const [t1, b1] = bandAt(A, u), [t2, b2] = bandAt(B, v); return [t2 - b1, t1 - b2]; };
+export function leastGap(A, B, at, za = null, zb = null) {
+  const f = ([u, v]) => { const [t1, b1] = bandAt(A, u, za), [t2, b2] = bandAt(B, v, zb); return [t2 - b1, t1 - b2]; };
   const vals = at.map(f);
   let g = Math.min(...vals.map(([x, y]) => Math.max(x, y)));
   for (let i = 0; i < at.length; i++) for (let j = i + 1; j < at.length; j++) {
@@ -357,20 +402,28 @@ export function leastGap(A, B, at) {
   return g;
 }
 
+// How far A would have to go down to pass under B by `need` wherever they meet, and B under A.
+const underBy = (A, B, at, za, zb, need) => at.reduce(([a, b], [u, v]) => { const [t1, b1] = bandAt(A, u, za), [t2, b2] = bandAt(B, v, zb); return [Math.max(a, b2 + need - t1), Math.max(b, b1 + need - t2)]; }, [-Infinity, -Infinity]);
+
 // The rule over every pair of layers. Returns { layers, pairs, conflicts (the worst `keep`), conflictCount, byPair, worst }.
-export function layerClearance(layout, graph, layers, { keep = 50, focus = null } = {}) {
+export function layerClearance(layout, graph, layers, { keep = 50, focus = null, index = false } = {}) {
   const byPair = {}, found = [];
   let pairs = 0;
+  const Z = groundsOf(layout, graph, layers);
+  // an element's highest and lowest points: where even those keep the clearance, so does every place between
+  const span = layers.map((L, li) => { const m = new Float64Array(2 * L.elements.length); L.elements.forEach((el, i) => { const [ta, ba] = bandAt(el, 0, Z?.[li][i]), [tb, bb] = bandAt(el, 1, Z?.[li][i]); m[2 * i] = Math.min(ta, tb); m[2 * i + 1] = Math.max(ba, bb); }); return m; });
+  const apart = (li, ei, lj, ej) => { const a = span[li], b = span[lj], need = Math.max(layers[li].clearance, layers[lj].clearance); return Math.max(b[2 * ej] - a[2 * ei + 1], a[2 * ei] - b[2 * ej + 1]) >= need; };
   overlaps(layout, graph, layers, (li, ei, lj, ej, at, where) => {
+    if (!at) { pairs++; return; }
     const LA = layers[li], LB = layers[lj], need = Math.max(LA.clearance, LB.clearance);
-    const gap = leastGap(LA.elements[ei], LB.elements[ej], at);
+    const A = LA.elements[ei], B = LB.elements[ej], za = Z?.[li][ei], zb = Z?.[lj][ej], gap = leastGap(A, B, at, za, zb);
     pairs++;
     if (gap >= need - 1e-6) return;
     const pk = [LA.name, LB.name].sort().join('/');
     const rec = byPair[pk] ?? (byPair[pk] = { conflicts: 0, worstGap: Infinity, need });
     rec.conflicts++; rec.worstGap = Math.min(rec.worstGap, gap);
-    found.push({ layers: [LA.name, LB.name], elements: [ei, ej], gap: Math.round(gap * 1000) / 1000, need, ...where });
-  }, focus);
+    found.push({ layers: [LA.name, LB.name], ...(index ? { pair: [li, lj], lower: underBy(A, B, at, za, zb, need) } : null), elements: [ei, ej], gap: Math.round(gap * 1000) / 1000, need, ...where });
+  }, focus, apart);
   found.sort((a, b) => (a.gap - a.need) - (b.gap - b.need) || (a.layers.join() < b.layers.join() ? -1 : a.layers.join() > b.layers.join() ? 1 : 0) || a.elements[0] - b.elements[0] || a.elements[1] - b.elements[1]);
   return {
     layers: layers.map((L) => ({ name: L.name, kind: L.kind, clearance: L.clearance, elements: L.elements.length })),
@@ -379,15 +432,16 @@ export function layerClearance(layout, graph, layers, { keep = 50, focus = null 
 }
 
 // For each element of layer `target`, every place it shares plan position with an element of another layer, as
-// [u (fraction from its node a), the depth its crown must reach there: their bottom + the larger clearance].
+// [u (fraction from its node a), the depth its crown must reach there: their bottom + the larger clearance, the depth its
+// bottom must keep above to pass over it instead: their top − that clearance, the other layer, which of its elements].
 // For an element whose depth varies along it (a sewer), which crowns `crownNeeds` would over-ask.
 export function crownPoints(layout, graph, layers, target) {
-  const pts = layers[target].elements.map(() => []);
+  const pts = layers[target].elements.map(() => []), Z = groundsOf(layout, graph, layers);
   overlaps(layout, graph, layers, (li, ei, lj, ej, at) => {
     if (li !== target && lj !== target) return;
     const [ti, oi, oL, flip] = li === target ? [ei, ej, layers[lj], false] : [ej, ei, layers[li], true];
-    const clear = Math.max(layers[target].clearance, oL.clearance), O = oL.elements[oi];
-    for (const pair of at) { const [u, v] = flip ? [pair[1], pair[0]] : pair; pts[ti].push([u, bandAt(O, v)[1] + clear]); }
+    const clear = Math.max(layers[target].clearance, oL.clearance), O = oL.elements[oi], zt = Z?.[target][ti], zo = Z?.[flip ? li : lj][oi];
+    for (const pair of at) { const [u, v] = flip ? [pair[1], pair[0]] : pair; const [t, b] = bandAt(O, v, zo), g = groundAt(zt, u); pts[ti].push([u, b + g + clear, t + g - clear, oL.name, oi]); }
   }, new Set([target]));
   return pts;
 }
@@ -396,14 +450,14 @@ export function crownPoints(layout, graph, layers, target) {
 // to pass under every element of the other layers it shares plan position with: their bottom + the larger
 // clearance. Element ends: [[at a, at b], …]. Crossings away from a junction bind both ends.
 export function crownNeeds(layout, graph, layers, target) {
-  const need = layers[target].elements.map(() => [0, 0]);
+  const need = layers[target].elements.map(() => [0, 0]), Z = groundsOf(layout, graph, layers);
   overlaps(layout, graph, layers, (li, ei, lj, ej, at, where) => {
     if (li !== target && lj !== target) return;
     const [ti, oi, oL, flip] = li === target ? [ei, ej, layers[lj], false] : [ej, ei, layers[li], true];
-    const clear = Math.max(layers[target].clearance, oL.clearance), O = oL.elements[oi];
+    const clear = Math.max(layers[target].clearance, oL.clearance), O = oL.elements[oi], zt = Z?.[target][ti], zo = Z?.[flip ? li : lj][oi];
     for (const pair of at) {
       const [u, v] = flip ? [pair[1], pair[0]] : pair;
-      const req = bandAt(O, v)[1] + clear;
+      const req = bandAt(O, v, zo)[1] + groundAt(zt, u) + clear;
       if (where.node !== undefined && u <= 1e-9) need[ti][0] = Math.max(need[ti][0], req); // a junction binds its own end
       else if (where.node !== undefined) need[ti][1] = Math.max(need[ti][1], req);
       else { need[ti][0] = Math.max(need[ti][0], req); need[ti][1] = Math.max(need[ti][1], req); }
@@ -419,6 +473,6 @@ export function layerCheck(r) {
     id: 'layer-clearance', label: 'Clearance between underground layers',
     value: n ? `${n.toLocaleString('en-US')} conflict${n === 1 ? '' : 's'} in ${r.pairs.toLocaleString('en-US')} shared positions; worst ${w.layers.join(' / ')}: ${w.gap.toFixed(2)} m where ${w.need} m is needed` : `${r.pairs.toLocaleString('en-US')} shared positions across ${r.layers.length} layers, every one clear`,
     status: n ? 'fail' : 'pass',
-    basis: 'Every pair of layers, wherever they share plan position: the vertical gap is at least the larger of their two clearances (sewer 0.45 m, other utilities 0.3, utility tunnels 0.5, metro 2, foundations 4.5, catacombs 1)',
+    basis: 'Every pair of layers, wherever they share plan position: the vertical gap is at least the larger of their two clearances (sewer 0.45 m, other utilities 0.3, utility tunnels 0.5, metro 2, foundations 4.5, catacombs 1' + (r.layers.some((L) => L.name === 'riverbed') ? ', river beds 0.9)' : ')'),
   };
 }

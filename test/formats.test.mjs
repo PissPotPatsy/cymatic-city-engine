@@ -860,6 +860,11 @@ test('glTF magic: groups ley, catacombs and deeps, at the ground and at true dep
   assert.ok(near(pts('catacombs', 'catacomb_galleries')[0], [A[0], A[1] - (g0.crown + g0.floor) / 2, A[2]], 1e-3));
   const dp = I.underworld.deeps;
   assert.ok(pts('deeps', 'deep_roads').every((p) => Math.abs(p[1] + (dp.top + dp.bottom) / 2) < 1e-3), 'deep roads at their depth under a flat plate');
+  // each entrance goes from the street to the deepest floor of the galleries at its node (they differ street by street)
+  const en = pts('catacombs', 'catacomb_entrances'), C = I.underworld.catacombs;
+  const floors = C.entrances.map((e) => C.galleries.filter((g) => g.a === e.node || g.b === e.node).map((g) => g.floor));
+  assert.ok(floors.some((f) => Math.max(...f) > Math.min(...f)), 'some entrance opens on galleries of two depths');
+  floors.forEach((f, k) => assert.ok(Math.abs(en[2 * k][1] - en[2 * k + 1][1] - Math.max(...f)) < 1e-3, `entrance ${k}`));
   const sh = pts('deeps', 'deep_shafts');
   for (let k = 0; k < sh.length; k += 2) { assert.ok(Math.abs(sh[k][1]) < 1e-3 && Math.abs(sh[k + 1][1] + dp.bottom) < 1e-3); }
   if (validator) assert.deepEqual(await validate(toGLB(L, { infra: true })), { errors: 0, warnings: 0, messages: [] });

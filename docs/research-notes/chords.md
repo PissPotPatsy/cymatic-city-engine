@@ -23,12 +23,23 @@ Musical intervals: the "+ fifth / fourth / third / octave" buttons multiply the 
 
 ## Limits
 
-- Two or three voices only; with more, territories shrink to slivers and the plan fragments.
+- One to six voices (three until Phase 9). Each voice above three narrows the others' ground: on the default city six voices pave about a third more than one, and the greens go. A voice that wins no ground is named by the check `voice-streets`, which cities of four voices or more carry (three or fewer keep the bytes they had).
 - Voices within 1 % of each other are refused: they drive the same modes and would lay the same streets twice.
 - On an arcology every voice's boulevards are open canyons, so a chord cuts more of the structure away (a two-voice circular megastructure keeps about half the cells of its first voice alone). The checks still pass; the structure is simply more open.
 - The composite amplitude is the plate's time-averaged motion; the composite sign is a snapshot. Neither is "the pattern you would photograph" for incommensurate tones — that would be the intersection points — and the engine says so in the sand-figure caption.
 - Eras are a settlement order, not a history of demolition: era-2 streets that cross era-1 lots simply take their lots away at generation time, as the lot grid fits around all roads at once.
 - Weights set the territories and the amplitude mix; only their ratios matter, and they are not sound-pressure levels.
 - Fragment removal joins streets within 1 m, the street graph is stricter at crossings, so a few pieces under 100 m can still need a short service connector; larger islands of a voice's streets are likewise joined by connectors.
+
+## A shell with a chord of its own (Phase 9h)
+
+`shellChord` on a megastructure gives the outer shell one chord and leaves the interior to `frequency` or `chord`.
+
+- **The wall** stands at 0.7 of the plate's radius (half-width on the square plate), which puts about half the plate on each side. A street runs along each face of it. The masonry between those streets is 0.7 of a lot thick: too thin for a cell.
+- **The field** on each side is that side's chord alone, scaled to its own peak on its own side; the two pass into one another across the wall. A voice loud at the centre and quiet at the rim would otherwise leave a flat shell. The ground (terrain modes) passes over 0.4 plate radii instead, or the wall would stand on a cliff.
+- **Gates** go where the interior's boulevards already reach the wall, at least 150 m apart, and more are added so that no stretch is longer than 400 m. These two figures are design choices, not sourced; `SHELL` in `src/shell.js` holds them.
+- **One graph.** A street is cut exactly at the wall's street, and a stray piece joins the network of its own side, so shell and interior meet only at gates. `shell-gates` reads this off the graph the pipes and cables follow.
+- **Order.** The interior is the old city; the shell's voices settle after it, in order (`eraVoices` lists them all).
+- A sphere has no rim, so a shell chord is refused there. The composite's jump at the wall is a planning device, not plate physics: one plate cannot be driven by two chords in two places.
 
 Sources: Waller, M. D. *Chladni Figures: A Study in Symmetry* (1961); Rossing & Fletcher, *Principles of Vibration and Sound*, ch. 3 (linear superposition, modal response); Rayleigh, *The Theory of Sound*, §§ 190–200 (plates and membranes).

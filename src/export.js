@@ -5,15 +5,19 @@
 import { ENGINE_VERSION, buildingMesh, PRESETS } from './cymatic-engine.js';
 import { underground } from './infrastructure.js';
 import { foundationDepth } from './layers.js';
+import { ringTriangles, riverRibbon } from './hydrology.js';
+import { wallMesh } from './earthworks.js';
 import { DM } from './detmath.js';
 
 // the viewer's colours, so an exported city looks like the one on the page
 export const EXPORT_COLORS = {
   zone: { core: '#ffb347', mixed: '#d9c27a', residential: '#7fa6b8', green: '#4d8a4a' },
-  era: ['#e3905f', '#63a9be', '#b7d36b'],
+  // one colour per voice: six of the chord (or the interior), six more for a shell chord
+  era: ['#e3905f', '#63a9be', '#b7d36b', '#c98bd1', '#e6cf5a', '#6fd0a8', '#d96c7b', '#7f8fe0', '#a8855c', '#4fb0e6', '#f0a9c0', '#8fae4f'],
   road: { boulevard: '#efe2c2', ring: '#b9ac8d', spoke: '#8c8574', wall: '#d3a658' },
   tree: '#4f7a4a', ground: '#3a3830', water: '#3fa7e0', foundation: '#6f6a60',
   network: { sewer_pipes: '#a8864a', water_mains: '#3fa7e0', power_feeders: '#f2c14e', power_transmission: '#ef6a4a', transit_tunnels: '#9fb6c8', utility_tunnels: '#d7cbb0' },
+  works: { rivers: '#4fb0e6', lakes: '#3fa7e0', walls: '#a89f90', ramps: '#c9b98f' },
   magic: { ley_nexuses: '#b48cff', ley_lines: '#8a5cf6', catacomb_galleries: '#c9b28a', catacomb_entrances: '#e8dcc0', deep_roads: '#5a6b7d', deep_shafts: '#8fa3b8' },
 };
 
@@ -58,11 +62,15 @@ function frameOfUp(up) {
 }
 const isIdentity = (q) => q[0] === 0 && q[1] === 0 && q[2] === 0 && q[3] === 1;
 const hexToLinear = (hex) => [1, 3, 5].map((i) => { const c = parseInt(hex.slice(i, i + 2), 16) / 255; return round(c <= 0.04045 ? c / 12.92 : DM.pow((c + 0.055) / 1.055, 2.4), 4); });
-const describe = (meta) => (meta.chord && meta.chord.length > 1 ? `chord ${meta.chord.map((v) => v.hz).join(' + ')} Hz` : `${meta.frequency} Hz`);
+// a megastructure with a shell chord: the part a street or a building is in, and the gate a street is
+const partOf = (x) => ({ ...(x.part ? { part: x.part } : null), ...(x.gate != null ? { gate: x.gate } : null) });
+const describe = (meta) => `${driveOf(meta)}${meta.shellChord ? `, shell ${meta.shellChord.map((v) => v.hz).join(' + ')} Hz` : ''}`;
+const driveOf = (meta) => (meta.chord && meta.chord.length > 1 ? `chord ${meta.chord.map((v) => v.hz).join(' + ')} Hz` : `${meta.frequency} Hz`);
 // the inputs that identify the city, for the files' own records
 function identityOf(layout, extra = {}) {
   const m = layout.meta, id = { engine: ENGINE_VERSION };
   if (m.chord && m.chord.length > 1) id.chord = m.chord.map((v) => ({ hz: v.hz, weight: v.weight })); else id.frequency = m.frequency;
+  if (m.shellChord) id.shellChord = m.shellChord.map((v) => ({ hz: v.hz, weight: v.weight }));
   Object.assign(id, { plate: m.plate, preset: m.preset, seed: m.seed, Q: m.Q });
   if (m.year !== undefined) { id.year = m.year; if (m.horizon !== undefined) id.horizon = m.horizon; }
   for (const [k, v] of Object.entries(extra)) if (v !== undefined && v !== null) id[k] = v;
@@ -243,7 +251,7 @@ function buildGltf(layout, opts = {}) {
       if (!meshOf.has(key)) meshOf.set(key, W.mesh(`building:${b.shape}:${matName}`, { ...shapeGeometry.get(b.shape), material: mat }));
       const { X, Y, Z } = frameOf(b), t = trs(b.pos, quatOfBasis(X, Y, Z), [b.w, b.h, b.d]), id = b.source ?? i;
       if (instanced) { (byMesh.get(key) ?? byMesh.set(key, []).get(key)).push(t); return; }
-      const extras = { index: id, district: b.district, zone: b.zone, floors: b.floors, era: b.era ?? 0, landmark: !!b.landmark, amp: round(b.amp, 4) };
+      const extras = { index: id, district: b.district, zone: b.zone, floors: b.floors, era: b.era ?? 0, landmark: !!b.landmark, amp: round(b.amp, 4), ...partOf(b) };
       if (b.built !== undefined) { extras.built = b.built; extras.rebuilt = b.rebuilt; }
       g.children.push(W.node({ name: `b${id}`, mesh: meshOf.get(key), ...t, extras }));
     });
@@ -298,6 +306,30 @@ function buildGltf(layout, opts = {}) {
     if (ground) group('ground').mesh = W.mesh('ground', { ...W.geometry(ground), material: W.material('ground', C.ground) });
     const wl = meta.terrain?.waterLevel;
     if (!flat && ground && typeof wl === 'number' && Number.isFinite(wl)) group('water').mesh = W.mesh('water', { ...W.geometry(fan(plateOutline(meta, wl))), material: W.material('water', C.water, { alpha: 0.75 }) });
+  }
+
+  // rivers and lakes (Phase 9), 10 cm over their level as the streets are 5, and the retaining walls
+  if (layout.rivers && (layout.rivers.length || layout.lakes.length)) {
+    const g = group('rivers'), up = () => ({ positions: [], normals: [], indices: [] }), put = (m, P) => { m.positions.push(P[0], P[1], P[2]); m.normals.push(0, 1, 0); };
+    if (layout.rivers.length) {
+      const m = up();
+      for (const r of layout.rivers) {
+        const { left, right } = riverRibbon(r, 0.1), base = m.positions.length / 3;
+        left.forEach((L, i) => { put(m, L); put(m, right[i]); if (i) { const k = base + 2 * i; m.indices.push(k - 2, k, k - 1, k - 1, k, k + 1); } });
+      }
+      g.children.push(W.node({ name: 'rivers', mesh: W.mesh('rivers', { ...W.geometry(m), material: W.material('river', C.works.rivers, { doubleSided: true }) }) }));
+    }
+    if (layout.lakes.length) {
+      const m = up();
+      for (const l of layout.lakes) { const { points, triangles } = ringTriangles(l.outline, l.holes), base = m.positions.length / 3; for (const P of points) put(m, [P[0], P[1] + 0.1, P[2]]); for (const [a, b, c] of triangles) m.indices.push(base + a, base + c, base + b); }
+      g.children.push(W.node({ name: 'lakes', mesh: W.mesh('lakes', { ...W.geometry(m), material: W.material('lake', C.works.lakes) }) }));
+    }
+  }
+  if (layout.earthworks?.walls.length) {
+    const m = { positions: [], normals: [], indices: [] };
+    for (const w of layout.earthworks.walls) { const { verts, faces } = wallMesh(w), f = flatMesh(verts, faces), base = m.positions.length / 3; for (const v of f.positions) m.positions.push(v); for (const v of f.normals) m.normals.push(v); for (const i of f.indices) m.indices.push(base + i); }
+    const g = group('earthworks');
+    g.children.push(W.node({ name: 'retaining_walls', mesh: W.mesh('retaining_walls', { ...W.geometry(m), material: W.material('retaining wall', C.works.walls) }) }));
   }
 
   // the networks as lines at true depth
@@ -440,7 +472,7 @@ export function toGeoJSON(layout, opts = {}) {
   const r3 = (v) => (typeof v === 'number' ? round(v, 3) : v);
   const features = [];
   const feature = (id, kind, geometry, properties) => {
-    const g = geometry, all = g.type === 'Point' ? [g.coordinates] : g.type === 'LineString' ? g.coordinates : g.coordinates[0];
+    const g = geometry, all = g.type === 'Point' ? [g.coordinates] : g.type === 'LineString' ? g.coordinates : g.coordinates.flat();
     all.forEach(grow);
     features.push({ type: 'Feature', id, geometry, properties: { kind, ...properties } });
   };
@@ -455,13 +487,24 @@ export function toGeoJSON(layout, opts = {}) {
     let area2 = 0; for (let k = 0; k < sides; k++) { const p = ring[k], q = ring[(k + 1) % sides]; area2 += p[0] * q[1] - q[0] * p[1]; }
     if (area2 < 0) ring.reverse(); // exterior rings run counter-clockwise
     ring = [...ring, ring[0]];
-    const id = b.source ?? i, props = { index: id, district: b.district, zone: b.zone, floors: b.floors, height: r3(b.h), elevation: elevationOf(b.pos), shape: b.shape, era: b.era ?? 0, landmark: !!b.landmark };
+    const id = b.source ?? i, props = { index: id, district: b.district, zone: b.zone, floors: b.floors, height: r3(b.h), elevation: elevationOf(b.pos), shape: b.shape, era: b.era ?? 0, landmark: !!b.landmark, ...partOf(b) };
     if (b.ward != null) props.ward = b.ward;
     if (b.built !== undefined) { props.built = b.built; props.rebuilt = b.rebuilt; }
     feature(`b${id}`, 'building', { type: 'Polygon', coordinates: [ring] }, props);
   });
-  layout.roads.forEach((r, i) => line(`r${i}`, 'road', pos(r.a), pos(r.b), { roadKind: r.kind, width: r3(r.w), era: r.era ?? 0, bridge: !!r.bridge }));
+  layout.roads.forEach((r, i) => line(`r${i}`, 'road', pos(r.a), pos(r.b), { roadKind: r.kind, width: r3(r.w), era: r.era ?? 0, bridge: !!r.bridge, ...partOf(r) }));
   layout.trees.forEach((t, i) => feature(`t${i}`, 'tree', { type: 'Point', coordinates: pos(t.pos) }, {}));
+  // rivers and lakes (Phase 9), and the retaining walls
+  const wayOut = (t) => (t.index === undefined ? t.kind : `${t.kind} ${t.index}`);
+  (layout.rivers ?? []).forEach((r, i) => {
+    const coordinates = []; for (const P of r.points) { const c = pos(P), l = coordinates[coordinates.length - 1]; if (!l || l[0] !== c[0] || l[1] !== c[1]) coordinates.push(c); }
+    if (coordinates.length > 1) feature(`river${i}`, 'river', { type: 'LineString', coordinates }, { width: r3(r.widths[r.widths.length - 1]), depth: r3(r.depths[r.depths.length - 1]), length: r3(r.length), fall: r3(r.fall), drains: round(r.drains, 5), from: wayOut(r.from), to: wayOut(r.to) });
+  });
+  (layout.lakes ?? []).forEach((l, i) => {
+    const ringOf = (pts, ccw) => { const out = []; for (const P of pts) { const c = pos(P), q = out[out.length - 1]; if (!q || q[0] !== c[0] || q[1] !== c[1]) out.push(c); } let a = 0; out.forEach((p, k) => { const q = out[(k + 1) % out.length]; a += p[0] * q[1] - q[0] * p[1]; }); if ((a > 0) !== ccw) out.reverse(); return [...out, out[0]]; };
+    feature(`lake${i}`, 'lake', { type: 'Polygon', coordinates: [ringOf(l.outline, true), ...l.holes.map((h) => ringOf(h, false)).filter((h) => h.length >= 4)] }, { level: r3(l.level), depth: r3(l.depth), areaM2: r3(l.areaM2), out: l.out === null ? null : `river ${l.out}` });
+  });
+  (layout.earthworks?.walls ?? []).forEach((w, i) => line(`wall${i}`, 'retainingWall', pos(w.a), pos(w.b), { height: r3(w.height), holds: w.kind, base: r3(w.base), overturning: r3(w.overturning), sliding: r3(w.sliding), road: w.road }));
 
   if (opts.infra) {
     const I = layout.infra, nodes = I.graph.nodes, at = (i) => pos(nodes[i].pos);
@@ -520,7 +563,7 @@ export function toCityJSON(layout, opts = {}) {
   layout.roads.forEach((r) => {
     const s = roadStrip(layout, r); if (!s) return;
     const key = `${r.kind}|${r.era ?? 0}`;
-    const g = roadGroups.get(key) ?? roadGroups.set(key, { kind: r.kind, era: r.era ?? 0, strips: [], length: 0 }).get(key);
+    const g = roadGroups.get(key) ?? roadGroups.set(key, { kind: r.kind, era: r.era ?? 0, part: r.part, strips: [], length: 0 }).get(key);
     g.strips.push(s.corners.map(note)); g.length += len3(sub3(r.b, r.a));
   });
   if (!objects.length && !roadGroups.size) { lo.fill(0); hi.fill(0); }
@@ -541,7 +584,7 @@ export function toCityJSON(layout, opts = {}) {
       const ring = ringOf(f.map((v) => ids[v])); if (!ring) return;
       surfaces.push([ring]); values.push(k < sides ? 1 : k === sides ? 0 : 2); // walls, then the floor, then the roof
     });
-    const attributes = { measuredHeight: round(b.h, 3), storeysAboveGround: b.floors, zone: b.zone, district: b.district, shape: b.shape, era: b.era ?? 0, landmark: !!b.landmark };
+    const attributes = { measuredHeight: round(b.h, 3), storeysAboveGround: b.floors, zone: b.zone, district: b.district, shape: b.shape, era: b.era ?? 0, landmark: !!b.landmark, ...partOf(b) };
     if (b.built !== undefined) attributes.built = b.built;
     CityObjects[`b${o.id}`] = { type: 'Building', attributes, geometry: [{ type: 'Solid', lod: tapered[b.shape] ? '2' : '1', boundaries: [surfaces],
       semantics: { surfaces: [{ type: 'GroundSurface' }, { type: 'WallSurface' }, { type: 'RoofSurface' }], values: [values] } }] };
@@ -550,7 +593,7 @@ export function toCityJSON(layout, opts = {}) {
     const g = roadGroups.get(key), surfaces = [];
     for (const s of g.strips) { const ring = ringOf(s.map(vertex)); if (ring) surfaces.push([ring]); }
     if (!surfaces.length) continue;
-    CityObjects[`road-${g.kind}-era${g.era}`] = { type: 'Road', attributes: { roadKind: g.kind, era: g.era, lengthM: round(g.length, 1) },
+    CityObjects[`road-${g.kind}-era${g.era}`] = { type: 'Road', attributes: { roadKind: g.kind, era: g.era, lengthM: round(g.length, 1), ...partOf(g) },
       geometry: [{ type: 'MultiSurface', lod: '1', boundaries: surfaces, semantics: { surfaces: [{ type: 'TrafficArea' }], values: surfaces.map(() => 0) } }] };
   }
   const year = meta.year !== undefined ? ` · year ${meta.year}${meta.horizon !== undefined ? ` of ${meta.horizon}` : ''}` : '';

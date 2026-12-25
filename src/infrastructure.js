@@ -2,10 +2,12 @@
 // building, gravity sewers with lift stations, looped water mains fed from elevated tanks, a power
 // plant with substations and feeders, metro tunnels under the foundations, and utility tunnels for
 // arcologies. Pure data in, pure data out; the viewer draws it and the tests check it.
-import { mulberry32, octaveBelow } from './cymatic-engine.js';
+import { mulberry32, octaveBelow, groundOf } from './cymatic-engine.js';
 import { DM } from './detmath.js';
 import { buildLey, LEY } from './ley.js';
+import { nodeParts, gateCheck } from './shell.js';
 import { LAYER_RULES, foundationDepth, segBox, streetElement, networkLayers, crownNeeds, crownPoints, foundationLayer, layerClearance, layerCheck, streetSlot, waterSewerPairs, separationCheck } from './layers.js';
+import { RIVERS, bedLayer, diveUnder, tunnelNeeds } from './hydrology.js';
 import { buildCatacombs, catacombLayer, egressCheck, buildDeeps, deepLayers, deepAccessCheck } from './underworld.js';
 
 const G0 = 9.80665;
@@ -95,13 +97,15 @@ class Heap {
 }
 class PointHash {
   constructor(cell) { this.cell = cell; this.map = new Map(); }
-  key(P) { const c = this.cell; return `${Math.floor(P[0] / c)},${Math.floor(P[1] / c)},${Math.floor(P[2] / c)}`; }
+  // a cell as one integer (17 bits an axis)
+  at(x, y, z) { return ((x + 65536) * 131072 + (y + 65536)) * 131072 + (z + 65536); }
+  key(P) { const c = this.cell; return this.at(Math.floor(P[0] / c), Math.floor(P[1] / c), Math.floor(P[2] / c)); }
   add(P, val) { const k = this.key(P); (this.map.get(k) ?? this.map.set(k, []).get(k)).push([P, val]); }
   // all values within r (r ≤ cell · rings)
   near(P, r, rings = 1) {
     const c = this.cell, x0 = Math.floor(P[0] / c), y0 = Math.floor(P[1] / c), z0 = Math.floor(P[2] / c), out = [];
     for (let x = x0 - rings; x <= x0 + rings; x++) for (let y = y0 - rings; y <= y0 + rings; y++) for (let z = z0 - rings; z <= z0 + rings; z++) {
-      const arr = this.map.get(`${x},${y},${z}`); if (!arr) continue;
+      const arr = this.map.get(this.at(x, y, z)); if (!arr) continue;
       for (const [Q, v] of arr) { const d = dist(P, Q); if (d <= r) out.push([v, d]); }
     }
     return out;
@@ -125,7 +129,7 @@ export function dijkstra(graph, sources, weight = (e) => e.len) {
     if (dd > d[u]) continue;
     order.push(u); // settled in order of distance: parents always precede their children
     for (const ei of graph.adj[u]) {
-      const e = graph.edges[ei], v = e.a === u ? e.b : e.a, w = weight(e, u, v);
+      const e = graph.edges[ei], v = e.a === u ? e.b : e.a, w = weight(e, u, v, ei);
       if (dd + w < d[v] - 1e-12) { d[v] = dd + w; parent[v] = u; pedge[v] = ei; src[v] = src[u]; heap.push(d[v], v); }
     }
   }
@@ -167,13 +171,13 @@ export function buildStreetGraph(layout) {
     if (id === undefined) { id = nodes.length; index.set(k, id); nodes.push({ pos: P, deg: 0, elev: elevOf(P) }); }
     return id;
   };
-  const raw = roads.map((r) => ({ a: nodeOf(r.a), b: nodeOf(r.b), kind: r.kind, w: r.w, bridge: !!r.bridge, era: r.era })).filter((e) => e.a !== e.b);
+  const raw = roads.map((r) => ({ a: nodeOf(r.a), b: nodeOf(r.b), kind: r.kind, w: r.w, bridge: !!r.bridge, era: r.era, ...(r.part ? { more: { part: r.part, ...(r.gate != null ? { gate: r.gate } : null) } } : null) })).filter((e) => e.a !== e.b);
   // split any segment that another node sits on (spoke starts at segment midpoints)
   const hash = new PointHash(40);
   nodes.forEach((n, i) => hash.add(plan(n.pos), i));
   const edges = [];
   const seen = new Set();
-  const pushEdge = (a, b, kind, w, bridge = false, era = undefined) => {
+  const pushEdge = (a, b, kind, w, bridge = false, era = undefined, more = null) => { // `more`: a shell's part and gate
     if (a === b) return;
     const k = a < b ? `${a}-${b}` : `${b}-${a}`;
     if (seen.has(k)) return;
@@ -181,6 +185,7 @@ export function buildStreetGraph(layout) {
     const e = { a, b, kind, w, len: dist(nodes[a].pos, nodes[b].pos) };
     if (bridge) e.bridge = true;
     if (era != null) e.era = era; // a chord's street keeps the voice that laid it
+    if (more) { e.part = more.part; if (more.gate != null) e.gate = more.gate; }
     edges.push(e);
   };
   for (const e of raw) {
@@ -195,8 +200,8 @@ export function buildStreetGraph(layout) {
     }
     splits.sort((x, y) => x[0] - y[0]);
     let prev = e.a;
-    for (const [, ni] of splits) { pushEdge(prev, ni, e.kind, e.w, e.bridge, e.era); prev = ni; }
-    pushEdge(prev, e.b, e.kind, e.w, e.bridge, e.era);
+    for (const [, ni] of splits) { pushEdge(prev, ni, e.kind, e.w, e.bridge, e.era, e.more); prev = ni; }
+    pushEdge(prev, e.b, e.kind, e.w, e.bridge, e.era, e.more);
   }
   // junctions where streets cross without sharing a node (spokes across rings, spokes across spokes)
   {
@@ -247,8 +252,8 @@ export function buildStreetGraph(layout) {
       old.forEach((e, i) => {
         const sp = splits[i].sort((x, y) => x[0] - y[0]);
         let prev = e.a;
-        for (const [, id] of sp) { pushEdge(prev, id, e.kind, e.w, e.bridge, e.era); prev = id; }
-        pushEdge(prev, e.b, e.kind, e.w, e.bridge, e.era);
+        for (const [, id] of sp) { pushEdge(prev, id, e.kind, e.w, e.bridge, e.era, e.part ? e : null); prev = id; }
+        pushEdge(prev, e.b, e.kind, e.w, e.bridge, e.era, e.part ? e : null);
       });
     }
   }
@@ -263,30 +268,60 @@ export function buildStreetGraph(layout) {
     nc++;
   }
   const sizes = new Array(nc).fill(0); for (const c of comp) sizes[c]++;
-  const main = sizes.indexOf(Math.max(...sizes));
+  // with a shell the main component is the one the gates stand in: it has a street in both parts for strays to join
+  const gateEdge = layout.meta.shell ? edges.find((e) => e.gate != null) : null;
+  const main = gateEdge ? comp[gateEdge.a] : sizes.indexOf(Math.max(...sizes));
   const spacing = Math.sqrt(layout.meta.world.area / Math.max(1, nodes.length));
   const mainHash = new PointHash(Math.max(100, 4 * spacing));
   const mainNodes = [];
   nodes.forEach((n, i) => { if (comp[i] === main) { mainHash.add(n.pos, i); mainNodes.push(i); } });
+  // with a shell a stray street joins the network of its own part: only a gate goes through the wall
+  const sides = layout.meta.shell ? nodeParts(nodes, layout.meta) : null, sideHash = {}, sideNodes = { shell: [], interior: [] };
+  if (sides) for (const i of mainNodes) { (sideHash[sides[i]] ??= new PointHash(Math.max(100, 4 * spacing))).add(nodes[i].pos, i); sideNodes[sides[i]].push(i); }
   let connectors = 0;
+  // Utilities run under these links, so a link keeps off the buildings: a piece whose shortest link to the main one
+  // would pass under a footprint waits, then takes the shortest link that passes under none, to the main piece or to
+  // any piece joined to it by then. Only one that no clear link reaches keeps its shortest.
+  // A megastructure's links are corridors through the building itself, hundreds of metres long: those stay as they are.
+  const corridors = layout.meta.arcology ?? layout.meta.preset === 'megastructure';
+  const LINK_W = 4, underBuilding = corridors ? () => false : footprintTest(layout, LINK_W / 2);
   const members = Array.from({ length: nc }, () => []);
   nodes.forEach((_, i) => members[comp[i]].push(i));
+  const link = ([i, j]) => { pushEdge(i, j, corridors ? 'corridor' : 'service', LINK_W); connectors++; };
+  const joined = new PointHash(mainHash.cell), joinPiece = (c) => { for (const i of members[c]) joined.add(nodes[i].pos, i); };
+  let waiting = [];
   for (let c = 0; c < nc; c++) {
     if (c === main) continue;
     let bestPair = null;
+    const side = sides && sideNodes[sides[members[c][0]]].length ? sides[members[c][0]] : null, toHash = side ? sideHash[side] : mainHash, toNodes = side ? sideNodes[side] : mainNodes;
     for (const i of members[c]) {
-      const got = mainHash.nearest(nodes[i].pos, 3);
+      const got = toHash.nearest(nodes[i].pos, 3);
       if (got && (!bestPair || got[1] < bestPair[2])) bestPair = [i, got[0], got[1]];
     }
     if (!bestPair) {
       // far from everything: brute force from the component's centroid
       const cen = members[c].reduce((a, i) => add(a, nodes[i].pos), [0, 0, 0]).map((x) => x / members[c].length);
-      const j = mainNodes.reduce((m, i) => (dist(nodes[i].pos, cen) < dist(nodes[m].pos, cen) ? i : m), mainNodes[0]);
+      const j = toNodes.reduce((m, i) => (dist(nodes[i].pos, cen) < dist(nodes[m].pos, cen) ? i : m), toNodes[0]);
       const i = members[c].reduce((m, k) => (dist(nodes[k].pos, nodes[j].pos) < dist(nodes[m].pos, nodes[j].pos) ? k : m), members[c][0]);
       bestPair = [i, j, dist(nodes[i].pos, nodes[j].pos)];
     }
-    pushEdge(bestPair[0], bestPair[1], (layout.meta.arcology ?? layout.meta.preset === 'megastructure') ? 'corridor' : 'service', 4); connectors++;
+    if (underBuilding(nodes[bestPair[0]].pos, nodes[bestPair[1]].pos)) { waiting.push({ c, shortest: bestPair }); continue; }
+    link(bestPair); joinPiece(c);
   }
+  if (waiting.length) joinPiece(main);
+  for (let moved = true; waiting.length && moved;) {
+    moved = false;
+    const still = [];
+    for (const w of waiting) {
+      const reach = Math.min(LINK_REACH, Math.max(4 * w.shortest[2], 2 * spacing)), cands = [];
+      for (const i of members[w.c]) for (const [j, d] of joined.near(nodes[i].pos, reach, Math.ceil(reach / joined.cell))) cands.push([i, j, d]);
+      cands.sort((x, y) => x[2] - y[2] || x[0] - y[0] || x[1] - y[1]);
+      const clear = cands.find(([i, j]) => !underBuilding(nodes[i].pos, nodes[j].pos));
+      if (clear) { link(clear); joinPiece(w.c); moved = true; } else still.push(w);
+    }
+    waiting = still;
+  }
+  for (const w of waiting) link(w.shortest);
   const adj2 = nodes.map(() => []);
   edges.forEach((e, i) => { adj2[e.a].push(i); adj2[e.b].push(i); nodes[e.a].deg++; nodes[e.b].deg++; });
   return { nodes, edges, adj: adj2, connectors };
@@ -322,6 +357,22 @@ function wardNodes(graph, layout, laterals, areaOf) {
   });
 }
 
+// The ground at a plan position as the nearest street has it (its surface, level across).
+function streetGround(layout, graph) {
+  const sphere = layout.meta.plate === 'sphere', flat = (P) => (sphere ? P : [P[0], 0, P[2]]), size = 80, hash = new PointHash(size);
+  graph.nodes.forEach((n, i) => { if (graph.adj[i].length) hash.add(flat(n.pos), i); });
+  return (P) => {
+    const n = hash.nearest(flat(P), 60)?.[0]; if (n === undefined) return P;
+    let best = Infinity, elev = graph.nodes[n].elev ?? 0;
+    for (const k of graph.adj[n]) {
+      const e = graph.edges[k], A = flat(graph.nodes[e.a].pos), ab = sub(flat(graph.nodes[e.b].pos), A), ap = sub(flat(P), A);
+      const t = clamp((ab[0] * ap[0] + ab[1] * ap[1] + ab[2] * ap[2]) / (ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2] || 1), 0, 1), d = len3(sub(ap, scale3(ab, t)));
+      if (d < best) { best = d; elev = (graph.nodes[e.a].elev ?? 0) * (1 - t) + (graph.nodes[e.b].elev ?? 0) * t; }
+    }
+    return sphere ? scale3(norm3(P), layout.meta.world.Rs + elev) : [P[0], elev, P[2]];
+  };
+}
+
 // ---------------------------------------------------------------- main entry
 export function buildInfrastructure(layout) {
   const t0 = Date.now();
@@ -334,12 +385,24 @@ export function buildInfrastructure(layout) {
   const N = graph.nodes.length;
   // an arcology's boulevards and corridors carry their utilities in utility tunnels
   const carriedEdge = (e) => arcology && (e.kind === 'boulevard' || e.kind === 'corridor');
+  // rivers and lakes (terrain.rivers): their beds are a layer every network passes under, and `bedUnder` is how far
+  // below each street the lowest bed under it lies; where that is too deep to dig, the networks go round
+  const bedUnder = layout.rivers ? new Float64Array(graph.edges.length) : null;
+  const beds = bedUnder ? [bedLayer(layout, graph, bedUnder)] : [];
+  // (the links that join stray pieces are laid after the plan's bridges: one over water is a bridge too)
+  if (bedUnder) graph.edges.forEach((e, i) => { if (bedUnder[i] > 0) { e.bedUnder = bedUnder[i]; if (e.kind === 'service' || e.kind === 'corridor') e.bridge = true; } });
+  const tooDeep = (e) => e.bedUnder > RIVERS.deepest;
+  // the ground at a plan position off the streets (a riverbank, the plate over a deep road): the terrain itself, or, over
+  // a heightmap, whose data a layout does not keep, the nearest street's
+  let liftTo = null;
+  const ground = () => (liftTo ??= groundOf(layout) ?? streetGround(layout, graph));
   const rng = mulberry32((meta.seed ^ 0x5bd1e995) >>> 0);
 
   // ---- service connections and loads
   // cell size follows node density so the nearest-node search stays a few cells wide
   const nodeHash = new PointHash(Math.max(40, 2.5 * Math.sqrt(meta.world.area / Math.max(1, N))));
-  graph.nodes.forEach((n, i) => nodeHash.add(n.pos, i));
+  // (a street corner out over deep water serves nobody and holds nothing)
+  graph.nodes.forEach((n, i) => { if (!beds.length || !graph.adj[i].length || graph.adj[i].some((k) => !tooDeep(graph.edges[k]))) nodeHash.add(n.pos, i); });
   const laterals = [], areaOf = meta.magic?.wards?.length ? [] : null;
   const resAt = new Float64Array(N), jobsAt = new Float64Array(N), bAt = new Int32Array(N);
   const shapeVolume = { block: 1, house: 1, tower: 1, terrace: 1, pod: 0.785, dome: 0.5, spire: 0.33 };
@@ -366,7 +429,19 @@ export function buildInfrastructure(layout) {
   const loadNodes = []; for (let i = 0; i < N; i++) if (bAt[i]) loadNodes.push(i);
   const centre = sphere ? [0, meta.world.Rs, 0] : [0, 0, 0];
   const perimeter = []; for (const e of graph.edges) if (e.kind === 'wall') { perimeter.push(e.a); }
-  const siteCandidates = perimeter.length ? [...new Set(perimeter)] : graph.nodes.map((_, i) => i).filter((i) => !bAt[i] || sphere);
+  let siteCandidates = perimeter.length ? [...new Set(perimeter)] : graph.nodes.map((_, i) => i).filter((i) => !bAt[i] || sphere);
+  // the shores: the pieces of the street graph that hold together along the streets `use` lets through. Which one each
+  // node stands on, and the largest
+  const shoresOf = (use) => {
+    const part = new Int32Array(N).fill(-1), sizes = [];
+    for (let s = 0; s < N; s++) { if (part[s] >= 0) continue; const st = [s]; part[s] = sizes.length; let n = 0; while (st.length) { const u = st.pop(); n++; for (const k of graph.adj[u]) { const e = graph.edges[k], v = e.a === u ? e.b : e.a; if (use(k) && part[v] < 0) { part[v] = sizes.length; st.push(v); } } } sizes.push(n); }
+    return { part, main: sizes.indexOf(sizes.reduce((a, b) => Math.max(a, b), 0)) };
+  };
+  const everySite = siteCandidates;
+  if (beds.length) { // plants stand where every street out does not cross deep water
+    const { part, main } = shoresOf((k) => !tooDeep(graph.edges[k])), dry = siteCandidates.filter((i) => part[i] === main);
+    if (dry.length) siteCandidates = dry;
+  }
   const nearestNode = (P) => nodeHash.nearest(P, 40)[0];
   const cornerStart = siteCandidates.reduce((m, i) => (graph.nodes[i].pos[0] + graph.nodes[i].pos[2] - graph.nodes[i].pos[1] < graph.nodes[m].pos[0] + graph.nodes[m].pos[2] - graph.nodes[m].pos[1] ? i : m), siteCandidates[0]);
 
@@ -374,11 +449,16 @@ export function buildInfrastructure(layout) {
   // pressure limits are pressures: the heads that give them scale as 1/g, like the tank height
   const minHeadAt = (i) => WATER.minHeadM / headG(i), maxHeadAt = (i) => WATER.maxHeadM / headG(i);
   // bridges carry no trench: utilities avoid them where a ground route exists
-  const trenchWeight = (e) => (e.bridge ? 4 * e.len : e.len);
+  const trenchWeight = (e) => (tooDeep(e) ? 1e5 : e.bedUnder ? 20 : e.bridge ? 4 : 1) * e.len;
+  const cableWeight = beds.length ? trenchWeight : (e) => e.len; // cables run in the bridge decks unless there are beds to pass under
 
   // ---- sewer: multi-source shortest-path forest toward treatment plants, then size and deepen leaves-first
   // on terrain the pipes follow true inverts: ground elevation minus depth, falling at least the self-cleansing slope
-  const sewerRoute = (() => {
+  // `round`: streets that no sewer takes: over water too deep to dig under, and where a run came out too deep
+  const round = new Set();
+  graph.edges.forEach((e, i) => { if (tooDeep(e)) round.add(i); });
+  const routeSewers = () => {
+    const shore = round.size ? shoresOf((i) => !round.has(i)) : null;
     const k = Math.max(1, Math.ceil(population / SEWER.plantPopulation));
     let sites = siteCandidates, start = cornerStart;
     if (terrainOn) {
@@ -388,14 +468,27 @@ export function buildInfrastructure(layout) {
       start = byElev[0];
     }
     const plantNodes = farthestPoints(graph, sites, k, start);
+    // a sewer goes round deep water, never under it. A shore that streets reach only over such water has no way round:
+    // it treats its own sewage, at the lowest free corner it has
+    if (shore) {
+      const served = new Set(plantNodes.map((n) => shore.part[n])), lowest = new Map(), better = (i, j) => j === undefined || elev[i] < elev[j];
+      for (const i of loadNodes) if (!served.has(shore.part[i])) lowest.set(shore.part[i], undefined);
+      for (const list of [everySite, loadNodes]) { // (a built corner only where no other is free)
+        const found = new Map();
+        for (const i of list) { const p = shore.part[i]; if (lowest.has(p) && lowest.get(p) === undefined && better(i, found.get(p))) found.set(p, i); }
+        for (const [p, i] of found) lowest.set(p, i);
+      }
+      for (const [, i] of [...lowest].sort((a, b) => a[0] - b[0])) plantNodes.push(i);
+    }
     // routing prefers runs that fall toward the plant: climbing costs lift stations, so uphill length is weighted
     const sewerWeight = terrainOn
       ? (e, from, to) => trenchWeight(e) * (1 + 25 * Math.max(0, (elev[from] - elev[to]) / e.len))
       : trenchWeight;
-    const { d, parent, pedge, src } = dijkstra(graph, plantNodes, sewerWeight);
+    const { d, parent, pedge, src } = dijkstra(graph, plantNodes, (e, from, to, i) => (round.has(i) ? Infinity : sewerWeight(e, from, to)));
     const order = leavesFirst(d);
     return { plantNodes, d, parent, pedge, src, order };
-  })();
+  };
+  let sewerRoute = routeSewers();
   const sewerPlantPos = sewerRoute.plantNodes.map((n) => graph.nodes[n].pos);
 
   // ---- water: elevated tanks per pressure zone, treatment plant at the perimeter, looped mains
@@ -520,19 +613,21 @@ export function buildInfrastructure(layout) {
       if (parent[u] < 0) { zoneDemand[src[u]] = demand[u]; zonePop[src[u]] += resAt[u]; continue; }
       zonePop[src[u]] += resAt[u];
       const peak = demand[u] * WATER.peakHour, e = graph.edges[pedge[u]];
+      if (e.bedUnder && !(demand[u] > 0)) continue; // nobody is served beyond this crossing
       const need = Math.sqrt((4 * peak) / (Math.PI * WATER.designVelocity));
       const D = Math.max(WATER.minMain, pickDiameter(WATER.diameters, need));
       mains.set(pedge[u], { edge: pedge[u], a: u, b: parent[u], tree: [u, parent[u]], length: e.len, diameter: D, flow: peak, distFlow: peak, velocity: peak / (Math.PI * D * D / 4), depth: WATER.cover, kind: 'distribution', zone: src[u] });
       demand[parent[u]] += demand[u];
     }
     // loop mains: every remaining street gets a 150 mm main so no zone dead-ends
-    graph.edges.forEach((e, i) => { if (!mains.has(i) && e.kind !== 'service') mains.set(i, { edge: i, a: e.a, b: e.b, length: e.len, diameter: WATER.minMain, flow: 0, velocity: 0, depth: WATER.cover, kind: 'loop', zone: -1 }); });
+    // (a loop is a spare way round, not worth a crossing under a river: only the mains that feed someone make one)
+    graph.edges.forEach((e, i) => { if (!mains.has(i) && e.kind !== 'service' && !e.bedUnder) mains.set(i, { edge: i, a: e.a, b: e.b, length: e.len, diameter: WATER.minMain, flow: 0, velocity: 0, depth: WATER.cover, kind: 'loop', zone: -1 }); });
     // treatment plant: perimeter site farthest from the sewer plants, trunk mains to every tower
     const plantNode = siteCandidates.reduce((m, i) => {
       const dm = Math.min(...sewerPlantPos.map((P) => dist(graph.nodes[i].pos, P))), db = Math.min(...sewerPlantPos.map((P) => dist(graph.nodes[m].pos, P)));
       return dm > db ? i : m;
     }, siteCandidates[0]);
-    const trunk = dijkstra(graph, [plantNode]);
+    const trunk = dijkstra(graph, [plantNode], cableWeight);
     const trunkFlow = new Map();
     towerNodes.forEach((t, zi) => {
       for (let u = t; trunk.parent[u] >= 0; u = trunk.parent[u]) trunkFlow.set(trunk.pedge[u], (trunkFlow.get(trunk.pedge[u]) ?? 0) + zoneDemand[zi] * WATER.maxDay);
@@ -572,7 +667,7 @@ export function buildInfrastructure(layout) {
     let subs = farthestPoints(graph, loadNodes.length ? loadNodes : [start], Math.max(1, Math.ceil(peakMVA / (rating * POWER.loadingLimit))), start);
     let forest, zoneLoad;
     for (let iter = 0; iter < 64; iter++) {
-      forest = dijkstra(graph, subs);
+      forest = dijkstra(graph, subs, cableWeight);
       zoneLoad = new Float64Array(subs.length);
       for (let i = 0; i < N; i++) if (forest.src[i] >= 0) zoneLoad[forest.src[i]] += loadAt[i];
       // split every overloaded zone at its farthest loaded node (a zone of one node gets transformer banks instead)
@@ -628,7 +723,7 @@ export function buildInfrastructure(layout) {
     for (let i = 0; i < N; i++) if (forest.src[i] >= 0) zonePeople[forest.src[i]] += resAt[i];
     const totalPeople = Math.max(1, zonePeople.reduce((a, b) => a + b, 0));
     const lines = []; // { from, to, edges[], length }  from/to are graph nodes (plant or substation)
-    const tx = dijkstra(graph, sources);
+    const tx = dijkstra(graph, sources, cableWeight);
     const pathEdges = (res, fromNode) => { const out = []; for (let u = fromNode; res.parent[u] >= 0; u = res.parent[u]) out.push(res.pedge[u]); return out; };
     const addLine = (from, to, edges) => { if (from === to || !edges.length) return; lines.push({ from, to, edges, length: edges.reduce((s, ei) => s + graph.edges[ei].len, 0) }); };
     // tree lines: each substation to the nearest plant/substation up its tree path
@@ -672,7 +767,7 @@ export function buildInfrastructure(layout) {
       const busy = new Set(); for (const l of lines) for (const ei of l.edges) busy.add(graph.edges[ei]);
       let added = false;
       for (const [a, b] of pairs.slice(0, 6)) {
-        const res = dijkstra(graph, [b], (e) => (corridorEdges.has(e) ? Infinity : busy.has(e) ? e.len * 8 : e.len));
+        const res = dijkstra(graph, [b], (e) => (corridorEdges.has(e) || tooDeep(e) ? Infinity : busy.has(e) ? cableWeight(e) * 8 : cableWeight(e)));
         if (!Number.isFinite(res.d[a])) continue;
         addLine(b, a, pathEdges(res, a)); added = true; break;
       }
@@ -719,11 +814,12 @@ export function buildInfrastructure(layout) {
   // Pipe sizes do not depend on depth, so a first pass sizes them; the crossings are then found with each pipe's
   // own width, as points along each pipe, and the second pass starts each run deep enough that its crown, falling
   // along the pipe, is below every point it must clear.
-  const sizeSewers = (coverAt, crossAt = () => null) => {
+  const inBed = beds.length ? graph.adj.map((list) => list.some((i) => graph.edges[i].bedUnder > 0)) : null;
+  const sizeSewers = (coverAt, crossAt = () => null, limitAt = () => SEWER.maxDepth) => {
     const { plantNodes, d, parent, pedge, src, order } = sewerRoute;
     const avgFlow = new Float64Array(N), popUp = new Float64Array(N), nodeDepth = new Float64Array(N);
     const pipes = [], liftStations = [], byUp = new Int32Array(N).fill(-1);
-    const maxUpD = new Float64Array(N);
+    const maxUpD = new Float64Array(N), pumped = inBed ? new Uint8Array(N) : null; // pumped: the runs of a pumped crossing
     for (const u of order) {
       avgFlow[u] += (resAt[u] * SEWER.perCapitaLpd + jobsAt[u] * SEWER.perJobLpd) / 86400 / 1000; // m³/s
       popUp[u] += resAt[u] + jobsAt[u] * 0.3;
@@ -739,16 +835,36 @@ export function buildInfrastructure(layout) {
       // the crown falls at least slope × length + rise along the run, so a crossing at fraction f is cleared when the
       // run starts at its depth less that fall to it
       const pts = crossAt(u) ?? [], fallTo = slope * e.len + rise;
-      const crossUp = pts.reduce((m, [f, req]) => Math.max(m, req - fallTo * f), 0), crossAll = pts.reduce((m, [, req]) => Math.max(m, req), 0);
+      const crossAll = pts.reduce((m, [, req]) => Math.max(m, req), 0);
+      let crossUp = pts.reduce((m, [f, req]) => Math.max(m, req - fallTo * f), 0), crossDown = 0;
+      // where the ground drops away along the run, a crossing far down it would start the run deeper than the limit:
+      // both ends go to the deepest crossing instead, and the straight run between them clears every one
+      const limit = limitAt(u);
+      if (crossUp > limit) crossUp = crossDown = crossAll;
       let upDepth = Math.max(coverAt(u), nodeDepth[u], crossUp);
       let lift = false, forceMain = false, pipeSlope = slope;
       // depth at the downstream end for a gravity run at the minimum slope, never shallower than the cover
-      const downFor = (ud) => Math.max(coverAt(p), ud + slope * e.len + rise);
-      if (downFor(upDepth) > SEWER.maxDepth) {
-        lift = true; liftStations.push({ node: u, pos: graph.nodes[u].pos, fromDepth: upDepth, flow: peak });
+      const downFor = (ud) => Math.max(coverAt(p), crossDown, ud + slope * e.len + rise);
+      // a sewer about to run under a river or lake is lifted on the bank if it would have to be lifted out in the bed,
+      // and pumped all the way across if even then it would come too deep before the far bank
+      const across = (depth, mark) => {
+        let v = u;
+        for (let k = 0; k < 400 && parent[v] >= 0 && (v === u || inBed[v]); k++) {
+          if (mark) pumped[v] = 1;
+          const q = parent[v], x = graph.edges[pedge[v]], fall = slope * x.len + elev[q] - elev[v];
+          const start = (crossAt(v) ?? []).reduce((m, [f, req]) => Math.max(m, req - fall * f), 0);
+          depth = Math.max(coverAt(q), nodeDepth[q], Math.max(depth, start) + fall); v = q;
+          if (!mark && depth > SEWER.maxDepth) return true;
+        }
+        return false;
+      };
+      const base = Math.max(coverAt(u), crossUp), bank = inBed && !pumped[u] && !inBed[u] && inBed[p], early = bank && upDepth > base + 0.5 && across(upDepth);
+      if (bank && across(base)) across(base, true);
+      if (early || pumped?.[u] || Math.max(upDepth, downFor(upDepth)) > limit) {
+        if (!pumped?.[u] || !inBed[u]) { lift = true; liftStations.push({ node: u, pos: graph.nodes[u].pos, fromDepth: upDepth, flow: peak }); }
         upDepth = Math.max(coverAt(u), crossUp);
         // a run too long (or too uphill) to stay above the limit even from minimum cover is pumped: a force main at constant cover
-        if (downFor(upDepth) > SEWER.maxDepth) { forceMain = true; pipeSlope = 0; }
+        if (pumped?.[u] || downFor(upDepth) > limit) { forceMain = true; pipeSlope = 0; }
       }
       let downDepth;
       if (forceMain) { upDepth = Math.max(coverAt(u), coverAt(p), crossAll); downDepth = upDepth; }
@@ -774,52 +890,93 @@ export function buildInfrastructure(layout) {
     for (const p of pipes) if (inDeg[p.up] !== 1 || graph.nodes[p.up].deg !== 2) manholes.push({ node: p.up, pos: graph.nodes[p.up].pos, depth: p.upDepth });
     return { plants, pipes, liftStations, manholes, nodeDepth, byUp };
   };
-  const draft = sizeSewers(() => SEWER.minCover);
-  const crossings = new Map(); // node u → [[fraction along its pipe, crown needed there], …]
-  {
-    const route = [];
-    for (let u = 0; u < N; u++) {
-      const p = sewerRoute.parent[u];
-      if (p < 0 || carriedEdge(graph.edges[sewerRoute.pedge[u]])) continue;
-      const k = draft.byUp[u];
-      route.push(streetElement(graph, 'sewer', sewerRoute.pedge[u], u, p, k >= 0 ? draft.pipes[k].diameter : 0, [0, 0], [0, 0]));
+  let stuck = [];
+  const laySewers = () => {
+    stuck = [];
+    const draft = sizeSewers(() => SEWER.minCover);
+    // on a slope two streets that share plan position off their junction stand at different heights, so a cable or main at
+    // its usual depth can meet another street's: the lower one goes under (and all of them go under the beds)
+    if (terrainOn) diveUnder(graph, layout, beds[0] ?? null, { mains: water.mains, feeders: power.feeders, transmission: power.transmission, sewerSizes: new Map(draft.pipes.map((p) => [p.edge, p.diameter])) }, carriedEdge);
+    const ceilings = new Map(); // node u → the deepest crown its pipe may have to pass over what lies too deep to pass under
+    const crossings = new Map(); // node u → [[fraction along its pipe, crown needed there], …]
+    {
+      const route = [];
+      for (let u = 0; u < N; u++) {
+        const p = sewerRoute.parent[u];
+        if (p < 0 || carriedEdge(graph.edges[sewerRoute.pedge[u]])) continue;
+        const k = draft.byUp[u];
+        route.push(streetElement(graph, 'sewer', sewerRoute.pedge[u], u, p, k >= 0 ? draft.pipes[k].diameter : 0, [0, 0], [0, 0]));
+      }
+      const sewerSizes = new Map(route.map((el) => [el.edge, el.width]));
+      const layers = [{ name: 'sewer', kind: 'street', clearance: LAYER_RULES.clearance.sewer, elements: route },
+        ...networkLayers(graph, { mains: water.mains.filter((m) => !carriedEdge(graph.edges[m.edge])), feeders: power.feeders.filter((f) => !carriedEdge(graph.edges[f.edge])), transmission: power.transmission.filter((f) => !carriedEdge(graph.edges[f.edge])), sewerSizes }), ...beds];
+      crownPoints(layout, graph, layers, 0).forEach((all, k) => {
+      // a main or cable on its way under a deep bed lies too deep to pass below: the sewer passes over it, by the same
+      // clearance (Illinois 35 IAC 604.1440: 18 in from the main to the sewer, the main below where it cannot be above)
+      // Once it passes over one, it does so wherever they meet, and it passes over whatever would hold it below that one too.
+      let limit = SEWER.maxDepth, pts = all;
+      for (let again = true; again;) {
+        again = false;
+        for (const p of pts) {
+          if (!(p[1] > limit) || p[3] === 'riverbed') continue;
+          const same = pts.filter((x) => x[3] === p[3] && x[4] === p[4]), ceiling = same.reduce((m, x) => Math.min(m, x[2]), Infinity) - route[k].width;
+          if (ceiling < SEWER.minCover) continue;
+          limit = Math.min(limit, ceiling); pts = pts.filter((x) => !same.includes(x)); again = true; break;
+        }
+      }
+      if (limit < SEWER.maxDepth) {
+        ceilings.set(route[k].a, limit);
+        if (pts.some((p) => p[1] > limit)) stuck.push(route[k].edge); // no depth between what it passes under and what it passes over
+      }
+      if (pts.length) crossings.set(route[k].a, pts);
+    });
+      // a street too narrow to keep the main 10 ft from the sewer: the sewer runs 18 in below the main along it
+      const mainOn = new Map(water.mains.map((m) => [m.edge, m]));
+      for (const el of route) {
+        const m = mainOn.get(el.edge);
+        if (!m || !el.width) continue;
+        const wd = (m.barrels ?? 1) * m.diameter, apart = streetSlot('water', graph.edges[el.edge].w, wd, el.width) - wd / 2 - el.width / 2;
+        if (apart >= LAYER_RULES.waterSewerApart - 1e-9) continue;
+        const need = m.depth + m.diameter + LAYER_RULES.waterAboveSewer;
+        const pts = crossings.get(el.a) ?? []; pts.push([0, need], [1, need]); crossings.set(el.a, pts);
+      }
     }
-    const sewerSizes = new Map(route.map((el) => [el.edge, el.width]));
-    const layers = [{ name: 'sewer', kind: 'street', clearance: LAYER_RULES.clearance.sewer, elements: route },
-      ...networkLayers(graph, { mains: water.mains.filter((m) => !carriedEdge(graph.edges[m.edge])), feeders: power.feeders.filter((f) => !carriedEdge(graph.edges[f.edge])), transmission: power.transmission.filter((f) => !carriedEdge(graph.edges[f.edge])), sewerSizes })];
-    crownPoints(layout, graph, layers, 0).forEach((pts, k) => { if (pts.length) crossings.set(route[k].a, pts); });
-    // a street too narrow to keep the main 10 ft from the sewer: the sewer runs 18 in below the main along it
-    const mainOn = new Map(water.mains.map((m) => [m.edge, m]));
-    for (const el of route) {
-      const m = mainOn.get(el.edge);
-      if (!m || !el.width) continue;
-      const wd = (m.barrels ?? 1) * m.diameter, apart = streetSlot('water', graph.edges[el.edge].w, wd, el.width) - wd / 2 - el.width / 2;
-      if (apart >= LAYER_RULES.waterSewerApart - 1e-9) continue;
-      const need = m.depth + m.diameter + LAYER_RULES.waterAboveSewer;
-      const pts = crossings.get(el.a) ?? []; pts.push([0, need], [1, need]); crossings.set(el.a, pts);
-    }
+    return sizeSewers(() => SEWER.minCover, (u) => crossings.get(u), (u) => ceilings.get(u) ?? SEWER.maxDepth);
+  };
+  let sewer = laySewers();
+  // a run that still comes out deeper than the limit (under a river the mains and cables pass between the bed and the
+  // sewer; on a very steep street a neighbour's cable can), or that finds no depth between them, is given up as well: the sewers are routed again without it,
+  // until none is left
+  for (let again = true; again && terrainOn;) {
+    again = false;
+    const deep = sewer.pipes.filter((p) => Math.max(p.upDepth, p.downDepth) > SEWER.maxDepth + 1e-9).map((p) => p.edge);
+    for (const i of [...deep, ...stuck]) if (!round.has(i)) { round.add(i); again = true; }
+    if (again) { sewerRoute = routeSewers(); sewer = laySewers(); }
   }
-  const sewer = sizeSewers(() => SEWER.minCover, (u) => crossings.get(u));
-
-
 
   // ---- utility tunnels under every boulevard of an arcology
   // A tunnel that passes under a building (the long corridors that join the plan's pieces cross terraces) runs below
   // its foundation by the foundation clearance, as the metro does.
   const utilidors = (() => {
     if (!arcology) return [];
+    const bedNeed = new Map();
+    if (beds.length) { const own = graph.edges.map((_, i) => i).filter((i) => carriedEdge(graph.edges[i])); tunnelNeeds(graph, layout, beds[0], own, UTILIDOR.width).forEach((d, k) => bedNeed.set(own[k], d)); }
+    if (terrainOn) { // on a slope, below each building's own foundation by height
+      const own = graph.edges.map((_, i) => i).filter((i) => carriedEdge(graph.edges[i])), el = own.map((i) => streetElement(graph, 'utilidor', i, graph.edges[i].a, graph.edges[i].b, UTILIDOR.width, [0, 0], [0, 0]));
+      crownNeeds(layout, graph, [{ name: 'utilidor', kind: 'street', clearance: LAYER_RULES.clearance.utilidor, elements: el }, foundationLayer(layout)], 0).forEach(([a, b], k) => bedNeed.set(own[k], Math.max(bedNeed.get(own[k]) ?? 0, a, b)));
+    }
     const bHash = new PointHash(80);
     let maxHalfDiag = 0;
     layout.buildings.forEach((b, i) => { bHash.add(b.pos, i); maxHalfDiag = Math.max(maxHalfDiag, Math.sqrt(b.w * b.w + b.d * b.d) / 2); });
     const reach = UTILIDOR.width / 2 + maxHalfDiag, rings = Math.ceil(reach / 80) + 1;
     return graph.edges.map((e, i) => ({ e, i })).filter(({ e }) => carriedEdge(e)).map(({ e, i }) => {
       const A = graph.nodes[e.a].pos, B = graph.nodes[e.b].pos;
-      let depth = UTILIDOR.depth;
-      const steps = Math.max(1, Math.ceil(e.len / 80)), seen = new Set();
+      let depth = Math.max(UTILIDOR.depth, bedNeed.get(i) ?? 0);
+      const steps = Math.max(1, Math.ceil(e.len / (sphere ? 50 : 80))), seen = new Set(); // (a sphere's arc is longer than its chord)
       for (let k = 0; k <= steps; k++) {
-        for (const [bi] of bHash.near(add(A, scale3(sub(B, A), k / steps)), 80 + reach, rings)) {
+        for (const [bi] of bHash.near(onGround(layout, add(A, scale3(sub(B, A), k / steps))), 80 + reach, rings)) {
           if (seen.has(bi)) continue; seen.add(bi);
-          if (footprintMeets(layout, A, B, layout.buildings[bi], UTILIDOR.width / 2)) depth = Math.max(depth, foundationDepth(layout.buildings[bi]) + LAYER_RULES.clearance.foundation);
+          if (!terrainOn && footprintMeets(layout, A, B, layout.buildings[bi], UTILIDOR.width / 2)) depth = Math.max(depth, foundationDepth(layout.buildings[bi]) + LAYER_RULES.clearance.foundation);
         }
       }
       return { edge: i, a: e.a, b: e.b, length: e.len, width: UTILIDOR.width, height: UTILIDOR.height, depth, carries: ['water', 'power', 'sewer', 'data', 'heat'] };
@@ -827,29 +984,64 @@ export function buildInfrastructure(layout) {
   })();
 
   // ---- lift-station wet wells: a pit from the street down below the incoming sewer. It sits on the sewer it pumps
-  // from, at its node or slid along one of its pipes (in steps of half a well, up to 30 m), at the first place that
+  // from, at its node or slid along one of its pipes (in steps of half a well, up to 30 m; further only where nothing nearer is clear), at the first place that
   // clears the shallow layers (other sewers, water, cables, utility tunnels, foundations); where none does, at the
-  // place that comes closest, and the clearance rule says so.
+  // place that comes closest, and the clearance rule says so. A station whose sewer runs in a utility tunnel is a pump
+  // chamber of the tunnel.
   if (sewer.liftStations.length) {
-    const shallow = [...networkLayers(graph, { pipes: sewer.pipes, mains: water.mains, feeders: power.feeders, transmission: power.transmission, utilidors }), foundationLayer(layout)];
-    const step = LAYER_RULES.lift.size / 2, cands = [];
+    const shallow = [...networkLayers(graph, { pipes: sewer.pipes, mains: water.mains, feeders: power.feeders, transmission: power.transmission, utilidors }), foundationLayer(layout), ...beds];
+    const step = LAYER_RULES.lift.size / 2, cands = [], aside = [], stepped = [], sideOf = (v, u) => { const s0 = [v[1] * u[2] - v[2] * u[1], v[2] * u[0] - v[0] * u[2], v[0] * u[1] - v[1] * u[0]]; return scale3(s0, 1 / (len3(s0) || 1)); };
+    const tunnelOn = new Map(utilidors.map((u) => [u.edge, u]));
     const pipesAt = new Map();
     for (const p of sewer.pipes) for (const n of [p.up, p.down]) (pipesAt.get(n) ?? pipesAt.set(n, []).get(n)).push(p);
     sewer.liftStations.forEach((ls, i) => {
       const P = graph.nodes[ls.node].pos, own = (pipesAt.get(ls.node) ?? []).slice().sort((x, y) => (x.up === ls.node ? 0 : 1) - (y.up === ls.node ? 0 : 1) || x.edge - y.edge);
       const dirs = own.map((q) => { const o = graph.nodes[q.up === ls.node ? q.down : q.up].pos, v = sub(o, P), l = len3(v) || 1; return { v: scale3(v, 1 / l), max: Math.min(30, l) }; });
       const axis = dirs[0]?.v ?? [1, 0, 0];
+      if (own.length && own.every((q) => tunnelOn.has(q.edge))) ls.well = { chamber: Math.min(...own.map((q) => tunnelOn.get(q.edge).depth)) };
       cands.push({ i, k: 0, pos: P, axis });
       for (const d of dirs) for (let k = step; k <= d.max + 1e-9; k += step) cands.push({ i, k, pos: add(P, scale3(d.v, k)), axis: d.v });
+      // where the sewer itself lies under a river, the well stands on the bank beside it, at the end of a side inlet (120 m at most; the nearest place that is clear)
+      if (beds.length) for (let k = 2 * step; k <= 120; k += 2 * step) for (const d of dirs) for (const s of [1, -1]) aside.push({ i, k, aside: true, pos: ground()(add(P, [-d.v[2] * s * k, 0, d.v[0] * s * k])), axis: d.v });
+      // last, stepped off the pipe's centre line by up to half a well (it still stands over its own sewer): a narrow
+      // street's cable leaves no room on the centre line. Taken only where it comes closer than every place on it.
+      const up = sphere ? P : [0, 1, 0];
+      for (const d of dirs) {
+        const side = sideOf(d.v, up);
+        for (let k = 0; k <= d.max + 1e-9; k += step) for (const o of [0.5, -0.5, 1, -1, 1.5, -1.5]) stepped.push({ i, k, pos: add(add(P, scale3(d.v, k)), scale3(side, o)), axis: d.v });
+      }
     });
-    const liftOf = (c) => ({ ...sewer.liftStations[c.i], well: { pos: c.pos, axis: c.axis } });
-    const layer = networkLayers(graph, { pipes: sewer.pipes, liftStations: cands.map(liftOf) }).find((L) => L.name === 'lift');
-    const short = new Float64Array(cands.length);
-    const r = layerClearance(layout, graph, [layer, ...shallow], { keep: Infinity, focus: new Set([0]) });
-    for (const c of r.conflicts) { const k = c.layers[0] === 'lift' ? c.elements[0] : c.elements[1]; short[k] = Math.max(short[k], c.need - c.gap); }
-    const best = new Map();
-    cands.forEach((c, j) => { const b = best.get(c.i); if (b === undefined || short[j] < short[b] - 1e-9) best.set(c.i, j); });
-    for (const [i, j] of best) sewer.liftStations[i].well = { pos: cands[j].pos, axis: cands[j].axis, shift: cands[j].k };
+    const liftOf = (c) => ({ ...sewer.liftStations[c.i], well: { ...sewer.liftStations[c.i].well, pos: c.pos, axis: c.axis, ...(c.along ? { along: c.along } : null), ...(c.aside ? { aside: true } : null) } });
+    const best = new Map(); // station → [candidate, how far short of its clearances]
+    const place = (cs) => {
+      const layer = networkLayers(graph, { pipes: sewer.pipes, liftStations: cs.map(liftOf) }).find((L) => L.name === 'lift');
+      const short = new Float64Array(cs.length);
+      for (const c of layerClearance(layout, graph, [layer, ...shallow], { keep: Infinity, focus: new Set([0]) }).conflicts) { const k = c.layers[0] === 'lift' ? c.elements[0] : c.elements[1]; short[k] = Math.max(short[k], c.need - c.gap); }
+      cs.forEach((c, j) => { const b = best.get(c.i); if (b === undefined || short[j] < b[1] - 1e-9) best.set(c.i, [c, short[j]]); });
+    };
+    // a round only looks at the stations the rounds before it left short (a later place is taken only where it is closer)
+    const stillShort = (cs) => { const l = cs.filter((c) => best.get(c.i)[1] > 0); if (l.length) place(l); };
+    place(cands); stillShort(aside); stillShort(stepped);
+    // where nothing on its own pipes is clear, on along the sewers they lead to, nearest first
+    const farther = [];
+    for (const [i, [, short]] of best) {
+      if (!(short > 0)) continue;
+      const from = sewer.liftStations[i].node, seen = new Set([from]);
+      let front = [{ node: from, gone: 0, along: [] }];
+      while (front.length) {
+        front.sort((x, y) => x.gone - y.gone || x.node - y.node);
+        const { node, gone, along } = front.shift();
+        for (const q of (pipesAt.get(node) ?? []).slice().sort((x, y) => x.edge - y.edge)) {
+          const far = q.up === node ? q.down : q.up;
+          if (seen.has(far)) continue; seen.add(far);
+          const S = graph.nodes[node].pos, v = sub(graph.nodes[far].pos, S), l = len3(v) || 1, side = sideOf(v, sphere ? S : [0, 1, 0]), path = [...along, q.edge];
+          if (along.length) for (let k = step / 2; k <= Math.min(l, WELL_REACH - gone); k += step) for (const o of [0, 0.5, -0.5, 1, -1, 1.5, -1.5]) farther.push({ i, k: gone + k, pos: add(add(S, scale3(v, k / l)), scale3(side, o)), axis: scale3(v, 1 / l), along: path });
+          if (gone + l < WELL_REACH) front.push({ node: far, gone: gone + l, along: path });
+        }
+      }
+    }
+    if (farther.length) place(farther);
+    for (const [i, [c]] of best) sewer.liftStations[i].well = { ...liftOf(c).well, shift: c.k };
   }
 
   // ---- transit: stations at the strongest building of each district, tunnels along an MST of street paths
@@ -938,7 +1130,7 @@ export function buildInfrastructure(layout) {
     // a station's box may sit anywhere along its line within half its length of the node: it takes the place that
     // asks the least depth (then the smallest shift, then the shift back along its axis)
     {
-      const above = [...networkLayers(graph, { pipes: sewer.pipes, mains: water.mains, feeders: power.feeders, transmission: power.transmission, utilidors, liftStations: sewer.liftStations }), foundationLayer(layout)];
+      const above = [...networkLayers(graph, { pipes: sewer.pipes, mains: water.mains, feeders: power.feeders, transmission: power.transmission, utilidors, liftStations: sewer.liftStations }), foundationLayer(layout), ...beds];
       const route = tunnels.map((t) => streetElement(graph, 'metro', t.edge, t.a, t.b, TRANSIT.diameter, [0, 0], [0, 0]));
       for (const [na, nb] of crownNeeds(layout, graph, [{ name: 'metro', kind: 'street', clearance: LAYER_RULES.clearance.metro, elements: route }, ...above], 0)) depth = Math.max(depth, na + TRANSIT.diameter / 2, nb + TRANSIT.diameter / 2);
       const shifts = [];
@@ -965,26 +1157,24 @@ export function buildInfrastructure(layout) {
     return { stations, tunnels, depth };
   })();
 
-  // ---- the underworld (Phase 7c): catacombs, and the clearance rule over every layer, old and new
+  // ---- the underworld (Phase 7c), when asked for, and the clearance rule over every layer, in every city
   const uw = meta.magic?.underworld ?? null;
   let underworld = null, layerSummary = null;
-  if (uw) {
-    const above = [...networkLayers(graph, { pipes: sewer.pipes, mains: water.mains, feeders: power.feeders, transmission: power.transmission, utilidors, liftStations: sewer.liftStations }), foundationLayer(layout)];
-    const [metro, station] = networkLayers(graph, { tunnels: transit.tunnels, stations: transit.stations });
-    underworld = {};
-    if (uw.catacombs) underworld.catacombs = buildCatacombs(layout, uw.catacombs, { graph, nearestNode, dijkstra, above, metro, station });
-    const all = [...above, metro, station, ...(underworld.catacombs ? [catacombLayer(graph, underworld.catacombs.galleries)] : [])];
-    if (uw.deeps) {
-      underworld.deeps = buildDeeps(layout, uw.deeps, octaveBelow(meta), { graph, above: all, tunnelEdges: transit.tunnels.map((t) => t.edge) });
-      all.push(...deepLayers(underworld.deeps));
-    }
-    layerSummary = layerClearance(layout, graph, all);
+  const above = [...networkLayers(graph, { pipes: sewer.pipes, mains: water.mains, feeders: power.feeders, transmission: power.transmission, utilidors, liftStations: sewer.liftStations }), foundationLayer(layout), ...beds];
+  const [metro, station] = networkLayers(graph, { tunnels: transit.tunnels, stations: transit.stations });
+  if (uw) underworld = {};
+  if (uw?.catacombs) underworld.catacombs = buildCatacombs(layout, uw.catacombs, { graph, nearestNode, dijkstra, above, metro, station });
+  const all = [...above, metro, station, ...(underworld?.catacombs ? [catacombLayer(graph, underworld.catacombs.galleries)] : [])];
+  if (uw?.deeps) {
+    underworld.deeps = buildDeeps(layout, uw.deeps, octaveBelow(meta), { graph, ground, above: all, tunnelEdges: transit.tunnels.map((t) => t.edge) });
+    all.push(...deepLayers(underworld.deeps));
   }
+  layerSummary = layerClearance(layout, graph, all);
 
   // ---- stats and checks
   const km = (arr, f = (x) => x.length) => arr.reduce((s, x) => s + f(x), 0) / 1000;
   const waterDemandM3Day = water.towers.reduce((s, t) => s + t.demandM3Day, 0);
-  const maxSewerDepth = sewer.pipes.reduce((m, p) => Math.max(m, p.downDepth), 0);
+  const maxSewerDepth = sewer.pipes.reduce((m, p) => Math.max(m, p.upDepth, p.downDepth), 0);
   const minSlopeRatio = sewer.pipes.filter((p) => !p.forceMain).reduce((m, p) => Math.min(m, p.slope / sewerMinSlope(p.diameter, gOf(p.up))), Infinity);
   const maxVel = water.mains.reduce((m, x) => Math.max(m, x.velocity), 0);
   let minHead = Infinity, maxHead = -Infinity;
@@ -1068,20 +1258,49 @@ export function buildInfrastructure(layout) {
   } else {
     check('tunnel-clearance', 'Metro', town ? 'none (town)' : 'none', 'info', 'Towns do not get a metro');
   }
+  if (meta.shell) checks.push(gateCheck(graph, meta));
   checks.push(separationCheck(waterSewerPairs(graph, sewer.pipes, water.mains, carriedEdge)));
-  if (layerSummary) {
-    checks.push(layerCheck(layerSummary));
+  checks.push(layerCheck(layerSummary));
+  if (underworld) {
     if (underworld.catacombs) checks.push(egressCheck(underworld.catacombs));
     if (underworld.deeps) checks.push(deepAccessCheck(underworld.deeps));
     const c = underworld.catacombs;
-    if (c) stats.catacombs = { km: c.km, galleries: c.galleries.length, entrances: c.entrances.length, seeds: c.seeds, skipped: c.skipped.metro + c.skipped.bridge };
-    const dp = underworld.deeps;
+    if (c) stats.catacombs = { km: c.km, galleries: c.galleries.length, entrances: c.entrances.length, seeds: c.seeds, skipped: c.skipped.metro + c.skipped.bridge + (c.skipped.long ?? 0) };
+    const dp = underworld?.deeps;
     if (dp) stats.deeps = dp.reason ? { reason: dp.reason } : { hz: dp.hz, km: dp.km, depth: dp.depth, shafts: dp.shafts.length, pieces: dp.pieces };
   }
   layout.infraToOBJ = infraToOBJ;
   if (ley) stats.ley = { nexuses: ley.nexuses.length, lines: ley.lines.length, supplyMW: ley.supplyMW, demandMW: ley.demandMW, undeliveredMW: ley.undeliveredMW, plantMW: ley.plantMW };
-  return { graph, laterals, sewer, water, power, transit, utilidors, stats, checks, ...(ley ? { ley } : null),
-    ...(underworld ? { underworld, layers: layerSummary.layers, layerConflicts: { count: layerSummary.conflictCount, pairs: layerSummary.pairs, byPair: layerSummary.byPair, worst: layerSummary.conflicts } } : null) };
+  return { graph, laterals, sewer, water, power, transit, utilidors, stats, checks, ...(ley ? { ley } : null), ...(beds.length ? { beds: beds[0] } : null),
+    ...(underworld ? { underworld } : null), ...(underworld || beds.length ? { layers: layerSummary.layers, layerConflicts: { count: layerSummary.conflictCount, pairs: layerSummary.pairs, byPair: layerSummary.byPair, worst: layerSummary.conflicts } } : null) };
+}
+
+// Does a strip from A to B, `half` to either side, pass under any building? The buildings are held in a grid by the
+// cells their bounding circles touch, so a query reads only the cells along the strip.
+const WELL_REACH = 90; // m: how far along its own sewers a lift station may stand from its node
+const LINK_REACH = 400; // m: how far a stray piece looks for a link that keeps off the buildings
+// a long street on a sphere is a chord that sinks below the ground: the ground over a point of it
+const onGround = (layout, X) => (layout.meta.plate === 'sphere' ? scale3(norm3(X), layout.meta.world.Rs) : X);
+function footprintTest(layout, half) {
+  const cell = 30, sphere = layout.meta.plate === 'sphere', grid = new Map(), flat = (P) => (sphere ? P : [P[0], 0, P[2]]);
+  const key = (x, y, z) => ((x + 4096) * 8192 + (y + 4096)) * 8192 + (z + 4096), at = (v) => Math.floor(v / cell);
+  layout.buildings.forEach((b, bi) => {
+    // (a quarter cell more, since the strip is sampled every half cell)
+    const C = flat(b.pos), r = Math.sqrt(b.w * b.w + b.d * b.d) / 2 + half + cell / 4;
+    for (let x = at(C[0] - r); x <= at(C[0] + r); x++) for (let y = sphere ? at(C[1] - r) : 0; y <= (sphere ? at(C[1] + r) : 0); y++) for (let z = at(C[2] - r); z <= at(C[2] + r); z++) {
+      const k = key(x, y, z), l = grid.get(k); if (l) l.push(bi); else grid.set(k, [bi]);
+    }
+  });
+  return (P, Q) => {
+    const A = flat(P), B = flat(Q), n = Math.max(1, Math.ceil(dist(A, B) / (cell / (sphere ? 3 : 2))));
+    let last = null;
+    for (let i = 0; i <= n; i++) {
+      const X = onGround(layout, add(A, scale3(sub(B, A), i / n))), k = key(at(X[0]), sphere ? at(X[1]) : 0, at(X[2]));
+      if (k === last) continue; last = k;
+      if ((grid.get(k) ?? []).some((bi) => footprintMeets(layout, P, Q, layout.buildings[bi], half))) return true;
+    }
+    return false;
+  };
 }
 
 // ---------------------------------------------------------------- export helpers

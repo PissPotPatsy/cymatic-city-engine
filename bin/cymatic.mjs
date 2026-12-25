@@ -8,6 +8,7 @@
 //   cymatic summary  -f 432                         headline stats + checks that did not pass (the default command)
 //   cymatic summary  profile.json --infra --people  add network and commute summaries
 //   cymatic checks   '{"frequency":432,"plate":"square"}'
+//   cymatic levels   -f 432 [--depth 20]            every level and layer, or what lies at a depth
 //   cymatic metrics  -f 432 population metroShare meanCommuteMin
 //   cymatic query    -f 432 --q '{"from":"districts","orderBy":[{"field":"residents","dir":"desc"}],"limit":3}'
 //   cymatic ask      -f 432 "which districts lose water if tower 1 fails"
@@ -15,20 +16,23 @@
 //                    (.glb .gltf .geojson .city.json .obj .json; GeoJSON needs --origin lat,lon)
 //   cymatic tools                                    the agent tools and their sizes
 //
-// A profile is a JSON string, a path to a .json file, or shorthand flags (-f/--frequency, --chord 432,540,
-// --plate, --preset, --seed, --Q, --terrain, --gravity, --material, --fantasy). Flags override the JSON.
+// A profile is a JSON string, a path to a .json file, or shorthand flags (-f/--frequency, --chord 432,540, --shell-chord 648,
+// --plate, --preset, --seed, --Q, --terrain, --rivers, --earthworks, --gravity, --material, --fantasy). Flags override the JSON.
 // --json prints machine-readable output instead of text. Exit code 1 on error, 2 when a check fails and --strict.
 import { readFileSync, writeFileSync, realpathSync } from 'node:fs';
 import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { generateCity, fieldPreview, toJSON, toOBJ, ENGINE_VERSION } from '../src/cymatic-engine.js';
 import { cityAt } from '../src/simulation.js';
+import { gradedGround } from '../src/earthworks.js';
 import { toGLB, toGLTF, toGeoJSON, toCityJSON } from '../src/export.js';
 import { cityOf, query, ask, metricsOf, agentTools, METRICS } from '../src/query.js';
+import { cityLevels, layersAt } from '../src/levels.js';
+import { toOctaveGrid, planRadius, octaveGridFile, toOctaveMod, OCTAVE_GRID_PRESETS } from '../src/adapters/octave.js';
 
-const COMMANDS = ['summary', 'checks', 'metrics', 'query', 'ask', 'generate', 'export', 'tools', 'help'];
+const COMMANDS = ['summary', 'checks', 'levels', 'metrics', 'query', 'ask', 'generate', 'export', 'tools', 'help'];
 // file formats by extension, longest first (so city.city.json is CityJSON, not plain JSON)
-const FORMATS = [['.city.json', 'cityjson'], ['.geojson', 'geojson'], ['.gltf', 'gltf'], ['.glb', 'glb'], ['.obj', 'obj'], ['.json', 'json']];
+const FORMATS = [['.octave-mod.json', 'octave-mod'], ['.octave-grid.js', 'octave-grid'], ['.city.json', 'cityjson'], ['.geojson', 'geojson'], ['.gltf', 'gltf'], ['.glb', 'glb'], ['.obj', 'obj'], ['.json', 'json']];
 export const formatOf = (file) => FORMATS.find(([ext]) => file.toLowerCase().endsWith(ext))?.[1] ?? null;
 
 export function parseArgs(argv, readStdin = () => readFileSync(0, 'utf8')) {
@@ -36,13 +40,15 @@ export function parseArgs(argv, readStdin = () => readFileSync(0, 'utf8')) {
   const args = [...argv];
   if (args.length && COMMANDS.includes(args[0])) out.command = args.shift();
   const num = (v, name) => { const x = Number(v); if (!Number.isFinite(x)) throw new Error(`--${name} needs a number, got "${v}"`); return x; };
-  const shorthand = {};
+  const shorthand = {}, traffic = {}, land = {}; // --signals, --parking and --trips add to the profile's own traffic key, --rivers and --earthworks to its terrain
   while (args.length) {
     const a = args.shift();
     const val = () => { if (!args.length) throw new Error(`${a} needs a value`); return args.shift(); };
+    const voices = (name) => val().split(',').map((s) => { const [hz, w] = s.split(':'); return w === undefined ? num(hz, name) : { hz: num(hz, name), weight: num(w, name) }; });
     switch (a) {
       case '-f': case '--frequency': shorthand.frequency = num(val(), 'frequency'); break;
-      case '--chord': shorthand.chord = val().split(',').map((s) => { const [hz, w] = s.split(':'); return w === undefined ? num(hz, 'chord') : { hz: num(hz, 'chord'), weight: num(w, 'chord') }; }); break;
+      case '--chord': shorthand.chord = voices('chord'); break;
+      case '--shell-chord': shorthand.shellChord = voices('shell-chord'); break;
       case '--plate': shorthand.plate = val(); break;
       case '--preset': shorthand.preset = val(); break;
       case '--seed': shorthand.seed = num(val(), 'seed'); break;
@@ -50,7 +56,14 @@ export function parseArgs(argv, readStdin = () => readFileSync(0, 'utf8')) {
       case '--gravity': shorthand.gravity = num(val(), 'gravity'); break;
       case '--material': shorthand.material = val(); break;
       case '--terrain': shorthand.terrain = val(); break;
+      case '--rivers': land.rivers = true; break;
+      case '--earthworks': land.earthworks = true; break;
       case '--fantasy': shorthand.enforce = false; break;
+      case '--depth': out.flags.depth = num(val(), 'depth'); break;
+      case '--signals': traffic.signals = true; break;
+      case '--parking': traffic.parking = true; break;
+      case '--trips': traffic.trips = val(); break;
+      case '--value-growth': out.valueGrowth = true; break;
       case '--year': out.flags.year = num(val(), 'year'); break;
       case '--horizon': out.flags.horizon = num(val(), 'horizon'); break;
       case '--format': out.flags.format = val().toLowerCase(); break;
@@ -59,6 +72,14 @@ export function parseArgs(argv, readStdin = () => readFileSync(0, 'utf8')) {
       case '--no-trees': out.flags.noTrees = true; break;
       case '--origin': { const parts = val().split(','); if (parts.length !== 2) throw new Error('--origin needs "latitude,longitude", for example --origin 45.07,7.69'); out.flags.origin = parts.map((v) => num(v, 'origin')); break; }
       case '--bearing': out.flags.bearing = num(val(), 'bearing'); break;
+      case '--grid': out.flags.grid = val(); break;
+      case '--window': { const parts = val().split(',').map((v) => num(v, 'window')); if (parts.length !== 4) throw new Error('--window needs x0,x1,y0,y1 in city radii, for example --window -0.48,0.48,-0.4,0.95'); out.flags.window = parts; break; }
+      case '--cells': { const parts = val().split(',').map((v) => num(v, 'cells')); if (parts.length !== 2) throw new Error('--cells needs w,h, for example --cells 160,226'); out.flags.cells = parts; break; }
+      case '--key': out.flags.key = val(); break;
+      case '--name': out.flags.name = val(); break;
+      case '--mod-id': out.flags.modId = val(); break;
+      case '--city-name': out.flags.cityName = val(); break;
+      case '--loose': out.flags.loose = true; break;
       case '--q': out.flags.q = val(); break;
       case '--out': case '-o': out.flags.out = val(); break;
       case '--infra': out.flags.infra = true; break;
@@ -83,6 +104,11 @@ export function parseArgs(argv, readStdin = () => readFileSync(0, 'utf8')) {
     out.profile = p && typeof p === 'object' && p.input && typeof p.input === 'object' ? { ...p.input } : { ...p };
   }
   Object.assign(out.profile, shorthand);
+  if (Object.keys(traffic).length) out.profile.traffic = { ...(out.profile.traffic ?? {}), ...traffic };
+  if (out.valueGrowth) out.profile.growth = { ...(out.profile.growth ?? {}), valueFeedback: out.profile.growth?.valueFeedback || true };
+  delete out.valueGrowth;
+  if (Object.keys(traffic).length && (out.command === 'summary' || out.command === 'checks')) out.flags.people = true; // asked for traffic: show it
+  if (Object.keys(land).length) { const t = out.profile.terrain; out.profile.terrain = { ...(typeof t === 'string' ? { mode: t } : t), ...land }; }
   if (out.profile.frequency === undefined && out.profile.chord === undefined) out.profile.frequency = 432;
   return out;
 }
@@ -95,13 +121,18 @@ export function summarize(city, flags = {}) {
   const L = city.layout, m = L.meta, s = L.stats;
   const out = {
     engine: ENGINE_VERSION,
-    input: m.chord && m.chord.length > 1 ? { chord: m.chord.map((v) => v.hz) } : { frequency: m.frequency, note: m.note },
+    input: { ...(m.chord && m.chord.length > 1 ? { chord: m.chord.map((v) => v.hz) } : { frequency: m.frequency, note: m.note }), ...(m.shellChord ? { shellChord: m.shellChord.map((v) => v.hz) } : null) },
     plate: m.plate, preset: m.preset, seed: m.seed, dominant: m.dominant ?? null,
     stats: { buildings: s.buildings, population: s.population, jobs: s.jobs, districts: s.districts, tallestM: s.maxHeight, streetKm: r1(s.roadLengthKm), densityPerHa: r1(s.densityPerHa), greenPct: r1((s.greenShare ?? 0) * 100) },
     checks: { total: L.checks.length, notPassing: (flags.all ? L.checks : notPassing(L.checks)).map(({ id, status, value }) => ({ id, status, value })) },
   };
+  // the land: absent without rivers and earthworks
+  const T = s.terrain ?? {};
+  if (T.rivers) out.rivers = { rivers: T.rivers.rivers, lakes: T.rivers.lakes, riverKm: r1(T.rivers.riverKm), bridges: T.rivers.crossings };
+  if (T.earthworks) out.earthworks = { cutM3: Math.round(T.earthworks.cutM3), fillM3: Math.round(T.earthworks.fillM3), wallKm: r1(T.earthworks.wallKm), rampKm: r1(T.earthworks.rampKm) };
   // wards: what the city holds only by magic (absent when no ward resolves)
   if (s.wards) out.wards = { count: s.wards.count, buildings: s.wards.buildings, residents: s.wards.residents, dependent: s.wards.dependent, dependentResidents: s.wards.dependentResidents };
+  if (L.gates) out.gates = L.gates.length; // a megastructure with a shell chord
   if (flags.infra || flags.people) {
     const I = city.infra.stats;
     out.infra = { liftStations: I.liftStations, substations: I.substations, metroStations: I.stations, waterTanks: I.towers, excavationMm3: r1(I.excavationM3 / 1e6) };
@@ -111,20 +142,25 @@ export function summarize(city, flags = {}) {
   if (flags.people) {
     const P = city.people.stats;
     out.people = { meanCommuteMin: r1(P.meanTripMin), modeShare: Object.fromEntries(Object.entries(P.modeShare ?? {}).map(([k, v]) => [k, Math.round(v * 1000) / 1000])), congestedKm: r1(P.congestedKm) };
+    if (P.trips) out.people.trips = { perDay: Math.round(P.trips.perDay), meanMin: r1(P.trips.meanMin), carShare: Math.round(P.trips.modeShare.car * 1000) / 1000, peakHour: P.trips.peakHour };
+    if (P.signals) out.people.signals = { count: P.signals.count, meanDelaySec: r1(P.signals.meanDelaySec), worstDelaySec: r1(P.signals.worstDelaySec) };
+    if (P.parking) out.people.parking = { spaces: P.parking.spaces, fullPct: r1(100 * P.parking.occupancy), searchMin: r1(P.parking.meanSearchMin), cellsOver: P.parking.overCells };
+    if (L.meta.traffic) { const pc = city.people.checks; out.people.checks = { total: pc.length, notPassing: (flags.all ? pc : notPassing(pc)).map(({ id, status, value }) => ({ id, status, value })) }; }
   }
   return out;
 }
 
 function summaryText(S) {
   const lines = [];
-  const what = S.input.chord ? `chord ${S.input.chord.join(' + ')} Hz` : `${S.input.frequency} Hz (${S.input.note})`;
-  lines.push(`${what} · ${S.plate} · ${S.preset} · seed ${S.seed} · engine ${S.engine}`);
+  const what = S.input.chord ? `chord ${S.input.chord.join(' + ')} Hz` : `${S.input.frequency} Hz (${S.input.note})`, shell = S.input.shellChord ? ` · shell ${S.input.shellChord.join(' + ')} Hz, ${S.gates} gates` : '';
+  lines.push(`${what}${shell} · ${S.plate} · ${S.preset} · seed ${S.seed} · engine ${S.engine}`);
   lines.push(Object.entries(S.stats).map(([k, v]) => `${k} ${fmt(v)}`).join(' · '));
   const checkLine = (label, c) => {
     if (!c.notPassing.length) return `${label}: all ${c.total} pass`;
     return `${label}: ${c.notPassing.length}/${c.total} not passing\n` + c.notPassing.map((x) => `  ${x.status.padEnd(4)} ${x.id} = ${x.value}`).join('\n');
   };
   if (S.wards) lines.push(`wards ${S.wards.count} · buildings ${fmt(S.wards.buildings)} · residents ${fmt(S.wards.residents)} · dependent ${fmt(S.wards.dependent)} (${fmt(S.wards.dependentResidents)} residents)`);
+  for (const k of ['rivers', 'earthworks']) if (S[k]) lines.push(`${k === 'rivers' ? 'water' : k} ${Object.entries(S[k]).map(([n, v]) => `${n} ${fmt(v)}`).join(' · ')}`);
   lines.push(checkLine('checks', S.checks));
   if (S.infra) {
     const { checks, ...rest } = S.infra;
@@ -132,6 +168,8 @@ function summaryText(S) {
     lines.push(checkLine('infra checks', checks));
   }
   if (S.people) lines.push(`people meanCommuteMin ${fmt(S.people.meanCommuteMin)} · congestedKm ${fmt(S.people.congestedKm)} · modes ${Object.entries(S.people.modeShare).map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join(' ')}`);
+  for (const k of ['trips', 'signals', 'parking']) if (S.people?.[k]) lines.push(`${k} ` + Object.entries(S.people[k]).map(([n, v]) => `${n} ${fmt(v)}`).join(' · '));
+  if (S.people?.checks) lines.push(checkLine('people checks', S.people.checks));
   return lines.join('\n');
 }
 
@@ -140,13 +178,19 @@ const HELP = `cymatic <command> [profile] [options]   (Cymatic City Engine ${ENG
 commands
   summary   headline stats and checks that did not pass (default)   --infra --people --all
   checks    every check with its value and basis   --infra adds the networks' checks
+  levels    every level and layer from the skyline to the deeps, with its band of heights and its count
+            --depth D: what lies D metres under the street
   metrics   named metrics: ${Object.keys(METRICS).join(', ')}
   query     structured query: --q '<json>'   (see src/query.js FIELDS)
-  ask       plain-English question (template parser)
-  generate  --out file.glb | .gltf | .geojson | .city.json | .obj | .json   (export is the same command)
+  ask       plain-English question (template parser)   --loose reads synonyms and other word orders of the same questions
+  generate  --out file.glb | .gltf | .geojson | .city.json | .obj | .json | .octave-grid.js | .octave-mod.json
+            (export is the same command)
             --infra adds the networks; --format names the format when the extension does not
             glTF: --paint zone|era, --instanced (EXT_mesh_gpu_instancing), --no-trees
             GeoJSON: --origin lat,lon (required), --bearing degrees clockwise from north
+            Octave grid (Echoes of the Shattered Octave): --grid tiers92|wall100, or --window x0,x1,y0,y1 --cells w,h;
+              --key (six characters), --name CONSTANT
+            Octave mod: --mod-id id --city-name "Name"; the profile turns on magic.underworld
   tools     agent tool names, descriptions and schema sizes
 
 time        --year Y [--horizon H] works with every city command: the city as it stood Y years into a growth
@@ -156,13 +200,18 @@ time        --year Y [--horizon H] works with every city command: the city as it
 streams     a profile of - is read from standard input; --out - with --format writes the file to standard output
             (the one-line report then goes to standard error)
 
-profile     JSON string or file.json, or -f/--frequency, --chord 432,540[:w], --plate circle|square|sphere,
+profile     JSON string or file.json, or -f/--frequency, --chord 432,540[:w] (one to six voices), --plate circle|square|sphere,
+            --shell-chord 648[:w],… (a megastructure's outer shell follows its own chord),
             --preset town|city|megastructure|alien, --seed, --Q, --gravity, --material, --terrain flat|relief|valleys, --fantasy
+land        --rivers (rain gathers into rivers and lakes), --earthworks (streets graded, retaining walls); both need --terrain
+traffic     --signals (signals, turns), --parking (spaces by zone, search time), --trips all (school, shopping, leisure
+            and other beside the commute); summary and checks then show the people stage too
+growth      --value-growth: with --year, land value shares the densification order with the wave
 output      text by default; --json for machine-readable; --strict exits 2 when any check fails (with --infra, the networks' too)`;
 
 // flags that only mean something to `generate`, and the formats each applies to
-const EXPORT_FLAGS = { out: ['--out', null], format: ['--format', null], origin: ['--origin', ['geojson']], bearing: ['--bearing', ['geojson']], paint: ['--paint', ['glb', 'gltf']], instanced: ['--instanced', ['glb', 'gltf']], noTrees: ['--no-trees', ['glb', 'gltf']] };
-const FORMAT_NAMES = { glb: 'glTF', gltf: 'glTF', geojson: 'GeoJSON', cityjson: 'CityJSON', obj: 'OBJ', json: 'JSON' };
+const EXPORT_FLAGS = { out: ['--out', null], format: ['--format', null], grid: ['--grid', ['octave-grid']], window: ['--window', ['octave-grid']], cells: ['--cells', ['octave-grid']], key: ['--key', ['octave-grid']], name: ['--name', ['octave-grid']], modId: ['--mod-id', ['octave-mod']], cityName: ['--city-name', ['octave-mod']], origin: ['--origin', ['geojson']], bearing: ['--bearing', ['geojson']], paint: ['--paint', ['glb', 'gltf']], instanced: ['--instanced', ['glb', 'gltf']], noTrees: ['--no-trees', ['glb', 'gltf']] };
+const FORMAT_NAMES = { 'octave-grid': 'an Octave grid', 'octave-mod': 'an Octave mod', glb: 'glTF', gltf: 'glTF', geojson: 'GeoJSON', cityjson: 'CityJSON', obj: 'OBJ', json: 'JSON' };
 
 // io.log prints a line; io.write puts file bytes on standard output (--out -); io.note reports beside them;
 // io.stdin reads a profile given as -
@@ -180,6 +229,7 @@ export function run(argv, io = {}) {
       return 0;
     }
   }
+  if (a.flags.loose && a.command !== 'ask') throw new Error(`--loose belongs to ask, not ${a.command}`);
   if (a.positional.length && a.command !== 'ask' && a.command !== 'metrics') throw new Error(`Unexpected argument "${a.positional[0]}" (cymatic help)`);
   // The year: --year, else the profile's own (a year of growth saved from the page names itself). The horizon the
   // same way, else 100.
@@ -187,13 +237,14 @@ export function run(argv, io = {}) {
   if (year !== undefined && typeof year !== 'number') throw new Error(`The profile's year must be a number (got ${JSON.stringify(year)})`);
   if (year === undefined && a.flags.horizon !== undefined) throw new Error('--horizon sets the growth a --year is measured in; give --year too');
   if (year !== undefined && typeof horizon !== 'number') throw new Error(`The profile's horizon must be a number of years (got ${JSON.stringify(horizon)})`);
-  let when = null;
+  let wholeRadius = null, when = null;
   const build = () => {
     const { year: _y, horizon: _h, ...planProfile } = a.profile; // the year is applied below, where the flag can win
     const plan = cityOf(generateCity(planProfile));
     if (year === undefined) return plan;
     const frame = cityAt(plan.layout, { year, horizon });
     when = { year: frame.year, horizon };
+    wholeRadius = planRadius(plan.layout);
     return cityOf(frame.layout); // a frame is a complete city with its networks
   };
   if (a.command === 'metrics') {
@@ -203,9 +254,9 @@ export function run(argv, io = {}) {
     return 0;
   }
   const city = build();
-  const withInfra = !!(a.flags.infra || a.flags.people);
+  const withInfra = !!(a.flags.infra || a.flags.people), withTraffic = !!(a.flags.people && city.layout.meta.traffic);
   // --strict judges every check the command looked at: the plan's, and the networks' when they were asked for
-  const failing = () => [...city.layout.checks, ...(withInfra ? city.infra.checks ?? [] : [])].some((c) => c.status === 'fail');
+  const failing = () => [...city.layout.checks, ...(withInfra ? city.infra.checks ?? [] : []), ...(withTraffic ? city.people.checks : [])].some((c) => c.status === 'fail');
   switch (a.command) {
     case 'summary': {
       const S = summarize(city, a.flags);
@@ -214,8 +265,15 @@ export function run(argv, io = {}) {
       break;
     }
     case 'checks': {
-      const rows = [...city.layout.checks, ...(withInfra ? city.infra.checks ?? [] : [])].map(({ id, label, value, status, basis }) => ({ id, status, value, label, basis }));
+      const rows = [...city.layout.checks, ...(withInfra ? city.infra.checks ?? [] : []), ...(withTraffic ? city.people.checks : [])].map(({ id, label, value, status, basis }) => ({ id, status, value, label, basis }));
       print(rows, rows.map((c) => `${c.status.padEnd(4)} ${c.id} = ${c.value}  (${c.basis})`).join('\n'));
+      break;
+    }
+    case 'levels': {
+      const lv = cityLevels(city.layout, city.infra), d = a.flags.depth;
+      if (d !== undefined) { const hit = layersAt(lv, d); print(hit, hit.length ? hit.map((x) => `${x.label} (${x.level})`).join('\n') : `nothing at ${d} m`); break; }
+      const m = (x) => `${x > 0 ? '+' : ''}${fmt(x)}`;
+      print(lv, lv.map((l) => `${l.label}  ${m(l.top)} to ${m(l.bottom)} m\n${l.layers.map((x) => `  ${x.label.padEnd(22)} ${String(x.count).padStart(7)}  ${m(x.top)} to ${m(x.bottom)} m`).join('\n')}`).join('\n'));
       break;
     }
     case 'query': {
@@ -229,9 +287,9 @@ export function run(argv, io = {}) {
     case 'ask': {
       const question = a.positional.join(' ');
       if (!question) throw new Error('ask needs a question');
-      const r = ask(city, question);
-      const out = { answer: r.answer, understood: r.understood, rows: (r.rows ?? []).slice(0, 50) };
-      print(out, `${r.answer}\n(understood as ${JSON.stringify(r.understood)})`);
+      const r = ask(city, question, { paraphrase: !!a.flags.loose });
+      const out = { answer: r.answer, ...(r.readAs ? { readAs: r.readAs } : null), understood: r.understood, rows: (r.rows ?? []).slice(0, 50) };
+      print(out, `${r.answer}${r.readAs ? `\n(read as "${r.readAs}")` : ''}\n(understood as ${JSON.stringify(r.understood)})`);
       break;
     }
     case 'generate': case 'export': {
@@ -255,7 +313,16 @@ export function run(argv, io = {}) {
         else writeFileSync(name, body);
         written.push({ file: toStdout ? '(standard output)' : name, bytes: typeof body === 'string' ? Buffer.byteLength(body) : body.length });
       };
-      if (format === 'json') write(file, toJSON(layout));
+      if (format === 'octave-grid') {
+        if (!a.flags.grid && !a.flags.window) throw new Error(`an Octave grid needs --grid ${Object.keys(OCTAVE_GRID_PRESETS).join('|')} or --window x0,x1,y0,y1 with --cells w,h`);
+        if (a.flags.window && !a.flags.cells) throw new Error('--window needs --cells w,h');
+        const g = toOctaveGrid(city.layout, { ...(a.flags.grid ? { preset: a.flags.grid } : {}), ...(a.flags.window ? { window: a.flags.window, w: a.flags.cells[0], h: a.flags.cells[1] } : {}), ...(a.flags.key ? { key: a.flags.key } : {}), ...(when ? { radius: wholeRadius } : {}) });
+        write(file, octaveGridFile(g, { name: a.flags.name ?? 'CYMATIC_GRID', note: `${city.layout.meta.frequency} Hz, engine ${city.layout.meta.engine}${when ? `, year ${when.year} of ${when.horizon}` : ''}.` }));
+      } else if (format === 'octave-mod') {
+        if (!a.flags.modId) throw new Error('an Octave mod needs --mod-id (3-24 characters: a-z, 0-9, _), and --city-name for its titles');
+        if (!city.layout.meta.magic?.underworld && !a.profile.magic?.underworld) throw new Error('an Octave mod is the city\'s catacombs and deeps: the profile needs "magic": { "underworld": { "catacombs": true, "deeps": true } }');
+        write(file, JSON.stringify(toOctaveMod(city, { id: a.flags.modId, cityName: a.flags.cityName }).mod, null, 2) + '\n');
+      } else if (format === 'json') write(file, toJSON(layout));
       else if (format === 'obj') write(file, toOBJ(layout));
       else if (format === 'geojson') {
         if (!a.flags.origin) throw new Error('GeoJSON places the city on the Earth: give --origin latitude,longitude (and --bearing if plan-north is not north)');
@@ -264,7 +331,7 @@ export function run(argv, io = {}) {
       else {
         // the ground under a terrain city comes from the same field the city was built on
         let elevation;
-        if (layout.meta.plate !== 'sphere' && (layout.meta.terrain?.mode ?? 'flat') !== 'flat') { const F = fieldPreview(a.profile); elevation = (x, z) => F.terrain.z(...F.toNorm([x, 0, z])); }
+        if (layout.meta.plate !== 'sphere' && (layout.meta.terrain?.mode ?? 'flat') !== 'flat') { const F = fieldPreview(a.profile); elevation = gradedGround(layout, (x, z) => F.terrain.z(...F.toNorm([x, 0, z]))); }
         const opts = { ...common, paint: a.flags.paint ?? 'zone', instanced: !!a.flags.instanced, trees: !a.flags.noTrees, elevation };
         if (format === 'glb') write(file, toGLB(layout, opts));
         else {

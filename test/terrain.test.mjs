@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { generateCity, toJSON, fieldPreview, resolveTerrain, autoRelief, TERRAIN_MODES, MAX_AUTO_GRADE, PRESETS } from '../src/cymatic-engine.js';
 import { buildInfrastructure, sewerMinSlope, WATER, SEWER } from '../src/infrastructure.js';
 import { flows, simulate } from '../src/simulation.js';
+import { layerClearance, networkLayers } from '../src/layers.js';
 
 const cache = new Map();
 const full = (o) => {
@@ -243,6 +244,21 @@ test('sewers fall on the heightfield: every gravity run drops at least the minim
     }
   }
   assert.ok(multiPlant > 0, 'at least one configuration has several plants, so the low-ground site filter is exercised');
+});
+
+test('on steep relief no sewer starts deeper than the limit to pass a crossing far down the run, and the check reads both ends (Phase 8 review)', () => {
+  // the ground drops under these runs, so a crossing at the low end asked the high end for the whole drop: a 25 m run
+  // started 22.6 m down, and `sewer-depth`, which read the low end only, said 8.0 m
+  const L = generateCity({ frequency: 432, preset: 'town', terrain: { mode: 'relief', relief: 60 } }), I = buildInfrastructure(L), G = I.graph;
+  const c = I.checks.find((x) => x.id === 'sewer-depth');
+  const worst = I.sewer.pipes.reduce((m, p) => Math.max(m, p.upDepth, p.downDepth), 0);
+  assert.ok(worst <= SEWER.maxDepth + 1e-6, `the deepest end of a sewer is ${worst.toFixed(2)} m down`);
+  assert.ok(Math.abs(I.stats.maxSewerDepth - worst) < 1e-9, `the stats say ${I.stats.maxSewerDepth}`);
+  assert.equal(c.status, 'pass', c.value);
+  // and the sewers still pass under what they cross
+  const r = layerClearance(L, G, networkLayers(G, { pipes: I.sewer.pipes, mains: I.water.mains, feeders: I.power.feeders, transmission: I.power.transmission, utilidors: I.utilidors }));
+  assert.equal(r.conflictCount, 0, JSON.stringify(r.worst));
+  for (const p of I.sewer.pipes) if (!p.forceMain) assert.ok((G.nodes[p.up].pos[1] - p.upDepth) - (G.nodes[p.down].pos[1] - p.downDepth) >= sewerMinSlope(p.diameter, 1) * p.length - 1e-6, 'every gravity run still falls');
 });
 
 test('terrain costs lift stations where the ground climbs, and downhill routing keeps that cost bounded', () => {

@@ -1,67 +1,69 @@
 // Inlines the engine into the viewer: once as text (for the Web Worker) and once as module code.
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-const engine = readFileSync(new URL('./src/cymatic-engine.js', import.meta.url), 'utf8');
-const infra = readFileSync(new URL('./src/infrastructure.js', import.meta.url), 'utf8');
-const viewer = readFileSync(new URL('./src/viewer.html', import.meta.url), 'utf8');
-if (/<\/script/i.test(engine + infra + readFileSync(new URL('./src/simulation.js', import.meta.url), 'utf8') + readFileSync(new URL('./src/people.js', import.meta.url), 'utf8'))) throw new Error('sources must not contain a closing script tag');
-// The infrastructure module shares helper names with the engine, so it is wrapped in its own scope.
-const INFRA_EXPORTS = ['buildInfrastructure', 'buildStreetGraph', 'infraToOBJ', 'underground', 'sewerMinSlope', 'wardGravity', 'dijkstra', 'SEWER', 'WATER', 'POWER', 'TRANSIT', 'UTILIDOR'];
-// Deterministic math comes first: every stage calls DM.sin, DM.exp … so the page and Node agree to the bit.
-const detmath = readFileSync(new URL('./src/detmath.js', import.meta.url), 'utf8');
-// the ley sits in its own scope after the math, before the engine that finds its nexuses
-const ley = readFileSync(new URL('./src/ley.js', import.meta.url), 'utf8');
-if (/<\/script/i.test(ley)) throw new Error('sources must not contain a closing script tag');
-const LEY_EXPORTS = ['LEY', 'resolveLey', 'findNexuses', 'gabriel', 'buildLey', 'leyPlantMW'];
-// the underground layers and the underworld (Phase 7c): plain geometry, before the engine that reads LAYER_RULES
-const layersSrc = readFileSync(new URL('./src/layers.js', import.meta.url), 'utf8');
-const underworldSrc = readFileSync(new URL('./src/underworld.js', import.meta.url), 'utf8');
-if (/<\/script/i.test(layersSrc + underworldSrc)) throw new Error('sources must not contain a closing script tag');
-const LAYERS_EXPORTS = ['LAYER_RULES', 'foundationDepth', 'streetSlot', 'waterSewerPairs', 'separationCheck', 'layerRegistry', 'streetElement', 'networkLayers', 'foundationLayer', 'segSeg', 'segBox', 'planShapes', 'bandGap', 'overlaps', 'layerClearance', 'crownNeeds', 'crownPoints', 'liftWells', 'leastGap', 'layerCheck'];
-const UNDERWORLD_EXPORTS = ['buildCatacombs', 'galleryDistances', 'farthestPoint', 'catacombLayer', 'egressCheck', 'buildDeeps', 'deepLayers', 'deepAccessCheck'];
-if (/<\/script/i.test(detmath)) throw new Error('sources must not contain a closing script tag');
-const combined = `const { DM } = (() => {\n${detmath.replace(/^export /gm, '')}\nreturn { DM };\n})();\n` +
-  `const { ${LEY_EXPORTS.join(', ')} } = (() => {\n${ley.replace(/^import .*$/gm, '').replace(/^export /gm, '')}\nreturn { ${LEY_EXPORTS.join(', ')} };\n})();\n` +
-  `const { ${LAYERS_EXPORTS.join(', ')} } = (() => {\n${layersSrc.replace(/^import .*$/gm, '').replace(/^export /gm, '')}\nreturn { ${LAYERS_EXPORTS.join(', ')} };\n})();\n` +
-  `const { ${UNDERWORLD_EXPORTS.join(', ')} } = (() => {\n${underworldSrc.replace(/^import .*$/gm, '').replace(/^export /gm, '')}\nreturn { ${UNDERWORLD_EXPORTS.join(', ')} };\n})();\n` +
-  engine.replace(/^import .*$/gm, '').replace(/^export /gm, '') + '\n' +
-  `const { ${INFRA_EXPORTS.join(', ')} } = (() => {\n` +
-  infra.replace(/^import .*$/gm, '').replace(/^export /gm, '') +
-  `\nreturn { ${INFRA_EXPORTS.join(', ')} };\n})();\n`;
-const sim = readFileSync(new URL('./src/simulation.js', import.meta.url), 'utf8');
-const SIM_EXPORTS = ['simulate', 'schedule', 'frameAt', 'cityAt', 'buildCity', 'addYear', 'flows', 'impact', 'resilience', 'cityStats', 'PROFILES', 'PEAK_HOUR', 'GROWTH', 'LIFETIMES', 'hazenWilliams', 'voltageDrop', 'partialFlowDepth', 'cableFor'];
-const combinedAll = combined + '\n' +
-  `const { ${SIM_EXPORTS.join(', ')} } = (() => {\n` +
-  sim.replace(/^import .*$/gm, '').replace(/^export /gm, '') +
-  `\nreturn { ${SIM_EXPORTS.join(', ')} };\n})();\n`;
-const ppl = readFileSync(new URL('./src/people.js', import.meta.url), 'utf8');
-const PEOPLE_EXPORTS = ['people', 'TRAFFIC', 'LAND', 'laneCount', 'edgeCapacity', 'freeFlowMinutes', 'bprMinutes'];
-const combinedAll2 = combinedAll + '\n' +
-  `const { ${PEOPLE_EXPORTS.join(', ')} } = (() => {\n` +
-  ppl.replace(/^import .*$/gm, '').replace(/^export /gm, '') +
-  `\nreturn { ${PEOPLE_EXPORTS.join(', ')} };\n})();\n`;
-const qry = readFileSync(new URL('./src/query.js', import.meta.url), 'utf8');
-const QUERY_EXPORTS = ['cityOf', 'query', 'ask', 'suggest', 'search', 'metricsOf', 'satisfies', 'agentTools', 'METRICS', 'COLLECTIONS', 'QUERY_OPS', 'ASK_EXAMPLES'];
+//
+// Every module of src/ (adapters aside: they serve other games, not the page) goes in, in the order its imports ask
+// for, each in its own scope so that helpers of the same name do not meet. What a module hands out is what the other
+// modules import from it plus what the page itself uses (PAGE below), so a new module needs no change here unless the
+// page calls it directly. The engine alone stays at the top level.
+import { readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
+const src = (name) => readFileSync(new URL(`./src/${name}`, import.meta.url), 'utf8');
+
+// names the page (src/viewer.html) or its worker uses directly, by module
+const PAGE = {
+  'detmath.js': ['DM'],
+  'ley.js': ['LEY'],
+  'layers.js': ['LAYER_RULES', 'foundationDepth'],
+  'infrastructure.js': ['buildInfrastructure', 'infraToOBJ', 'underground', 'TRANSIT', 'POWER', 'WATER', 'SEWER'],
+  'simulation.js': ['simulate', 'cityAt', 'buildCity', 'addYear', 'flows', 'impact', 'resilience', 'PEAK_HOUR'],
+  'people.js': ['people', 'TRAFFIC', 'LAND'],
+  'voices.js': ['eraVoices'],
+  'hydrology.js': ['riverRibbon', 'ringTriangles'],
+  'earthworks.js': ['gradedGround', 'wallMesh'],
+  'levels.js': ['LEVELS', 'cityLevels', 'layersAt', 'heightLayer', 'HEIGHT_CLASSES'],
+  'query.js': ['cityOf', 'query', 'ask', 'suggest', 'search', 'metricsOf', 'satisfies', 'METRICS', 'COLLECTIONS', 'QUERY_OPS', 'ASK_EXAMPLES'],
+  'export.js': ['toGLB', 'toGLTF', 'toGeoJSON', 'toCityJSON', 'geoProjector', 'EXPORT_COLORS'],
+};
 // the page has its own ask() (the worker messenger), so the English front end is askCity there
-const QUERY_BINDINGS = QUERY_EXPORTS.map((n) => (n === 'ask' ? 'ask: askCity' : n));
-if (/<\/script/i.test(qry)) throw new Error('sources must not contain a closing script tag');
-const combinedAll3 = combinedAll2 + '\n' +
-  `const { ${QUERY_BINDINGS.join(', ')} } = (() => {\nconst failImpact = impact, runPeople = people;\n` +
-  qry.replace(/^import .*$/gm, '').replace(/^export \{.*\};?$/gm, '').replace(/^export /gm, '') +
-  `\nreturn { ${QUERY_EXPORTS.join(', ')} };\n})();\n`;
-// exchange formats (glTF, GeoJSON, CityJSON): the page's Save writes them
-const exp = readFileSync(new URL('./src/export.js', import.meta.url), 'utf8');
-const EXPORT_EXPORTS = ['toGLB', 'toGLTF', 'toGeoJSON', 'toCityJSON', 'geoProjector', 'unitBuildingMesh', 'EXPORT_COLORS'];
-if (/<\/script/i.test(exp)) throw new Error('sources must not contain a closing script tag');
-const combinedAll4 = combinedAll3 + '\n' +
-  `const { ${EXPORT_EXPORTS.join(', ')} } = (() => {\n` +
-  exp.replace(/^import .*$/gm, '').replace(/^export /gm, '') +
-  `\nreturn { ${EXPORT_EXPORTS.join(', ')} };\n})();\n`;
-const out = viewer
-  .replace('@@ENGINE_TEXT@@', () => combinedAll4)
-  .replace('/*@@ENGINE@@*/', () => combinedAll4);
+const RENAME = { 'query.js': { ask: 'askCity' } };
+const TOP = 'cymatic-engine.js'; // not scoped: the page uses many of its names
+
+const IMPORT = /^import \{([^}]*)\} from '\.\/([\w-]+\.js)';.*$/gm;
+const modules = new Map();
+for (const name of readdirSync(new URL('./src/', import.meta.url)).filter((n) => n.endsWith('.js')).sort()) {
+  const text = src(name);
+  if (/<\/script/i.test(text)) throw new Error(`src/${name} must not contain a closing script tag`);
+  const imports = [...text.matchAll(IMPORT)].map(([, names, from]) => ({ from, names: names.split(',').map((x) => x.trim()).filter(Boolean).map((x) => { const [a, b] = x.split(/\s+as\s+/); return [a, b ?? a]; }) }));
+  const seen = (text.match(/^import /gm) ?? []).length;
+  if (seen !== imports.length) throw new Error(`src/${name} has an import this build cannot read (one line each, named, from './…')`);
+  modules.set(name, { name, imports, out: new Set(PAGE[name] ?? []), code: text.replace(/^import .*$/gm, '').replace(/^export \{.*\};?$/gm, '').replace(/^export /gm, '') });
+}
+for (const m of modules.values()) for (const { from, names } of m.imports) {
+  if (!modules.has(from)) throw new Error(`src/${m.name} imports from ./${from}, which is not there`);
+  for (const [name] of names) modules.get(from).out.add(name);
+}
+// imports before importers
+const order = [], state = new Map();
+const visit = (name, path = []) => {
+  if (state.get(name) === 'done') return;
+  if (state.get(name) === 'open') throw new Error(`The modules of src/ import each other in a circle: ${[...path, name].join(' → ')}`);
+  state.set(name, 'open'); for (const { from } of modules.get(name).imports) visit(from, [...path, name]);
+  state.set(name, 'done'); order.push(name);
+};
+for (const name of modules.keys()) visit(name);
+
+const scoped = ({ name, imports, out, code }) => {
+  const alias = imports.flatMap((i) => i.names).filter(([a, b]) => a !== b).map(([a, b]) => `const ${b} = ${a};`).join(' ');
+  const names = [...out].sort();
+  const bind = names.map((n) => (RENAME[name]?.[n] ? `${n}: ${RENAME[name][n]}` : n)).join(', ');
+  return `const { ${bind} } = (() => {\n${alias}\n${code}\nreturn { ${names.join(', ')} };\n})();\n`;
+};
+const bundle = order.map((n) => (n === TOP ? modules.get(n).code : scoped(modules.get(n)))).join('\n');
+
+const out = src('viewer.html')
+  .replace('@@ENGINE_TEXT@@', () => bundle)
+  .replace('/*@@ENGINE@@*/', () => bundle);
 mkdirSync(new URL('./dist/', import.meta.url), { recursive: true });
 // artifact page (the host adds doctype, charset and viewport) and a standalone copy that opens anywhere
 writeFileSync(new URL('./dist/cymatic-city.html', import.meta.url), out);
 const standalone = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"></head><body style="margin:0">${out}</body></html>`;
 writeFileSync(new URL('./dist/cymatic-city-standalone.html', import.meta.url), standalone);
-console.log(`dist/cymatic-city.html ${(out.length / 1024).toFixed(1)} KB (+ standalone copy)`);
+console.log(`dist/cymatic-city.html ${(out.length / 1024).toFixed(1)} KB (+ standalone copy), ${order.length} modules: ${order.map((n) => n.replace('.js', '')).join(' ')}`);

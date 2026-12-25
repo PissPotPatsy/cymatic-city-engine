@@ -1,5 +1,105 @@
 # Changelog
 
+## 1.8.1 — real heights on slopes, and sewers round deep water (2026-12-25)
+
+sleeves' three calls on 1.8.0's open items: fix the clearance rule on slopes, send sewers round deep lakes, and keep the
+streets that cross empty lakes, because they are the pattern.
+
+### Fixed
+- **Clearance on slopes.** `layer-clearance` compared depths, each under its own street or building. On a slope two things that
+  share plan position can stand on different ground, so it said "every one clear" where they met. It now compares heights
+  (`groundsOf` in `src/layers.js`), and so does everything that lays the networks: tunnels under foundations, the metro and its
+  stations, sewers under mains, catacombs, the deeps. An independent check of real heights (`test/clearance-by-height.mjs`,
+  which shares no code with the rule) found 1,327 conflicts in the default relief city of 1.8.0, some with a cable through a
+  main, and finds none now.
+- **Mains and cables step aside on slopes**, in one fixed order: a street cable stays at 0.9 m, a high-voltage cable goes under
+  it, a main under both; what dives under a river goes under all of them. In the default relief city no main goes below 3.2 m.
+- **The deeps and riverbank wells stand on the ground** (`groundOf` in `src/cymatic-engine.js`): their positions had no height.
+- **Sewers go round deep water.** None passes under a bed more than 4.5 m below the street (`RIVERS.deepest`), or under one
+  where it would come out deeper than 8 m. A shore that streets reach only over such water has its own treatment plant at its
+  lowest free corner. While a city grows it can have many shores, and so many small plants, until its bridges are built.
+  Where a main dives under a lake, a sewer at the bank passes over it by the same 18 in (Illinois 35 IAC 604.1440 allows the main
+  below where it cannot be above). On a slope too steep to pass under a pipe within 8 m, the sewer passes over it, or takes
+  another street.
+- **Checked** on 70 random and named hilly cities: the rule finds no conflict. The independent check agrees but for 1 to 2 cm
+  on two spherical cities, less than its own error there (it takes a street on the sphere as straight).
+
+### Moved
+- The networks of every city with terrain. No plan moved, and no flat city: of the ten pinned cities, only `relief` and `canals`,
+  and only their networks (`test/baseline-179.test.mjs`).
+
+## 1.8.0 — Phase 9: ten optional stages, a Levels menu, and two reviews (2026-12-25)
+
+Everything new is off by default: without its keys a profile gives its 1.7.9 city, byte for byte, but for the fixes listed
+under *Moved* (`test/baseline-179.test.mjs` pins ten cities).
+
+### New
+- **Levels** (9l): `src/levels.js` (`LEVELS`, `cityLevels`, `layersAt`), the page's Levels menu and its pulled-apart stack
+  (every level at once, labelled), `cymatic levels [--depth D]`, query collection `levels`, two questions. Foundations are
+  drawn for the first time.
+- **Rivers and lakes** (9a, `terrain.rivers`), **earthworks** (9b, `terrain.earthworks`): `src/hydrology.js`,
+  `src/earthworks.js`; collections `rivers`, `lakes`, `walls`; glTF groups, GeoJSON kinds; `--rivers`, `--earthworks`.
+- **All trips, signals, parking** (9c, 9d, 9e, `traffic`), **value feeds growth** (9f, `growth.valueFeedback`):
+  `src/traffic.js`; collections `signals`, `parking`; five search metrics; `--signals --parking --trips all --value-growth`.
+- **Chords of up to six voices** (9g; `MAX_VOICES` 6) and **a shell chord** (9h, `shellChord`): `src/voices.js`,
+  `src/shell.js`; `layout.gates`; `--shell-chord`.
+- **Looser English** (9i, `paraphrase: true`, `ask --loose`), **"or", joins and chord search** (9j): `src/paraphrase.js`,
+  `src/joins.js`.
+- The page: a switch for each stage; signals on their junctions, parking as a paint, rivers, lakes, walls, gates.
+- `build.mjs` works out the module order and the export lists from the imports.
+
+### Fixed
+- **Pipes under buildings.** Service links that join stray street pieces ran straight, under whatever stood there: 413
+  clearance conflicts in the 432 + 540 + 648 Hz town, 89 in a 562 Hz town. A piece now joins by the shortest link that
+  passes under no building.
+- **`layer-clearance` was silent** unless the underworld was on. It is reported for every city. That showed lift stations
+  whose pit went through other pipes (7 of 42 random cities); a station now stands further along its own sewers where nothing
+  nearer is clear, or, where its sewer runs in a utility tunnel, is a pump chamber of that tunnel. Its position is
+  `liftStations[i].well.pos`; the page now draws it there.
+- **On the sphere** the rule missed crossings (streets are chords that sag by different amounts), and long corridors were laid
+  through foundations.
+- **Sewers on steep relief** started far below the 8 m limit while the check said 8.0 m (worst 22.55 m).
+- A chord with a voice near the plate's lowest mode never finished; `metricsOf` measured 432 Hz for any chord.
+- **Adapters:** 13 of the 24 dungeon maps already in the Octave game cannot be finished (a lamp or bones block a one-cell
+  gallery); 42 maps from 14 cities now have a way out. Also refused: spheres, bad windows, mods the game would refuse.
+  **The games need their packs regenerated** (`mods/cymatic/*.json`, `js/resonance/oakhaven-plan.js`).
+- A megastructure with the ley and catacombs stopped the build where a corridor was over 500 m long.
+- The page: Run pressed while a city was still building was dropped; pressed chips were unreadable.
+
+### Moved
+- Every city has one more network check, `layer-clearance`. **"Off means off" holds for every plan, but not for every
+  network:** of 23 random profiles without a Phase 9 key, 19 got different pipes; in the six examined 1.7.9 had conflicts
+  there. Cities with a stray street piece under a building, a crowded
+  lift station or sewers under steep relief get new pipes there. Of the ten pinned cities two moved: the sphere town and
+  the three-voice town.
+- Growth follows the street graph, so where the links moved the build order did too (the pinned 432 + 540 Hz town). No plan
+  moved. `test/time.test.mjs` was re-recorded for that and for the added check, and says so.
+
+### Reviews
+- **1.7.9 and Phase 8** (`docs/reviews/PHASE8-REVIEW.md`): 1.7.9 passes with fixes; Phase 8 failed as delivered (the dungeons)
+  and passes with them. 29 mutants.
+- **Phase 9** (`docs/reviews/PHASE9-REVIEW.md`), after the merge: not ready as handed over. Two crashes, pump chambers the
+  clearance rule could not see, links over rivers that were not bridges and four smaller faults, all fixed with a test. 26
+  mutants, 23 caught, 3 survivors without a city that shows them. Its two blocking items: the growth pins are re-recorded with
+  the reason; the network build, slowed by the clearance rule in every city, is back within about 10 % of 1.7.9 (the overlap
+  search reads flat arrays and leaves out pairs that are plainly apart; same bytes). The two timing tests now take the best
+  of three runs; their limits are unchanged. Open: ROADMAP.md.
+
+## Phase 8: the Octave games (2026-12-04, with 1.7.9)
+
+- `src/adapters/octave.js`: `toOctaveGrid` (a city cut into Echoes of the Shattered Octave's cells, the same cells as
+  the game's Pillow scripts), `octaveGridFile`, `toOctaveMod` and `octaveDungeon` (the catacombs and deeps under a
+  great city as a data-only mod the game imports), `rle`/`unrle`.
+- `src/adapters/resonance.js`: `toResonanceZone` (a city's heart laid round a hand-made Resonance zone).
+- CLI: `generate --out x.octave-grid.js` (`--grid`, `--window`, `--cells`, `--key`, `--name`) and
+  `--out x.octave-mod.json` (`--mod-id`, `--city-name`).
+- `test/adapters.test.mjs` (7 tests; `OCTAVE_REPO` runs the game's own validator); the determinism scan reads
+  `src/adapters/`.
+- `ENGINE_VERSION` stays 1.7.9: no shape or byte of any existing output changes (full suite 226 passed, 0 failed, 1 skipped);
+  the adapters are new modules beside the contract, and the games' places tables name 1.7.9.
+- Shown to sleeves as pictures and GIFs before commit: Sol-Luminary's dungeons walked in the game, the Tiers and Null-Watch
+  against the adapter, the eight great cities' grids, Resonance's Oakhaven before and after.
+
 ## 1.7.9 — the Phase 7 independent review, and its fixes (2026-12-04)
 
 ### Independent review of Phase 7 (f52218e..ba6fd13, 2026-12-04)

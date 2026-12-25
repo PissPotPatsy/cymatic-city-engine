@@ -4,9 +4,9 @@
 // under the utilities and over the metro, every gallery point is within reach of an entrance, and off is nothing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateCity, toJSON } from '../src/cymatic-engine.js';
+import { generateCity, groundOf, toJSON } from '../src/cymatic-engine.js';
 import { buildInfrastructure, WATER, TRANSIT, UTILIDOR, dijkstra } from '../src/infrastructure.js';
-import { LAYER_RULES, layerRegistry, layerClearance, overlaps, foundationDepth, streetSlot, networkLayers, foundationLayer, waterSewerPairs, separationCheck } from '../src/layers.js';
+import { LAYER_RULES, layerRegistry, layerClearance, overlaps, foundationDepth, streetSlot, networkLayers, foundationLayer, waterSewerPairs, separationCheck, liftWells } from '../src/layers.js';
 import { buildCatacombs, catacombLayer, egressCheck } from '../src/underworld.js';
 
 const CAT = { underworld: { catacombs: true } };
@@ -89,6 +89,78 @@ test('the existing layers of every stock city clear each other (7c, run on the p
   }
 });
 
+// Phase 8 review, findings 8 to 10. In 1.7.9 the first had 89 conflicts, the second 413, the third 6; the fourth had 32
+// that the rule did not see, because streets on a sphere are chords that sag by different amounts.
+test('stray street pieces are joined clear of the buildings, and a sphere\'s crossings are seen', () => {
+  for (const p of [{ frequency: 562.2, seed: 225, preset: 'town' }, { chord: [432, 540, 648], preset: 'town' }, { frequency: 432, plate: 'sphere', preset: 'town' }, { chord: [532.7, 665.9], seed: 827, plate: 'sphere' }]) {
+    const { I } = built(p), c = check(I, 'layer-clearance');
+    assert.equal(c.status, 'pass', `${JSON.stringify(p)}: ${c.value}`);
+    // joined into one piece all the same
+    const seen = new Set([0]), stack = [0];
+    while (stack.length) for (const ei of I.graph.adj[stack.pop()]) for (const v of [I.graph.edges[ei].a, I.graph.edges[ei].b]) if (!seen.has(v)) { seen.add(v); stack.push(v); }
+    assert.equal(seen.size, I.graph.nodes.length, `${JSON.stringify(p)}: the street graph is in pieces`);
+  }
+});
+// 1.8.0 reports the rule in every city, which showed lift stations whose pit went through other pipes, and long corridors
+// of a spherical megastructure laid through foundations.
+test('lift stations stand clear: a pump chamber where the sewer runs in a tunnel, else a pit slid along its sewers', () => {
+  const chambers = built({ frequency: 432, preset: 'megastructure', shellChord: [648], gravity: 0.38 }), G = chambers.I.graph, tunnel = new Map(chambers.I.utilidors.map((u) => [u.edge, u]));
+  assert.equal(check(chambers.I, 'layer-clearance').status, 'pass', check(chambers.I, 'layer-clearance').value);
+  assert.ok(chambers.I.sewer.liftStations.length > 5);
+  chambers.I.sewer.liftStations.forEach((ls, i) => {
+    const own = chambers.I.sewer.pipes.filter((p) => p.up === ls.node || p.down === ls.node), w = liftWells(G, chambers.I.sewer.pipes, chambers.I.sewer.liftStations)[i];
+    if (own.every((p) => tunnel.has(p.edge))) assert.equal(w.top, Math.min(...own.map((p) => tunnel.get(p.edge).depth)), 'a chamber starts at its tunnel\'s crown');
+    else assert.equal(w.top, 0);
+    assert.ok(w.bottom > w.top + 2);
+  });
+  const far = built({ preset: 'town', plate: 'square', chord: [300, 360, 432, 520, 624, 750] }).I;
+  assert.equal(check(far, 'layer-clearance').status, 'pass', check(far, 'layer-clearance').value);
+  const slid = far.sewer.liftStations.filter((l) => l.well.along);
+  assert.ok(slid.length, 'no station had to go beyond its own pipes');
+  for (const l of slid) { // its path is a chain of sewers from its node, and it stands over the last of them
+    let at = new Set([l.node]);
+    for (const e of l.well.along) { const E = far.graph.edges[e]; assert.ok(far.sewer.pipes.some((p) => p.edge === e)); assert.ok(at.has(E.a) || at.has(E.b), 'the chain breaks'); at = new Set([E.a, E.b]); }
+    const E = far.graph.edges[l.well.along.at(-1)], A = far.graph.nodes[E.a].pos, B = far.graph.nodes[E.b].pos, L = Math.hypot(B[0] - A[0], B[2] - A[2]), P = l.well.pos;
+    assert.ok(Math.abs((P[0] - A[0]) * (B[2] - A[2]) - (P[2] - A[2]) * (B[0] - A[0])) / L <= 1.501, 'it stands off its sewer');
+    assert.ok(l.well.shift <= 90);
+  }
+  const round = built({ preset: 'megastructure', plate: 'sphere', seed: 693, chord: [668.4, 206.7] }).I; // 557 conflicts with the ground taken at the chord
+  assert.equal(check(round, 'layer-clearance').status, 'pass', check(round, 'layer-clearance').value);
+});
+// Phase 9 review: a tunnel can run deeper than the sewer it carries was sized at. The chamber's box then had its floor over
+// its roof (6 m and 3.78 m here), and a pipe through such a box counts as clear of it.
+test('a pump chamber reaches below its tunnel\'s crown, however shallow its sewer was sized', () => {
+  const { I } = built({ chord: [432, 540], preset: 'megastructure', gravity: 0.38, seed: 5, terrain: { mode: 'valleys', canals: true, rivers: true } }), wells = liftWells(I.graph, I.sewer.pipes, I.sewer.liftStations);
+  const chambers = wells.filter((w) => w.chamber); assert.ok(chambers.length > 5);
+  assert.ok(chambers.some((w) => I.sewer.liftStations[w.lift].fromDepth < w.top - 1), 'no tunnel here is deeper than its sewer');
+  for (const w of wells) assert.ok(w.bottom >= w.top + LAYER_RULES.lift.sump, `well ${w.lift}: from ${w.top} m down to ${w.bottom} m`);
+  assert.equal(check(I, 'layer-clearance').status, 'pass', check(I, 'layer-clearance').value);
+});
+// Phase 9 review: the banks were tried one whole side after the other, so a clear place 9 m off lost to one 12 m off.
+test('a wet well beside its sewer stands at the nearest clear place on either bank', () => {
+  const { L, I } = built({ chord: [404.7, 674.8, 315], preset: 'town', plate: 'square', gravity: 0.38, terrain: { mode: 'relief', rivers: true } }), ground = groundOf(L), G = I.graph, S = I.sewer;
+  const others = layerRegistry(L, I).filter((x) => !['lift', 'metro', 'station'].includes(x.name)), beside = S.liftStations.filter((s) => s.well.aside); assert.ok(beside.length);
+  for (const s of beside) {
+    const P = G.nodes[s.node].pos, tried = [];
+    for (const p of S.pipes) if (p.up === s.node || p.down === s.node) {
+      const Q = G.nodes[p.up === s.node ? p.down : p.up].pos, v = Q.map((x, k) => x - P[k]), l = Math.hypot(...v);
+      for (const k of [3, 6, 9, 12]) if (k < s.well.shift) for (const side of [k, -k]) tried.push({ ...s, k, well: { ...s.well, pos: ground([P[0] - (v[2] / l) * side, 0, P[2] + (v[0] / l) * side]), axis: v.map((x) => x / l) } });
+    }
+    const wells = networkLayers(G, { pipes: S.pipes, liftStations: tried }).find((x) => x.name === 'lift'), hit = new Set(layerClearance(L, G, [wells, ...others], { keep: Infinity, focus: new Set([0]) }).conflicts.map((c) => c.elements[c.layers.indexOf('lift')]));
+    const nearer = tried.find((_, i) => !hit.has(i));
+    assert.equal(nearer?.k, undefined, `the well of node ${s.node} stands ${s.well.shift} m off, ${nearer?.k} m is clear`);
+  }
+});
+test('two streets that cross on a sphere are compared, however differently they sag', () => {
+  // two chords 40 m and 200 m long, crossing at the pole of a 500 m sphere: the long one hangs 10 m lower
+  const R = 500, on = (x, z) => [x, Math.sqrt(R * R - x * x - z * z), z];
+  const graph = { nodes: [on(-20, 0), on(20, 0), on(0, -100), on(0, 100)].map((pos) => ({ pos })), edges: [{ a: 0, b: 1, w: 6 }, { a: 2, b: 3, w: 6 }] };
+  const el = (edge, a, b) => ({ edge, a, b, offset: 0, width: 0.4, top: [2, 2], bottom: [2.4, 2.4] });
+  const layers = [{ name: 'x', kind: 'street', clearance: 0.3, elements: [el(0, 0, 1)] }, { name: 'y', kind: 'street', clearance: 0.3, elements: [el(1, 2, 3)] }];
+  const r = layerClearance({ meta: { plate: 'sphere', world: { sphereRadius: R } } }, graph, layers);
+  assert.equal(r.conflictCount, 1, 'the crossing is missed');
+});
+
 test('the rule holds for every pair, by a brute force that shares none of the builder\'s geometry', () => {
   for (const p of [{ frequency: 300, preset: 'town', magic: CAT }, { frequency: 432, preset: 'megastructure', magic: CAT }]) {
     const { L, I } = built(p), layers = [...layerRegistry(L, I), catacombLayer(I.graph, I.underworld.catacombs.galleries)];
@@ -119,6 +191,9 @@ test('the rule at its margins: the larger clearance, a band passing through anot
   const x = layerClearance(L, G, [sewer([el(E, e.a, e.b, 0, 0.5, [1, 5], [1.3, 5.3])]), water([el(E, e.a, e.b, 0, 0.5, [3, 3], [3.2, 3.2])])]);
   assert.equal(x.conflictCount, 1, 'a band passing through another between the compared points');
   assert.ok(x.worst.gap < 0, JSON.stringify(x.worst));
+  // two pipes falling the same way along one street, one written from a to b and one from b to a: 0.6 m apart all along
+  const down = layerClearance(L, G, [sewer([el(E, e.a, e.b, 0, 0.5, [2, 4], [2.4, 4.4])]), water([el(E, e.b, e.a, 0, 0.5, [5, 3], [5.4, 3.4])])]);
+  assert.equal(down.conflictCount, 0, `each end is compared with the same end: ${JSON.stringify(down.worst)}`);
   // round a bend (a node of two streets), a gallery on one street meets the sewer of the next where their strips
   // overlap; neither is on the other's street, and the rule still compares them
   const n = G.nodes.findIndex((v, i) => v.deg === 2 && G.edges.filter((q) => q.a === i || q.b === i).length === 2);
@@ -238,6 +313,16 @@ test('catacombs fit: under every utility on their street by 1 m, over the metro 
   assert.equal(check(I, 'layer-clearance').status, 'pass');
 });
 
+// Phase 9 review (1.7.9 too): a corridor over 500 m long has a middle that no entrance at a street corner is near enough
+// to, and the build stopped with "entrance placement did not converge".
+test('egress: a street too long for any entrance to reach its middle has no gallery, and the city is built', () => {
+  const p = { chord: [432, 540, 648], preset: 'megastructure', magic: { ley: true, ...CAT } }, { I } = built(p), c = I.underworld.catacombs;
+  assert.ok(I.graph.edges.some((e) => e.len > 2 * c.egress), 'no street here is that long');
+  assert.ok(c.galleries.length > 500 && c.galleries.every((g) => g.length <= 2 * c.egress));
+  assert.ok(c.skipped.long > 0 && I.stats.catacombs.skipped === c.skipped.metro + c.skipped.bridge + c.skipped.long, JSON.stringify(c.skipped));
+  assert.equal(check(I, 'catacomb-egress').status, 'pass', check(I, 'catacomb-egress').value);
+  assert.equal(check(I, 'layer-clearance').status, 'pass', check(I, 'layer-clearance').value);
+});
 test('egress: no gallery point is farther than 250 m from an entrance, by a separate search; removing an entrance can break it', () => {
   for (const p of [{ frequency: 432, magic: { ley: true, ...CAT } }, { frequency: 432, terrain: 'relief', magic: { ley: true, ...CAT } }]) {
     const { I } = built(p), c = I.underworld.catacombs;
@@ -270,7 +355,8 @@ test('egress: no gallery point is farther than 250 m from an entrance, by a sepa
 test('off is nothing: no underworld gives the same networks and no layers; {} and catacombs: false are off', () => {
   const plain = built({ frequency: 300, preset: 'town' });
   assert.equal(plain.I.underworld, undefined); assert.equal(plain.I.layers, undefined);
-  assert.ok(!plain.I.checks.some((c) => c.id === 'layer-clearance' || c.id === 'catacomb-egress'));
+  assert.ok(!plain.I.checks.some((c) => c.id === 'catacomb-egress'));
+  assert.equal(check(plain.I, 'layer-clearance').status, 'pass', 'the rule is reported in every city');
   const strip = (I) => JSON.stringify({ ...I, stats: { ...I.stats }, graph: undefined });
   for (const magic of [{ underworld: {} }, { underworld: { catacombs: false } }, { underworld: false }, { underworld: { catacombs: false, deeps: false } }]) {
     const { L, I } = built({ frequency: 300, preset: 'town', magic });
@@ -353,4 +439,30 @@ test('metro stations are boxes in the registry, along their line, slid clear of 
   const centred = reg.map((Ly) => (Ly.name === 'station' ? { ...Ly, elements: Ly.elements.map((e, i) => (i === moved ? { ...e, pos: I.transit.stations[moved].pos } : e)) } : Ly));
   const rc = layerClearance(L, I.graph, centred);
   assert.ok(rc.byPair['foundation/station']?.conflicts > 0, `centred on its node, the box meets a foundation: ${JSON.stringify(rc.byPair)}`);
+});
+
+test('a lift station\'s well: from the street to its sump, entered by its own sewers only (Phase 8 review)', () => {
+  const { L, I } = built({ frequency: 300, preset: 'town' }), G = I.graph, lift = layerRegistry(L, I).find((x) => x.name === 'lift');
+  assert.ok(lift.elements.length > 0 && lift.elements.length === I.sewer.liftStations.length);
+  lift.elements.forEach((w, i) => {
+    const ls = I.sewer.liftStations[i], out = I.sewer.pipes.find((p) => p.up === ls.node);
+    assert.equal(w.top, 0); assert.deepEqual([w.length, w.width], [3, 3]);
+    assert.ok(Math.abs(w.bottom - (ls.fromDepth + out.diameter + 1.5)) <= 0.0051, `the well reaches 1.5 m below its sewer's invert: ${w.bottom}, sewer in at ${ls.fromDepth}`);
+  });
+  // a well over a sewer: its own enters it, any other runs through it
+  const E = G.edges.findIndex((e) => e.len > 40 && !e.bridge), e = G.edges[E], A = G.nodes[e.a].pos, B = G.nodes[e.b].pos;
+  const sewer = { name: 'sewer', kind: 'street', clearance: LAYER_RULES.clearance.sewer, elements: [{ edge: E, a: e.a, b: e.b, offset: 0, width: 0.5, top: [3, 3], bottom: [3.5, 3.5] }] };
+  const well = (node) => ({ name: 'lift', kind: 'box', clearance: LAYER_RULES.clearance.lift, elements: [{ node, pos: A.map((x, k) => (x + B[k]) / 2), axis: B.map((x, k) => x - A[k]), length: 3, width: 3, top: 0, bottom: 6 }] });
+  const other = G.nodes.findIndex((_, n) => n !== e.a && n !== e.b);
+  assert.equal(layerClearance(L, G, [sewer, well(e.a)]).conflictCount, 0);
+  assert.equal(layerClearance(L, G, [sewer, well(other)]).conflictCount, 1);
+  // one that slid along its sewers is entered by those and by no other (Phase 9 review: every sewer passed)
+  const slid = (along) => { const w = well(other); w.elements[0].along = along; return w; }, elsewhere = G.edges.findIndex((x, i) => i !== E);
+  assert.equal(layerClearance(L, G, [sewer, slid([elsewhere, E])]).conflictCount, 0);
+  assert.equal(layerClearance(L, G, [sewer, slid([elsewhere])]).conflictCount, 1);
+  // and a pump chamber opens off the tunnels at its node only
+  const tunnel = { name: 'utilidor', kind: 'street', clearance: LAYER_RULES.clearance.utilidor, elements: [{ edge: E, a: e.a, b: e.b, offset: 0, width: 4, top: [6, 6], bottom: [9, 9] }] };
+  const chamber = (node) => { const w = well(node); Object.assign(w.elements[0], { top: 6, bottom: 9, chamber: true }); return w; };
+  assert.equal(layerClearance(L, G, [tunnel, chamber(e.a)]).conflictCount, 0);
+  assert.equal(layerClearance(L, G, [tunnel, chamber(other)]).conflictCount, 1);
 });

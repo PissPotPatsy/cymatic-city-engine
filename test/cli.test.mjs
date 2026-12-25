@@ -9,6 +9,8 @@ import { parseArgs, run, isMain } from '../bin/cymatic.mjs';
 import { createServer, PAGE } from '../bin/cymatic-mcp.mjs';
 import { generateCity, toJSON } from '../src/cymatic-engine.js';
 import { buildInfrastructure } from '../src/infrastructure.js';
+import { cityAt } from '../src/simulation.js';
+import { toOctaveGrid, planRadius, unrle } from '../src/adapters/octave.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CLI = join(ROOT, 'bin', 'cymatic.mjs'), MCP = join(ROOT, 'bin', 'cymatic-mcp.mjs'), REPORTER = join(ROOT, 'test', 'quiet-reporter.mjs');
@@ -171,4 +173,27 @@ test('quiet reporter prints failures and totals only, and says why a file could 
   assert.equal(broken.status, 1);
   assert.match(broken.stdout, /does-not-exist\.mjs/);
   assert.match(broken.stdout, /FAILED: 0 passed, 1 failed/);
+});
+
+test('CLI writes the Octave formats: window, cells, key and name reach the grid, a year keeps the plan\'s scale, and the city\'s name reaches the mod (Phase 8 review)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cli-')), UNDER = '{"frequency":300,"preset":"town","magic":{"underworld":{"catacombs":true,"deeps":true}}}';
+  const grid = (...args) => { const f = join(dir, 'g.octave-grid.js'); assert.equal(cli('generate', '-f', '300', '--preset', 'town', '--out', f, ...args).code, 0); const mod = { exports: {} }; new Function('module', 'window', readFileSync(f, 'utf8'))(mod, undefined); return { ...mod.exports, text: readFileSync(f, 'utf8') }; };
+  const L = generateCity({ frequency: 300, preset: 'town' }), want = ['--window', '-1,1,-0.5,0.5', '--cells', '40,20'];
+  const g = grid(...want, '--key', 'abcdef', '--name', 'PLACE');
+  assert.match(g.text, /const PLACE = /);
+  assert.deepEqual([g.w, g.h, g.key], [40, 20, 'abcdef']);
+  assert.deepEqual(g.rows.map(unrle), toOctaveGrid(L, { window: [-1, 1, -0.5, 0.5], w: 40, h: 20, key: 'abcdef' }).rows);
+  // the window is in radii of the whole city, so a year of its growth is drawn cell for cell under the plan (it was
+  // drawn in radii of what stood: year 10 at 7.6 m a cell, the plan at 34.5)
+  const y = grid(...want, '--year', '40'), year = cityAt(L, { year: 40 }).layout;
+  assert.deepEqual(y.rows.map(unrle), toOctaveGrid(year, { window: [-1, 1, -0.5, 0.5], w: 40, h: 20, radius: planRadius(L) }).rows);
+  assert.equal(toOctaveGrid(year, { w: 40, h: 40, radius: planRadius(L) }).cellM, toOctaveGrid(L, { w: 40, h: 40 }).cellM);
+  assert.match(y.text, /year 40 of 100/);
+  assert.throws(() => toOctaveGrid(L, { w: 9, h: 9, radius: 0 }), /radius/);
+  const f = join(dir, 'm.octave-mod.json');
+  assert.equal(cli('generate', UNDER, '--out', f, '--mod-id', 'little_town', '--city-name', 'Little Town').code, 0);
+  const m = JSON.parse(readFileSync(f, 'utf8'));
+  assert.deepEqual([m.id, m.name], ['little_town', 'Under Little Town']);
+  assert.ok(m.maps.length && m.maps.every((x) => x.name.startsWith('Little Town: ')));
+  assert.throws(() => cli('generate', UNDER, '--out', f), /--mod-id/);
 });
