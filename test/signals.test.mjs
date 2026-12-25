@@ -111,6 +111,22 @@ test('on a test grid the delay equals Webster by hand', () => {
   close((P.stats.meanTripMin - plain.stats.meanTripMin) * 60, pc * ((2 / 3) * (west.delay + wait[0]) + (1 / 3) * (south.delay + wait[1])), 0.5, 'seconds a commuter loses');
 });
 
+test('the warrant by hand: three arterial legs, or four ways and a busy street', () => {
+  const pts = [[0, 0], [-100, 0], [100, 0], [0, 100], [0, -100]], at = (kinds, busy) => { const { infra } = bare(pts.slice(0, kinds.length + 1), kinds.map((k, i) => [0, i + 1, k]), []); return signalWarrant(infra.graph, 0, kinds.map((_, i) => (i === 0 ? busy : 0))); };
+  assert.equal(at(['boulevard', 'boulevard', 'wall'], 0), 'arterial', 'a T of arterials'); assert.equal(at(['boulevard', 'boulevard', 'spoke'], 1), null, 'a side street joins one');
+  assert.equal(at(['boulevard', 'boulevard', 'spoke', 'spoke'], 0.31), 'volume'); assert.equal(at(['boulevard', 'boulevard', 'spoke', 'spoke'], 0.3), null);
+  assert.equal(at(['boulevard', 'boulevard', 'spoke', 'service'], 1), null, 'a service road is no fourth way');
+});
+
+test('trips that go home run the other way through the junction', () => {
+  const { layout, infra } = bare([[0, 0], [-500, 0], [500, 0], [0, -500], [0, 500]], [[1, 0], [0, 2], [3, 0], [0, 4]], [[1, 20000, 0], [2, 0, 12000]]);
+  const P = people(layout, infra, { signals: true, trips: 'all' }), A = P.allTrips, legs = P.signals.junctions[0].legs, east = legs.find((l) => l.edge === 0).flow, west = legs.find((l) => l.edge === 1).flow;
+  assert.equal(P.stats.peakHour, 7);
+  // before noon 4 % of commutes go home, 23 % of shopping, 16 % of the rest, 29 % of social trips; school never leaves the homes
+  let known = 0, home = 0; for (const [k, h] of [['commute', 0.04], ['shopping', 0.23], ['other', 0.16]]) { const cars = (A.byHour[k][7] * A.byPurpose[k].modeShare.car) / A.byPurpose[k].occupancy; known += cars; home += h * cars; }
+  const social = east + west - known; assert.ok(social > 0 && west > 0); close(west, home + 0.29 * social, 1e-6 * (east + west), 'homeward cars');
+});
+
 test('signals stand exactly where the rule asks for them', () => {
   const c = city({ frequency: 432 }), P = people(c.layout, c.infra, { signals: true }), G = c.infra.graph, have = new Set(P.signals.junctions.map((j) => j.node));
   assert.ok(have.size >= 10, `${have.size} signals`);
@@ -142,6 +158,7 @@ test('full junctions get more passes, and the queues at them shorten', () => {
   try {
     const three = people(c.layout, c.infra, { signals: true, iterations: 3 }).stats.signals, more = people(c.layout, c.infra, { signals: true }).stats.signals;
     assert.ok(three.worstSaturation > 1 && three.passes === 3, `${three.worstSaturation}`); assert.ok(more.passes > 3 && more.passes <= SIGNALS.maxPasses);
+    assert.equal(three.unmet, 0, 'a junction that rerouted traffic fills has its signal'); assert.equal(more.unmet, 0);
     assert.ok(more.worstSaturation < three.worstSaturation && more.meanDelaySec < three.meanDelaySec, `${more.meanDelaySec} s against ${three.meanDelaySec} s`);
   } finally { TRAFFIC.laneCapacity = saved; SIGNALS.satFlow = sat; }
 });
