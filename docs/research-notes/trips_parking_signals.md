@@ -38,14 +38,14 @@ parked arrays: 2,151, 4,323, 288, 2,010, 518. School's parked array is thin (288
   carried over, only their proportions. [C]
 - What draws a trip: jobs for shopping and other, residents for school (schools stand where people live), both for social.
   The engine has no shops, schools or parks as such. [C]
-- Every trip runs between a home and a place. Trips from place to place (about a third) are not chained. [C]
+- Every trip runs between a home and a place. Trips from place to place (22 % of all in the survey, [T]) are not chained. [C]
 - One mode model for all purposes: children drive no less than anyone else. [C]
 
 ## Signals (`SIGNALS`)
 
 | Number | Value | Tag |
 |---|---|---|
-| Delay | d = C(1−λ)²/2(1−λx) + x²/2q(1−x) − 0.65 (C/q²)^⅓ x^(2+5λ) | [S] Webster 1958 as restated in TTI report 30-1, pp. 10–11 (https://library.ctr.utexas.edu/hostedPDFs/tti/30-1.pdf). The first two terms are legible there; the scan of the third is poor, and it agrees with the form in common use |
+| Delay | d = C(1−λ)²/2(1−λx) + x²/2q(1−x) − 0.65 (C/q²)^⅓ x^(2+5λ) | [S] Webster 1958 as restated in TTI report 30-1, pp. 10–11 (https://library.ctr.utexas.edu/hostedPDFs/tti/30-1.pdf). The scan is poor in the third term; the whole expression is also in Akgüngör, NACTO copy (https://nacto.org/wp-content/uploads/analytical_delay_models_for_signalized_intersections_akgungor.pdf) |
 | Cycle | C = (1.5 L + 5)/(1 − Y) | [S] FHWA Signal Timing Manual, eq. 6-1 (https://ops.fhwa.dot.gov/publications/fhwahop08024/chapter6.htm) |
 | Cycle limits | 60 s shortest (HCM quick method); 120 s preferred most for four legs | [S] same chapter |
 | Lost time | 4 s a phase | [S] same manual, §3.3.3 |
