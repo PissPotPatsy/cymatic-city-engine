@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { generateCity, fieldPreview, toJSON, resolveTerrain } from '../src/cymatic-engine.js';
 import { buildInfrastructure } from '../src/infrastructure.js';
-import { simulate } from '../src/simulation.js';
+import { simulate, cityAt } from '../src/simulation.js';
 import { designWall, wallForces, gradeLimit, gradedGround, wallMesh, piecesOf } from '../src/earthworks.js';
 import { cityOf, query, ask } from '../src/query.js';
 import { toGLB, toGeoJSON } from '../src/export.js';
@@ -179,4 +179,15 @@ test('streets crowded into one place are cut at their joints, however many pairs
   roads.push({ a: [100, 0, 0], b: [120, 0, 0], w: 4, kind: 'ring' }, { a: [110, 0, -10], b: [110, 0, 10], w: 4, kind: 'ring' }); // two that cross
   const { pieces, nodes } = piecesOf(roads);
   assert.equal(pieces.length, roads.length + 2); assert.equal(nodes.length, 2 * roads.length + 1);
+});
+
+// Phase 9 review: at year 20 the check counted the 5,846 wall sections of the finished plan beside the 124 that stood, and
+// a shell not yet begun had "25 gates".
+test('a year of growth says which of its checks measure the finished plan', () => {
+  const says = (L, id) => /finished plan/.test(L.checks.find((c) => c.id === id).value);
+  const land = generateCity({ frequency: 300, preset: 'town', terrain: { mode: 'relief', relief: 15, rivers: true, earthworks: true } }), shell = generateCity({ frequency: 432, shellChord: [648], preset: 'megastructure' });
+  for (const [L, ids] of [[land, ['street-grade', 'bridge-ramps', 'wall-stability', 'earth-balance', 'river-crossings']], [shell, ['shell-wall', 'voice-streets']]]) {
+    const early = cityAt(L, { year: 20 }).layout, last = cityAt(L, { year: 100 }).layout; assert.ok(early.roads.length < L.roads.length);
+    for (const id of ids) { assert.ok(says(early, id), `${id}: ${early.checks.find((c) => c.id === id).value}`); assert.ok(!says(L, id)); if (last.roads.length === L.roads.length) assert.ok(!says(last, id)); }
+  }
 });

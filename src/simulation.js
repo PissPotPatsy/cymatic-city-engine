@@ -292,11 +292,14 @@ export function frameAt(layout, sched, year) {
     sub.wards = r.wards; sub.stats.wards = r.stats;
   }
   sub.checks = checksFor(sub.meta, sub.stats);
+  // these are measured on the finished plan (its waters, works, gates and voices), not on the streets open this year: say so
+  if (roads.length < layout.roads.length) sub.checks = sub.checks.map((c) => (PLAN_CHECKS.includes(c.id) || (c.id === 'street-grade' && meta.terrain.earthworks) ? { ...c, value: `${c.value} (the finished plan)` } : c));
   if (sched.feedback) sub.checks.push(feedbackCheck(layout, sched, year));
   const stats = { year, ...cs, roadSegments: roads.length };
   return { year, layout: sub, infra: inf, stats };
 }
 
+const PLAN_CHECKS = ['river-crossings', 'bridge-ramps', 'wall-stability', 'earth-balance', 'shell-wall', 'voice-streets'];
 // What land value did to a year of growth: the value its floor area stands on, against the wave alone.
 function feedbackCheck(layout, sched, year) {
   const { landValue, plain, share } = sched.feedback;
