@@ -37,7 +37,7 @@ export function parseArgs(argv, readStdin = () => readFileSync(0, 'utf8')) {
   const args = [...argv];
   if (args.length && COMMANDS.includes(args[0])) out.command = args.shift();
   const num = (v, name) => { const x = Number(v); if (!Number.isFinite(x)) throw new Error(`--${name} needs a number, got "${v}"`); return x; };
-  const shorthand = {};
+  const shorthand = {}, traffic = {}; // --signals, --parking and --trips add to the profile's own traffic key
   while (args.length) {
     const a = args.shift();
     const val = () => { if (!args.length) throw new Error(`${a} needs a value`); return args.shift(); };
@@ -52,6 +52,10 @@ export function parseArgs(argv, readStdin = () => readFileSync(0, 'utf8')) {
       case '--material': shorthand.material = val(); break;
       case '--terrain': shorthand.terrain = val(); break;
       case '--fantasy': shorthand.enforce = false; break;
+      case '--signals': traffic.signals = true; break;
+      case '--parking': traffic.parking = true; break;
+      case '--trips': traffic.trips = val(); break;
+      case '--value-growth': out.valueGrowth = true; break;
       case '--year': out.flags.year = num(val(), 'year'); break;
       case '--horizon': out.flags.horizon = num(val(), 'horizon'); break;
       case '--format': out.flags.format = val().toLowerCase(); break;
@@ -91,6 +95,10 @@ export function parseArgs(argv, readStdin = () => readFileSync(0, 'utf8')) {
     out.profile = p && typeof p === 'object' && p.input && typeof p.input === 'object' ? { ...p.input } : { ...p };
   }
   Object.assign(out.profile, shorthand);
+  if (Object.keys(traffic).length) out.profile.traffic = { ...(out.profile.traffic ?? {}), ...traffic };
+  if (out.valueGrowth) out.profile.growth = { ...(out.profile.growth ?? {}), valueFeedback: out.profile.growth?.valueFeedback || true };
+  delete out.valueGrowth;
+  if (Object.keys(traffic).length && (out.command === 'summary' || out.command === 'checks')) out.flags.people = true; // asked for traffic: show it
   if (out.profile.frequency === undefined && out.profile.chord === undefined) out.profile.frequency = 432;
   return out;
 }
@@ -119,6 +127,10 @@ export function summarize(city, flags = {}) {
   if (flags.people) {
     const P = city.people.stats;
     out.people = { meanCommuteMin: r1(P.meanTripMin), modeShare: Object.fromEntries(Object.entries(P.modeShare ?? {}).map(([k, v]) => [k, Math.round(v * 1000) / 1000])), congestedKm: r1(P.congestedKm) };
+    if (P.trips) out.people.trips = { perDay: Math.round(P.trips.perDay), meanMin: r1(P.trips.meanMin), carShare: Math.round(P.trips.modeShare.car * 1000) / 1000, peakHour: P.trips.peakHour };
+    if (P.signals) out.people.signals = { count: P.signals.count, meanDelaySec: r1(P.signals.meanDelaySec), worstDelaySec: r1(P.signals.worstDelaySec) };
+    if (P.parking) out.people.parking = { spaces: P.parking.spaces, fullPct: r1(100 * P.parking.occupancy), searchMin: r1(P.parking.meanSearchMin), cellsOver: P.parking.overCells };
+    if (L.meta.traffic) { const pc = city.people.checks; out.people.checks = { total: pc.length, notPassing: (flags.all ? pc : notPassing(pc)).map(({ id, status, value }) => ({ id, status, value })) }; }
   }
   return out;
 }
@@ -140,6 +152,8 @@ function summaryText(S) {
     lines.push(checkLine('infra checks', checks));
   }
   if (S.people) lines.push(`people meanCommuteMin ${fmt(S.people.meanCommuteMin)} · congestedKm ${fmt(S.people.congestedKm)} · modes ${Object.entries(S.people.modeShare).map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join(' ')}`);
+  for (const k of ['trips', 'signals', 'parking']) if (S.people?.[k]) lines.push(`${k} ` + Object.entries(S.people[k]).map(([n, v]) => `${n} ${fmt(v)}`).join(' · '));
+  if (S.people?.checks) lines.push(checkLine('people checks', S.people.checks));
   return lines.join('\n');
 }
 
@@ -170,6 +184,9 @@ streams     a profile of - is read from standard input; --out - with --format wr
 
 profile     JSON string or file.json, or -f/--frequency, --chord 432,540[:w], --plate circle|square|sphere,
             --preset town|city|megastructure|alien, --seed, --Q, --gravity, --material, --terrain flat|relief|valleys, --fantasy
+traffic     --signals (signals, turns), --parking (spaces by zone, search time), --trips all (school, shopping, leisure
+            and other beside the commute); summary and checks then show the people stage too
+growth      --value-growth: with --year, land value shares the densification order with the wave
 output      text by default; --json for machine-readable; --strict exits 2 when any check fails (with --infra, the networks' too)`;
 
 // flags that only mean something to `generate`, and the formats each applies to
@@ -215,9 +232,9 @@ export function run(argv, io = {}) {
     return 0;
   }
   const city = build();
-  const withInfra = !!(a.flags.infra || a.flags.people);
+  const withInfra = !!(a.flags.infra || a.flags.people), withTraffic = !!(a.flags.people && city.layout.meta.traffic);
   // --strict judges every check the command looked at: the plan's, and the networks' when they were asked for
-  const failing = () => [...city.layout.checks, ...(withInfra ? city.infra.checks ?? [] : [])].some((c) => c.status === 'fail');
+  const failing = () => [...city.layout.checks, ...(withInfra ? city.infra.checks ?? [] : []), ...(withTraffic ? city.people.checks : [])].some((c) => c.status === 'fail');
   switch (a.command) {
     case 'summary': {
       const S = summarize(city, a.flags);
@@ -226,7 +243,7 @@ export function run(argv, io = {}) {
       break;
     }
     case 'checks': {
-      const rows = [...city.layout.checks, ...(withInfra ? city.infra.checks ?? [] : [])].map(({ id, label, value, status, basis }) => ({ id, status, value, label, basis }));
+      const rows = [...city.layout.checks, ...(withInfra ? city.infra.checks ?? [] : []), ...(withTraffic ? city.people.checks : [])].map(({ id, label, value, status, basis }) => ({ id, status, value, label, basis }));
       print(rows, rows.map((c) => `${c.status.padEnd(4)} ${c.id} = ${c.value}  (${c.basis})`).join('\n'));
       break;
     }

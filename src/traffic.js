@@ -17,6 +17,7 @@ export const SIGNALS = {
   rightTurnSec: 5, leftTurnSec: 10, // turn penalties: left costs two standard turns, right one (Rodrigue); the 5 s is a design choice
   maxSaturation: 0.95,             // Webster's delay is evaluated up to here; past it the queue grows for `overHours`
   overHours: 1,
+  maxPasses: 12,                   // passes of the assignment while an approach is still over `maxSaturation`; an easy city stops at people()'s three
 };
 export const PARKING = {
   // spaces per 1,000 sq ft of non-residential floor, and per dwelling (Fairfax County VA, Parking Reimagined):
@@ -365,7 +366,8 @@ const PURPOSES = Object.keys(TRIPS);
 // Destination choice, mode split, parking and routes for every purpose asked for; the shape of people()'s own loop
 // (all-or-nothing on current times, averaged by successive averages) with the extensions in place. `m` brings what
 // people() has already built: { layout, infra, T (its tunables), origins, originCommuters, originResidents, jobsAt,
-// resAt, metro, lanes, capacity, freeMin, bpr, sample, rngOf, iterations, options, onProgress }.
+// resAt, metro, lanes, capacity, freeMin, bpr, sample, rngOf, iterations, maxPasses, options,
+// onProgress }.
 export function assignTrips(m) {
   const { T, origins, options } = m, graph = m.infra.graph, N = graph.nodes.length, E = graph.edges.length;
   const net = turnNetwork(graph, m.layout), names = options.trips === 'all' ? PURPOSES : ['commute'], all = names.length > 1;
@@ -468,7 +470,11 @@ export function assignTrips(m) {
 
   // signals are placed on the city's traffic before it had any: one plain pass draws the destinations and shows it
   if (sig) { pass(0, false).forEach((x, i) => { P[i].arc = x; }); settle(); placeSignals(graph, net, vcNow(), signals); runSignals(graph, net, signals, arcFlow, m.lanes, sig, linkDelay); }
-  for (let it = 1; it <= m.iterations; it++) {
+  // three passes settle a city whose streets are easy; full junctions send traffic back and forth and need more
+  const full = () => sig && [...signals.values()].some((s) => s.timing.saturation > SIGNALS.maxSaturation);
+  let passes = 0;
+  for (let it = 1; it <= m.iterations || (it <= m.maxPasses && full()); it++) {
+    passes = it;
     const loads = pass(it, true), a = 1 / it;
     P.forEach((p, i) => { for (let x = 0; x < p.arc.length; x++) p.arc[x] = (1 - a) * p.arc[x] + a * loads[i][x]; });
     settle();
@@ -503,12 +509,12 @@ export function assignTrips(m) {
       byPurpose, byHour, vehiclesByHour: Array.from({ length: 24 }, (_, h) => P.reduce((s, p, i) => s + sums[i].vehicles * p.hourShare[h], 0)),
       due: Object.fromEntries(P.map((p) => [p.name, Float64Array.from(p.due)])), assigned: Object.fromEntries(P.map((p, i) => [p.name, sums[i].byOrigin])) };
   }
-  if (sig) result.signals = signalReport(graph, signals, arcFlow, vcNow(), sums, P, hour);
+  if (sig) result.signals = signalReport(graph, signals, arcFlow, vcNow(), sums, P, hour, passes);
   if (park) result.parking = parkingReport(m.layout, park, { occupancy, demand, extra, hour: parkHour });
   return result;
 }
 
-function signalReport(graph, signals, arcFlow, vc, sums, P, hour) {
+function signalReport(graph, signals, arcFlow, vc, sums, P, hour, passes) {
   const E = graph.edges.length, delay = new Float64Array(E), weight = new Float64Array(E);
   let served = 0, seconds = 0;
   const junctions = [...signals.values()].sort((a, b) => a.node - b.node).map((s) => {
@@ -522,7 +528,7 @@ function signalReport(graph, signals, arcFlow, vc, sums, P, hour) {
   const cars = P.reduce((s, p, i) => s + sums[i].vehicles * p.hourShare[hour], 0);
   const over = junctions.filter((j) => j.saturation > 1).length, count = junctions.length;
   const stats = { count, arterial: junctions.filter((j) => j.reason === 'arterial').length, volume: junctions.filter((j) => j.reason === 'volume').length, unmet, meanDelaySec: served > 0 ? seconds / served : 0, delayHours: seconds / 3600,
-    delayPerCarSec: cars > 0 ? seconds / cars : 0, meanCycle: count ? junctions.reduce((s, j) => s + j.cycle, 0) / count : 0, worstDelaySec: junctions.reduce((m, j) => Math.max(m, j.delay), 0), worstSaturation: junctions.reduce((m, j) => Math.max(m, j.saturation), 0), over };
+    delayPerCarSec: cars > 0 ? seconds / cars : 0, meanCycle: count ? junctions.reduce((s, j) => s + j.cycle, 0) / count : 0, worstDelaySec: junctions.reduce((m, j) => Math.max(m, j.delay), 0), worstSaturation: junctions.reduce((m, j) => Math.max(m, j.saturation), 0), over, passes };
   const checks = [
     { id: 'signals', label: 'Junctions that need a signal', value: `${count} signal${count === 1 ? '' : 's'}: ${stats.arterial} where arterials meet, ${stats.volume} by volume${unmet ? `; ${unmet} junctions still without one` : ''}`, status: unmet ? 'fail' : 'pass', basis: 'Three or more arterial legs (boulevard, ring, wall), or four or more ways with a street over v/c 0.3 at the peak' },
     { id: 'signal-delay', label: 'Delay at the signals', value: count ? `${stats.meanDelaySec.toFixed(0)} s a car, ${stats.worstDelaySec.toFixed(0)} s at the worst; ${over} over capacity` : 'no signals', status: !count ? 'info' : stats.meanDelaySec <= 55 && over === 0 ? 'pass' : stats.meanDelaySec <= 80 && over <= 0.1 * count ? 'warn' : 'fail', basis: 'Webster (1958) with a 60–120 s cycle from the critical flows and 4 s lost a phase; level of service D ends at 55 s, E at 80 s (HCM)' },

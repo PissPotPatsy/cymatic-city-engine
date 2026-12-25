@@ -135,6 +135,17 @@ test('signals stand exactly where the rule asks for them', () => {
   close(vkt, (P.stats.carKm * TRAFFIC.peakShare) / TRAFFIC.occupancy, 0.01 * vkt, 'vkt');
 });
 
+test('full junctions get more passes, and the queues at them shorten', () => {
+  const c = city(SQUARE), saved = TRAFFIC.laneCapacity, sat = SIGNALS.satFlow;
+  assert.equal(people(c.layout, c.infra, { signals: true }).stats.signals.passes, 3, 'an easy town stops at three');
+  TRAFFIC.laneCapacity = 9; SIGNALS.satFlow = 9; // the same town on lanes a two-hundredth as good
+  try {
+    const three = people(c.layout, c.infra, { signals: true, iterations: 3 }).stats.signals, more = people(c.layout, c.infra, { signals: true }).stats.signals;
+    assert.ok(three.worstSaturation > 1 && three.passes === 3, `${three.worstSaturation}`); assert.ok(more.passes > 3 && more.passes <= SIGNALS.maxPasses);
+    assert.ok(more.worstSaturation < three.worstSaturation && more.meanDelaySec < three.meanDelaySec, `${more.meanDelaySec} s against ${three.meanDelaySec} s`);
+  } finally { TRAFFIC.laneCapacity = saved; SIGNALS.satFlow = sat; }
+});
+
 test('with nothing on, the turn-by-turn router gives the plain commute', () => {
   for (const o of [TOWN, { frequency: 432 }]) {
     const c = city(o), a = c.people, b = people(c.layout, c.infra, { router: 'turns' });

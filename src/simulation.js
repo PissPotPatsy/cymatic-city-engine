@@ -196,11 +196,12 @@ export function schedule(layout, opts = {}) {
     return history;
   };
   const plain = grow((i) => layout.buildings[i].amp, null);
-  // growth.valueFeedback: the commute model is run once, on the finished plan (or its land value is handed in)
+  // growth.valueFeedback: the commute model is run once, on the finished plan (by the quicker of its two routers), or the
+  // land value an earlier schedule of this city found is handed in
   const share = meta.growth?.valueFeedback ?? 0;
   let history = plain, feedback = null;
   if (share > 0) {
-    const landValue = Array.from(opts.landValue ?? people(layout, infra).landValue), pull = blendValue(layout.buildings.map((b) => b.amp), landValue, share);
+    const landValue = Array.from(opts.landValue ?? people(layout, infra, { router: 'turns' }).landValue), pull = blendValue(layout.buildings.map((b) => b.amp), landValue, share);
     if (landValue.some((v) => v > 0)) { history = grow((i) => pull[i], plain); feedback = { share, landValue, plain }; }
   }
 

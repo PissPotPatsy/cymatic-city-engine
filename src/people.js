@@ -8,7 +8,7 @@
 import { mulberry32 } from './cymatic-engine.js';
 import { dijkstra } from './infrastructure.js';
 import { DM } from './detmath.js';
-import { resolveTraffic, assignTrips } from './traffic.js';
+import { SIGNALS, resolveTraffic, assignTrips } from './traffic.js';
 
 export const TRAFFIC = {
   laneCapacity: 1800,      // veh/h per lane (HCM basic capacity for urban arterials with signals ≈ 1,800–1,900)
@@ -109,7 +109,7 @@ export function people(layout, infra, opts = {}) {
   const commutersTotal = Math.min(residents * TRAFFIC.commuters, jobs); // nobody commutes to a job that is not there
   const jobNodes = []; for (let i = 0; i < N; i++) if (jobsAt[i] > 0) jobNodes.push(i);
   const assign = (origins, originCommuters, originResidents, metro, lanes, capacity, freeMin) => assignTrips({ layout, infra, T: TRAFFIC, origins, originCommuters, originResidents, jobsAt, resAt, metro, lanes, capacity, freeMin,
-    bpr: bprMinutes, sample: weightedSample, rngOf: (p) => (p === 0 ? rng : mulberry32(((layout.meta.seed ?? 1) ^ Math.imul(p, 0x85ebca6b) ^ 0x9e3779b9) >>> 0)), iterations, options: ext, onProgress });
+    bpr: bprMinutes, sample: weightedSample, rngOf: (p) => (p === 0 ? rng : mulberry32(((layout.meta.seed ?? 1) ^ Math.imul(p, 0x85ebca6b) ^ 0x9e3779b9) >>> 0)), iterations, maxPasses: opts.iterations == null ? SIGNALS.maxPasses : iterations, options: ext, onProgress });
   if (!commutersTotal || !jobNodes.length) {
     // nobody to move: the full result shape, all zero, so anything reading it still works
     const modeShare = { walk: 0, metro: 0, car: 0 }, lanesArr = Int8Array.from(graph.edges.map(laneCount)), capArr = Float64Array.from(graph.edges.map(edgeCapacity));

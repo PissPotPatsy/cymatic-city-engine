@@ -61,14 +61,15 @@ test('the densest districts move towards the most accessible', () => {
   const look = (s, year) => { // how built up each district is against its plan, and the access a floor stands at
     const floor = new Array(D).fill(0), full = new Array(D).fill(0), acc = new Array(D).fill(0), n = new Array(D).fill(0); let f = 0, fa = 0;
     s.history.forEach((h) => { const x = L.buildings[h.building], area = x.w * x.d, g = h.generations.filter((y) => y.year <= year).at(-1); full[x.district] += area * x.floors; acc[x.district] += access[h.building]; n[x.district]++; if (g) { floor[x.district] += area * g.floors; f += area * g.floors; fa += area * g.floors * access[h.building]; } });
-    return { rho: spearman(floor.map((v, i) => v / full[i]), acc.map((v, i) => v / n[i])), access: fa / f };
+    const real = n.map((v, i) => i).filter((i) => n[i] > 0); // district ids may skip a number
+    return { rho: spearman(real.map((i) => floor[i] / full[i]), real.map((i) => acc[i] / n[i])), access: fa / f };
   };
   for (const year of [50, 75, 90]) {
     const x = look(a, year), y = look(b, year);
-    if (process.env.CYMATIC_SHOW) console.log(year, x, y);
     assert.ok(y.access > x.access, `year ${year}: floors stand at access ${y.access.toFixed(3)}, ${x.access.toFixed(3)} without`);
     assert.ok(y.rho >= x.rho, `year ${year}: rank correlation of district build-up and access ${y.rho.toFixed(2)}, ${x.rho.toFixed(2)} without`);
   }
+  assert.ok(look(b, 75).rho > look(a, 75).rho, 'and strictly so at three quarters of the way');
   assert.ok(Math.abs(look(a, 100).access - look(b, 100).access) < 1e-12, 'and end in the same place');
 });
 
