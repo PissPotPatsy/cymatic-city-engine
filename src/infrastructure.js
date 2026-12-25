@@ -851,9 +851,9 @@ export function buildInfrastructure(layout) {
     return graph.edges.map((e, i) => ({ e, i })).filter(({ e }) => carriedEdge(e)).map(({ e, i }) => {
       const A = graph.nodes[e.a].pos, B = graph.nodes[e.b].pos;
       let depth = UTILIDOR.depth;
-      const steps = Math.max(1, Math.ceil(e.len / 80)), seen = new Set();
+      const steps = Math.max(1, Math.ceil(e.len / (sphere ? 50 : 80))), seen = new Set(); // (a sphere's arc is longer than its chord)
       for (let k = 0; k <= steps; k++) {
-        for (const [bi] of bHash.near(add(A, scale3(sub(B, A), k / steps)), 80 + reach, rings)) {
+        for (const [bi] of bHash.near(onGround(layout, add(A, scale3(sub(B, A), k / steps))), 80 + reach, rings)) {
           if (seen.has(bi)) continue; seen.add(bi);
           if (footprintMeets(layout, A, B, layout.buildings[bi], UTILIDOR.width / 2)) depth = Math.max(depth, foundationDepth(layout.buildings[bi]) + LAYER_RULES.clearance.foundation);
         }
@@ -863,36 +863,60 @@ export function buildInfrastructure(layout) {
   })();
 
   // ---- lift-station wet wells: a pit from the street down below the incoming sewer. It sits on the sewer it pumps
-  // from, at its node or slid along one of its pipes (in steps of half a well, up to 30 m), at the first place that
+  // from, at its node or slid along one of its pipes (in steps of half a well, up to 30 m; further only where nothing nearer is clear), at the first place that
   // clears the shallow layers (other sewers, water, cables, utility tunnels, foundations); where none does, at the
-  // place that comes closest, and the clearance rule says so.
+  // place that comes closest, and the clearance rule says so. A station whose sewer runs in a utility tunnel is a pump
+  // chamber of the tunnel.
   if (sewer.liftStations.length) {
     const shallow = [...networkLayers(graph, { pipes: sewer.pipes, mains: water.mains, feeders: power.feeders, transmission: power.transmission, utilidors }), foundationLayer(layout)];
-    const step = LAYER_RULES.lift.size / 2, cands = [];
+    const step = LAYER_RULES.lift.size / 2, cands = [], sideOf = (v, u) => { const s0 = [v[1] * u[2] - v[2] * u[1], v[2] * u[0] - v[0] * u[2], v[0] * u[1] - v[1] * u[0]]; return scale3(s0, 1 / (len3(s0) || 1)); };
+    const tunnelOn = new Map(utilidors.map((u) => [u.edge, u]));
     const pipesAt = new Map();
     for (const p of sewer.pipes) for (const n of [p.up, p.down]) (pipesAt.get(n) ?? pipesAt.set(n, []).get(n)).push(p);
     sewer.liftStations.forEach((ls, i) => {
       const P = graph.nodes[ls.node].pos, own = (pipesAt.get(ls.node) ?? []).slice().sort((x, y) => (x.up === ls.node ? 0 : 1) - (y.up === ls.node ? 0 : 1) || x.edge - y.edge);
       const dirs = own.map((q) => { const o = graph.nodes[q.up === ls.node ? q.down : q.up].pos, v = sub(o, P), l = len3(v) || 1; return { v: scale3(v, 1 / l), max: Math.min(30, l) }; });
       const axis = dirs[0]?.v ?? [1, 0, 0];
+      if (own.length && own.every((q) => tunnelOn.has(q.edge))) ls.well = { chamber: Math.min(...own.map((q) => tunnelOn.get(q.edge).depth)) };
       cands.push({ i, k: 0, pos: P, axis });
       for (const d of dirs) for (let k = step; k <= d.max + 1e-9; k += step) cands.push({ i, k, pos: add(P, scale3(d.v, k)), axis: d.v });
       // last, stepped off the pipe's centre line by up to half a well (it still stands over its own sewer): a narrow
       // street's cable leaves no room on the centre line. Taken only where it comes closer than every place on it.
       const up = sphere ? P : [0, 1, 0];
       for (const d of dirs) {
-        const s0 = [d.v[1] * up[2] - d.v[2] * up[1], d.v[2] * up[0] - d.v[0] * up[2], d.v[0] * up[1] - d.v[1] * up[0]], side = scale3(s0, 1 / (len3(s0) || 1));
+        const side = sideOf(d.v, up);
         for (let k = 0; k <= d.max + 1e-9; k += step) for (const o of [0.5, -0.5, 1, -1, 1.5, -1.5]) cands.push({ i, k, pos: add(add(P, scale3(d.v, k)), scale3(side, o)), axis: d.v });
       }
     });
-    const liftOf = (c) => ({ ...sewer.liftStations[c.i], well: { pos: c.pos, axis: c.axis } });
-    const layer = networkLayers(graph, { pipes: sewer.pipes, liftStations: cands.map(liftOf) }).find((L) => L.name === 'lift');
-    const short = new Float64Array(cands.length);
-    const r = layerClearance(layout, graph, [layer, ...shallow], { keep: Infinity, focus: new Set([0]) });
-    for (const c of r.conflicts) { const k = c.layers[0] === 'lift' ? c.elements[0] : c.elements[1]; short[k] = Math.max(short[k], c.need - c.gap); }
-    const best = new Map();
-    cands.forEach((c, j) => { const b = best.get(c.i); if (b === undefined || short[j] < short[b] - 1e-9) best.set(c.i, j); });
-    for (const [i, j] of best) sewer.liftStations[i].well = { pos: cands[j].pos, axis: cands[j].axis, shift: cands[j].k };
+    const liftOf = (c) => ({ ...sewer.liftStations[c.i], well: { ...sewer.liftStations[c.i].well, pos: c.pos, axis: c.axis, ...(c.along ? { along: c.along } : null) } });
+    const best = new Map(); // station → [candidate, how far short of its clearances]
+    const place = (cs) => {
+      const layer = networkLayers(graph, { pipes: sewer.pipes, liftStations: cs.map(liftOf) }).find((L) => L.name === 'lift');
+      const short = new Float64Array(cs.length);
+      for (const c of layerClearance(layout, graph, [layer, ...shallow], { keep: Infinity, focus: new Set([0]) }).conflicts) { const k = c.layers[0] === 'lift' ? c.elements[0] : c.elements[1]; short[k] = Math.max(short[k], c.need - c.gap); }
+      cs.forEach((c, j) => { const b = best.get(c.i); if (b === undefined || short[j] < b[1] - 1e-9) best.set(c.i, [c, short[j]]); });
+    };
+    place(cands);
+    // where nothing on its own pipes is clear, on along the sewers they lead to, nearest first
+    const farther = [];
+    for (const [i, [, short]] of best) {
+      if (!(short > 0)) continue;
+      const from = sewer.liftStations[i].node, seen = new Set([from]);
+      let front = [{ node: from, gone: 0, along: [] }];
+      while (front.length) {
+        front.sort((x, y) => x.gone - y.gone || x.node - y.node);
+        const { node, gone, along } = front.shift();
+        for (const q of (pipesAt.get(node) ?? []).slice().sort((x, y) => x.edge - y.edge)) {
+          const far = q.up === node ? q.down : q.up;
+          if (seen.has(far)) continue; seen.add(far);
+          const S = graph.nodes[node].pos, v = sub(graph.nodes[far].pos, S), l = len3(v) || 1, side = sideOf(v, sphere ? S : [0, 1, 0]), path = [...along, q.edge];
+          if (along.length) for (let k = step / 2; k <= Math.min(l, WELL_REACH - gone); k += step) for (const o of [0, 0.5, -0.5, 1, -1, 1.5, -1.5]) farther.push({ i, k: gone + k, pos: add(add(S, scale3(v, k / l)), scale3(side, o)), axis: scale3(v, 1 / l), along: path });
+          if (gone + l < WELL_REACH) front.push({ node: far, gone: gone + l, along: path });
+        }
+      }
+    }
+    if (farther.length) place(farther);
+    for (const [i, [c]] of best) sewer.liftStations[i].well = { ...liftOf(c).well, shift: c.k };
   }
 
   // ---- transit: stations at the strongest building of each district, tunnels along an MST of street paths
@@ -1128,7 +1152,10 @@ export function buildInfrastructure(layout) {
 
 // Does a strip from A to B, `half` to either side, pass under any building? The buildings are held in a grid by the
 // cells their bounding circles touch, so a query reads only the cells along the strip.
+const WELL_REACH = 90; // m: how far along its own sewers a lift station may stand from its node
 const LINK_REACH = 400; // m: how far a stray piece looks for a link that keeps off the buildings
+// a long street on a sphere is a chord that sinks below the ground: the ground over a point of it
+const onGround = (layout, X) => (layout.meta.plate === 'sphere' ? scale3(norm3(X), layout.meta.world.Rs) : X);
 function footprintTest(layout, half) {
   const cell = 30, sphere = layout.meta.plate === 'sphere', grid = new Map(), flat = (P) => (sphere ? P : [P[0], 0, P[2]]);
   const key = (x, y, z) => ((x + 4096) * 8192 + (y + 4096)) * 8192 + (z + 4096), at = (v) => Math.floor(v / cell);
@@ -1140,10 +1167,10 @@ function footprintTest(layout, half) {
     }
   });
   return (P, Q) => {
-    const A = flat(P), B = flat(Q), n = Math.max(1, Math.ceil(dist(A, B) / (cell / 2)));
+    const A = flat(P), B = flat(Q), n = Math.max(1, Math.ceil(dist(A, B) / (cell / (sphere ? 3 : 2))));
     let last = null;
     for (let i = 0; i <= n; i++) {
-      const X = add(A, scale3(sub(B, A), i / n)), k = key(at(X[0]), sphere ? at(X[1]) : 0, at(X[2]));
+      const X = onGround(layout, add(A, scale3(sub(B, A), i / n))), k = key(at(X[0]), sphere ? at(X[1]) : 0, at(X[2]));
       if (k === last) continue; last = k;
       if ((grid.get(k) ?? []).some((bi) => footprintMeets(layout, P, Q, layout.buildings[bi], half))) return true;
     }

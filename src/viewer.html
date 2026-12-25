@@ -486,6 +486,7 @@ textarea { font: 400 var(--step--1)/1.3 var(--mono); resize: vertical; }
         <div class="inline chord-add">
           <button type="button" id="search-add">+ constraint</button>
           <button type="button" id="search-example" title="12 radial boulevards, a central plaza, under 30 lift stations">Example</button>
+          <label class="check" for="search-chord"><input type="checkbox" id="search-chord"><span>Search chords of two or three voices instead of single frequencies</span></label>
           <label class="field" for="search-budget" style="flex:1">Cities to build<input type="number" id="search-budget" min="2" max="80" step="1" value="16"></label>
           <button class="primary" id="search-run" style="align-self:end">Search</button>
         </div>
@@ -957,7 +958,7 @@ function show(L) {
   markSearchStale();
   askMarker = null; $("ask-answer").textContent = ""; $("ask-details").hidden = true; // the world was rebuilt, and the answer was about the last city
   peopleResult = null; roadEdges = null; peopleLayout = null; $("people-stats").replaceChildren(); $("people-checks").replaceChildren(); $("people-progress").textContent = "";
-  { const eraOpt = $("paint").querySelector('option[value="era"]'); eraOpt.hidden = eraOpt.disabled = !L.meta.chord; if ($("paint").value !== "era" || !L.meta.chord) $("paint").value = "none"; } // era colouring survives regenerating a chord, and is offered only for one
+  { const eraOpt = $("paint").querySelector('option[value="era"]'); eraOpt.hidden = eraOpt.disabled = !eraVoices(L.meta); if ($("paint").value !== "era" || !eraVoices(L.meta)) $("paint").value = "none"; } // era colouring survives regenerating a chord, and is offered only for one
   L.infraToOBJ = infraToOBJ; // the worker cannot send functions; the exporter needs this hook
   $("busy").hidden = true; $("pick").hidden = true; selected = null;
   // paint the plate from the settings this city was built with, not whatever the sliders say now
@@ -1764,7 +1765,8 @@ function describe(kind, r, L) {
         ["Foundations", `${fmt(foundationDepth(r))} m deep`], ...(r.elevation != null ? [["Ground", `${fmt(r.elevation)} m`]] : []), ["Amplitude", fmt(r.amp, 2)], ["Phase", r.polarity > 0 ? "+" : "−"], ["District", r.district],
         ...(r.ward != null ? (() => { const w = L.wards?.[r.ward]; const bi = L.buildings.indexOf(r); return [["Ward", `${r.ward + 1}${w ? ` (gravity ×${w.gravity}, material ×${w.strength})` : ""}`], ...(w && w.dependent.buildings.includes(bi) ? [["Stands", "only while the ward holds"]] : [])]; })() : []),
         ...(lat ? [["Residents", Math.round(lat.residents)], ["Jobs", Math.round(lat.jobs)], ["Service line", `${fmt(lat.length, 0)} m to street node ${lat.node}`]] : []),
-        ...(r.era != null && L.meta.chord ? [["Built by", `voice ${r.era + 1} (${fmtHz(L.meta.chord[r.era].hz)} Hz)`]] : []),
+        ...(r.part ? [["Stands in", r.part === "shell" ? "the outer shell" : "the interior"]] : []),
+        ...(r.era != null && eraVoices(L.meta) ? [["Built by", voiceName(L.meta, r.era)]] : []),
         ...(peopleResult ? (() => { const bi = L.buildings.indexOf(r); return bi < 0 ? [] : [["Land value", `${Math.round(100 * peopleResult.landValue[bi])} / 100`], ["Access to jobs", lat ? `${Math.round(100 * peopleResult.access[lat.node])} / 100` : "—"], ["Market zoning", peopleResult.emergentZone[bi] + (peopleResult.emergentZone[bi] === r.zone ? "" : ` (the wave says ${r.zone})`)]]; })() : []),
       ] };
     }
@@ -1776,9 +1778,10 @@ function describe(kind, r, L) {
       const grade = planLen > 0 && L.meta.terrain?.mode !== "flat" ? [["Grade", `${fmt(100 * Math.abs(rise) / planLen, 1)} %`]] : [];
       const tr = peopleResult ? roadTraffic(L.roads.indexOf(r)) : null;
       const traffic = tr ? [["Peak flow", `${Math.round(tr.flow)} veh/h both ways`], ["Load", `${Math.round(100 * tr.vc)} % of capacity · ${tr.speed.toFixed(0)} km/h`], ["Lanes", `${tr.lanes} (${tr.lanesNeeded} needed)`]] : [];
-      if (r.era != null && L.meta.chord) {
+      if (r.gate != null) traffic.unshift(["Gate", `${r.gate + 1} of ${L.gates.length}, through the shell's wall`]);
+      if (r.era != null && eraVoices(L.meta)) {
         const f = r.follows ?? r.era;
-        traffic.unshift(["Follows", `voice ${f + 1}'s sand lines (${fmtHz(L.meta.chord[f].hz)} Hz)`]);
+        traffic.unshift(["Follows", `the sand lines of ${voiceName(L.meta, f)}`]);
         if (f !== r.era) traffic.unshift(["Laid by", `voice ${r.era + 1}${r.era === 0 ? ", the old city" : ""}, before voice ${f + 1} broke ground`]);
       }
       return { title: `${r.bridge ? "Bridge · " : ""}${r.kind[0].toUpperCase()}${r.kind.slice(1)} street`, color: ROAD[r.kind], pos: r.a, size: r.w * 4, rows: [["Width", `${fmt(r.w)} m`], ["Segment", `${fmt(dist3(r.a, r.b))} m`], ...grade, ...(r.bridge ? [["Deck", `${fmt(L.meta.terrain.waterLevel + L.meta.terrain.freeboard)} m, ${fmt(L.meta.terrain.freeboard)} m above the water`]] : []), ...traffic] };
@@ -2013,11 +2016,13 @@ const roadTraffic = (ri) => { // the busiest edge on a drawn road segment
 };
 const valueColor = new THREE.Color(), valueLo = new THREE.Color("#2f3a40"), valueHi = new THREE.Color("#ffd27a"), disagree = new THREE.Color("#e36b5e");
 const ZONE_COLOR = { core: "#ffb347", mixed: "#d9c27a", residential: "#7fa6b8", green: "#4d8a4a" };
-const ERA_COLOR = ["#e3905f", "#63a9be", "#b7d36b", "#c58be0", "#ecd06a", "#7f8ee6"]; // a chord has up to six voices
+const ERA_COLOR = EXPORT_COLORS.era; // twelve: a chord of six inside a shell of six
+// "voice 2 (540 Hz)"; the shell's voices are counted after the interior's
+function voiceName(meta, era) { const vs = eraVoices(meta), inside = vs.length - (meta.shellChord?.length ?? 0); return `${era < inside ? `voice ${era + 1}` : `the shell's voice ${era - inside + 1}`} (${fmtHz(vs[era].hz)} Hz)`; }
 function applyPaint() {
   const mode = $("paint").value;
   const needsPeople = ["traffic", "value", "zoning", "parking"].includes(mode);
-  if (!layout || mode === "none" || (needsPeople && !peopleResult) || (mode === "era" && !layout.meta.chord)) { restoreColors(["road", "building"]); invalidate(); return; }
+  if (!layout || mode === "none" || (needsPeople && !peopleResult) || (mode === "era" && !eraVoices(layout.meta))) { restoreColors(["road", "building"]); invalidate(); return; }
   for (const m of pickTargets) {
     const kind = m.userData.kind;
     if (kind === "road") {
@@ -2112,7 +2117,7 @@ async function runAsk(text) {
     const r = await ask("ask", { text, k, loose: $("ask-loose").checked });
     if (r.gen !== genSeq || layout !== forLayout) return;
     const A = r.A;
-    $("ask-answer").textContent = A.answer;
+    $("ask-answer").textContent = A.answer + (A.readAs && A.readAs !== text.trim() ? ` (Read as: ${A.readAs}?)` : "");
     $("ask-details").hidden = false; $("ask-query").textContent = JSON.stringify(A.understood, null, 1); renderTable(A.rows);
     clearAskMarks(); clearImpact(true);
     const u = A.understood ?? {};
@@ -2179,11 +2184,12 @@ $("search-run").addEventListener("click", async () => {
   if (searching) { searching.cancel?.(); return; }
   const constraints = searchRows.filter((r) => r.metric && (typeof r.value === "boolean" || Number.isFinite(r.value)));
   if (!constraints.length) { $("search-status").textContent = "Add at least one constraint."; return; }
-  const base = { ...engineParams() }; delete base.frequency; delete base.chord; // the search chooses the frequency; chords are not searched
+  const base = { ...engineParams() }; delete base.frequency; delete base.chord; // the search chooses the frequency, or the chord
+  const chords = $("search-chord").checked;
   const budget = Math.max(2, Math.min(80, parseInt($("search-budget").value, 10) || 16));
   const snapshot = structuredClone({ ...params, voices: [], weight0: 1 });
   $("search-results").replaceChildren(); $("search-stale").hidden = true; $("search-status").textContent = "Scanning the plate's frequencies…";
-  searching = runSearch({ base, constraints, budget, top: 6, seed: params.seed }, (i, n) => { $("search-status").textContent = `Building candidate cities: ${i} of ${n}`; });
+  searching = runSearch({ base, constraints, budget, top: 6, seed: params.seed, ...(chords ? { vary: { chord: true } } : {}) }, (i, n) => { $("search-status").textContent = `Building candidate cities: ${i} of ${n}`; });
   $("search-run").textContent = searching.cancel ? "Stop" : "Searching…"; $("search-run").disabled = !searching.cancel;
   try {
     const S = await searching.promise;
@@ -2193,11 +2199,12 @@ $("search-run").addEventListener("click", async () => {
     $("search-results").replaceChildren(...list.map((c) => {
       const li = document.createElement("li");
       const pill = document.createElement("span"); pill.className = `pill ${c.feasible ? "pass" : "warn"}`; pill.textContent = c.feasible ? "fits" : "close";
-      const label = document.createElement("span"); label.textContent = `${fmtHz(c.profile.frequency)} Hz · ${c.dominant}`;
+      const label = document.createElement("span"); const vs = c.profile.chord ? c.profile.chord.map((v) => (typeof v === "object" ? v : { hz: v, weight: 1 })) : null;
+      label.textContent = `${vs ? vs.map((v) => fmtHz(v.hz)).join(" + ") : fmtHz(c.profile.frequency)} Hz · ${c.dominant}`;
       const load = document.createElement("button"); load.type = "button"; load.textContent = "Load"; load.style.padding = "2px 8px";
       // the settings the search ran with, plus what it chose: the loaded city is the one it measured
       load.addEventListener("click", () => {
-        params = { ...structuredClone(snapshot), theme: params.theme, frequency: c.profile.frequency, Q: c.profile.Q ?? snapshot.Q, plate: c.profile.plate ?? snapshot.plate, ...(c.profile.driveOffset != null ? { driveOffset: c.profile.driveOffset } : {}) };
+        params = { ...structuredClone(snapshot), theme: params.theme, frequency: vs ? vs[0].hz : c.profile.frequency, ...(vs ? { weight0: vs[0].weight ?? 1, voices: vs.slice(1).map((v) => ({ hz: v.hz, weight: v.weight ?? 1 })) } : {}), Q: c.profile.Q ?? snapshot.Q, plate: c.profile.plate ?? snapshot.plate, ...(c.profile.driveOffset != null ? { driveOffset: c.profile.driveOffset } : {}) };
         regenerate(0);
       });
       const basis = document.createElement("span"); basis.className = "basis"; basis.textContent = Object.entries(c.metrics).map(([k, v]) => `${METRICS[k]?.label ?? k} ${typeof v === "number" ? (Number.isInteger(v) ? v : v.toFixed(2)) : v === true ? "yes" : v === false ? "no" : v}`).join(" · ");

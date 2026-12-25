@@ -101,13 +101,15 @@ export function networkLayers(graph, { pipes, mains, feeders, transmission, util
   return out;
 }
 // A lift station's wet well: a box at its node, along the pipe it pumps into, from the street down to the incoming
-// invert plus the sump. The sewers that start or end at its node enter it.
+// invert plus the sump. The sewers that start or end at its node, and the ones it was slid along (`well.along`), enter
+// it. Where its own sewer runs in a utility tunnel the station is a pump chamber of that tunnel (`well.chamber`, the
+// tunnel's crown): it opens off the tunnels at its node instead of coming down from the street through them.
 export function liftWells(graph, pipes, liftStations) {
   const out = new Map(pipes.map((p) => [p.up, p]));
   return liftStations.map((ls, i) => {
     const p = out.get(ls.node), P = ls.well?.pos ?? graph.nodes[ls.node].pos, Q = p ? graph.nodes[p.down].pos : [P[0] + 1, P[1], P[2]];
     const D = p ? p.diameter : 0, axis = ls.well?.axis ?? [Q[0] - P[0], Q[1] - P[1], Q[2] - P[2]];
-    return { lift: i, node: ls.node, pos: P, axis, length: LAYER_RULES.lift.size, width: LAYER_RULES.lift.size, top: 0, bottom: Math.round((ls.fromDepth + D + LAYER_RULES.lift.sump) * 100) / 100 };
+    return { lift: i, node: ls.node, pos: P, axis, length: LAYER_RULES.lift.size, width: LAYER_RULES.lift.size, top: ls.well?.chamber ?? 0, ...(ls.well?.chamber === undefined ? null : { chamber: true }), ...(ls.well?.along ? { along: ls.well.along } : null), bottom: Math.round((ls.fromDepth + D + LAYER_RULES.lift.sump) * 100) / 100 };
   });
 }
 export const foundationLayer = (layout) => layerOf('foundation', layout.buildings.map((b, i) => ({ building: i, top: 0, bottom: foundationDepth(b) })), 'footprint');
@@ -238,9 +240,11 @@ export function overlaps(layout, graph, layers, visit, focus = null) {
   });
   const junction = (n) => graph.nodes[n].deg >= LAYER_RULES.junctionDegree;
   // a utility that meets a utility tunnel enters it; a station is its own line's box
+  const touches = (S, W) => S.a === W.node || S.b === W.node, intoWell = (S, W) => touches(S, W) || !!W.along?.includes(S.edge); // S: a street element, W: a wet well
   const enters = (a, b, A, B) => (a === 'utilidor' && CARRIED.has(b)) || (b === 'utilidor' && CARRIED.has(a)) || (a === 'metro' && b === 'station') || (a === 'station' && b === 'metro')
     || (a === 'deep' && b === 'shaft') || (a === 'shaft' && b === 'deep') // a shaft opens into its deep road
-    || (a === 'sewer' && b === 'lift' && (A.a === B.node || A.b === B.node)) || (a === 'lift' && b === 'sewer' && (B.a === A.node || B.b === A.node)); // a sewer that starts or ends at a lift station enters its well
+    || (a === 'sewer' && b === 'lift' && intoWell(A, B)) || (a === 'lift' && b === 'sewer' && intoWell(B, A)) // a sewer that starts or ends at a lift station enters its well
+    || (a === 'utilidor' && b === 'lift' && !!B.chamber && touches(A, B)) || (a === 'lift' && b === 'utilidor' && !!A.chamber && touches(B, A)); // a pump chamber opens off its own tunnels
   for (const k of [...grid.keys()].sort((a, b) => a - b)) { // order never depends on insertion
     const list = grid.get(k), cz = (k % CELLS) - HALF, cy = (Math.floor(k / CELLS) % CELLS) - HALF, cx = Math.floor(k / (CELLS * CELLS)) - HALF;
     for (let x = 0; x < list.length; x++) for (let y = x + 1; y < list.length; y++) {

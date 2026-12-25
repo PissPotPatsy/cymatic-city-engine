@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateCity, toJSON } from '../src/cymatic-engine.js';
 import { buildInfrastructure, WATER, TRANSIT, UTILIDOR, dijkstra } from '../src/infrastructure.js';
-import { LAYER_RULES, layerRegistry, layerClearance, overlaps, foundationDepth, streetSlot, networkLayers, foundationLayer, waterSewerPairs, separationCheck } from '../src/layers.js';
+import { LAYER_RULES, layerRegistry, layerClearance, overlaps, foundationDepth, streetSlot, networkLayers, foundationLayer, waterSewerPairs, separationCheck, liftWells } from '../src/layers.js';
 import { buildCatacombs, catacombLayer, egressCheck } from '../src/underworld.js';
 
 const CAT = { underworld: { catacombs: true } };
@@ -100,6 +100,32 @@ test('stray street pieces are joined clear of the buildings, and a sphere\'s cro
     while (stack.length) for (const ei of I.graph.adj[stack.pop()]) for (const v of [I.graph.edges[ei].a, I.graph.edges[ei].b]) if (!seen.has(v)) { seen.add(v); stack.push(v); }
     assert.equal(seen.size, I.graph.nodes.length, `${JSON.stringify(p)}: the street graph is in pieces`);
   }
+});
+// 1.8.0 reports the rule in every city, which showed lift stations whose pit went through other pipes, and long corridors
+// of a spherical megastructure laid through foundations.
+test('lift stations stand clear: a pump chamber where the sewer runs in a tunnel, else a pit slid along its sewers', () => {
+  const chambers = built({ frequency: 432, preset: 'megastructure', shellChord: [648], gravity: 0.38 }), G = chambers.I.graph, tunnel = new Map(chambers.I.utilidors.map((u) => [u.edge, u]));
+  assert.equal(check(chambers.I, 'layer-clearance').status, 'pass', check(chambers.I, 'layer-clearance').value);
+  assert.ok(chambers.I.sewer.liftStations.length > 5);
+  chambers.I.sewer.liftStations.forEach((ls, i) => {
+    const own = chambers.I.sewer.pipes.filter((p) => p.up === ls.node || p.down === ls.node), w = liftWells(G, chambers.I.sewer.pipes, chambers.I.sewer.liftStations)[i];
+    if (own.every((p) => tunnel.has(p.edge))) assert.equal(w.top, Math.min(...own.map((p) => tunnel.get(p.edge).depth)), 'a chamber starts at its tunnel\'s crown');
+    else assert.equal(w.top, 0);
+    assert.ok(w.bottom > w.top + 2);
+  });
+  const far = built({ preset: 'town', plate: 'square', chord: [300, 360, 432, 520, 624, 750] }).I;
+  assert.equal(check(far, 'layer-clearance').status, 'pass', check(far, 'layer-clearance').value);
+  const slid = far.sewer.liftStations.filter((l) => l.well.along);
+  assert.ok(slid.length, 'no station had to go beyond its own pipes');
+  for (const l of slid) { // its path is a chain of sewers from its node, and it stands over the last of them
+    let at = new Set([l.node]);
+    for (const e of l.well.along) { const E = far.graph.edges[e]; assert.ok(far.sewer.pipes.some((p) => p.edge === e)); assert.ok(at.has(E.a) || at.has(E.b), 'the chain breaks'); at = new Set([E.a, E.b]); }
+    const E = far.graph.edges[l.well.along.at(-1)], A = far.graph.nodes[E.a].pos, B = far.graph.nodes[E.b].pos, L = Math.hypot(B[0] - A[0], B[2] - A[2]), P = l.well.pos;
+    assert.ok(Math.abs((P[0] - A[0]) * (B[2] - A[2]) - (P[2] - A[2]) * (B[0] - A[0])) / L <= 1.501, 'it stands off its sewer');
+    assert.ok(l.well.shift <= 90);
+  }
+  const round = built({ preset: 'megastructure', plate: 'sphere', seed: 693, chord: [668.4, 206.7] }).I; // 557 conflicts with the ground taken at the chord
+  assert.equal(check(round, 'layer-clearance').status, 'pass', check(round, 'layer-clearance').value);
 });
 test('two streets that cross on a sphere are compared, however differently they sag', () => {
   // two chords 40 m and 200 m long, crossing at the pole of a 500 m sphere: the long one hangs 10 m lower
