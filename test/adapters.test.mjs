@@ -120,6 +120,22 @@ test('a dungeon\'s exit stays reachable when the stair is cut off: a red test of
   if (m.rows[2][3] === '1' && m.rows[3][2] === '1') assert.throws(() => checkMap(m), /cut off/);
 });
 
+test('a dungeon on a plan drawn by hand: out by the nearest stair, rock behind it, and two dungeons never share ground (Phase 8 review)', () => {
+  // one straight gallery along x with stairs at 0, 10, 30, 200 and 239 m, and a separate one 20 m to the side
+  const at = (x, z = 0) => ({ pos: [x, 0, z] });
+  const infra = { graph: { nodes: [at(-60, 1), at(400, 1), at(-30, 21), at(30, 21)] }, underworld: { catacombs: { width: 2, galleries: [{ a: 0, b: 1 }, { a: 2, b: 3 }], entrances: [at(0), at(10), at(30), at(200), at(239)] } } };
+  const { map, stats } = octaveDungeon(infra, { at: [0, 0, 0], others: [[30, 0, 0], [10, 0, 0], [200, 0, 0]], id: 'x', name: 'x' });
+  checkMap(map);
+  const row = map.rows.findIndex((r) => r.includes('S')), s = map.rows[row].indexOf('S'), x = map.rows[row].indexOf('X');
+  assert.deepEqual([stats.exit, x - s], ['stair', 5], 'the nearest stair, 10 m along');
+  assert.ok(map.rows.every((r) => /^1*$/.test(r.slice(x + 1))), 'what lies only behind the way out is rock');
+  assert.match(map.rows[row + 10], /^1+$/, 'and so is a gallery the stair does not reach');
+  assert.deepEqual(walkMap(map).missed, []);
+  const { stats: two } = toOctaveMod({ layout: { meta: { plate: 'circle', frequency: 100, engine: '0' } }, infra }, { id: 'by_hand', deeps: 0 });
+  const X = two.map((d) => infra.underworld.catacombs.entrances[d.stair].pos[0]);
+  assert.equal(two.length, 2); assert.ok(Math.abs(X[0] - X[1]) >= 80, `stairs at ${X}`);
+});
+
 test('mod settings are refused when the game would refuse them', () => {
   assert.throws(() => toOctaveMod(cityUnder(), { id: 'X1' }), /mod id/);
   assert.throws(() => toOctaveMod(cityUnder(), { id: 'ok_id', catacombs: 3, deeps: 1 }), /at most 3 maps/);

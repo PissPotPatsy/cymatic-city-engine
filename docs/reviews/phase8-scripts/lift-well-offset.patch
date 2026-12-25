@@ -1,0 +1,18 @@
+diff --git a/src/infrastructure.js b/src/infrastructure.js
+index 220c341..e6fcbab 100644
+--- a/src/infrastructure.js
++++ b/src/infrastructure.js
+@@ -841,6 +841,13 @@ export function buildInfrastructure(layout) {
+       const axis = dirs[0]?.v ?? [1, 0, 0];
+       cands.push({ i, k: 0, pos: P, axis });
+       for (const d of dirs) for (let k = step; k <= d.max + 1e-9; k += step) cands.push({ i, k, pos: add(P, scale3(d.v, k)), axis: d.v });
++      // last, stepped off the pipe's centre line by up to half a well (it still stands over its own sewer): a narrow
++      // street's cable leaves no room on the centre line. Taken only where it comes closer than every place on it.
++      const up = sphere ? P : [0, 1, 0];
++      for (const d of dirs) {
++        const s0 = [d.v[1] * up[2] - d.v[2] * up[1], d.v[2] * up[0] - d.v[0] * up[2], d.v[0] * up[1] - d.v[1] * up[0]], side = scale3(s0, 1 / (len3(s0) || 1));
++        for (let k = 0; k <= d.max + 1e-9; k += step) for (const o of [0.5, -0.5, 1, -1, 1.5, -1.5]) cands.push({ i, k, pos: add(add(P, scale3(d.v, k)), scale3(side, o)), axis: d.v });
++      }
+     });
+     const liftOf = (c) => ({ ...sewer.liftStations[c.i], well: { pos: c.pos, axis: c.axis } });
+     const layer = networkLayers(graph, { pipes: sewer.pipes, liftStations: cands.map(liftOf) }).find((L) => L.name === 'lift');
