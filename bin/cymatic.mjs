@@ -25,7 +25,7 @@ import { generateCity, fieldPreview, toJSON, toOBJ, ENGINE_VERSION } from '../sr
 import { cityAt } from '../src/simulation.js';
 import { toGLB, toGLTF, toGeoJSON, toCityJSON } from '../src/export.js';
 import { cityOf, query, ask, metricsOf, agentTools, METRICS } from '../src/query.js';
-import { toOctaveGrid, octaveGridFile, toOctaveMod, OCTAVE_GRID_PRESETS } from '../src/adapters/octave.js';
+import { toOctaveGrid, planRadius, octaveGridFile, toOctaveMod, OCTAVE_GRID_PRESETS } from '../src/adapters/octave.js';
 
 const COMMANDS = ['summary', 'checks', 'metrics', 'query', 'ask', 'generate', 'export', 'tools', 'help'];
 // file formats by extension, longest first (so city.city.json is CityJSON, not plain JSON)
@@ -199,13 +199,14 @@ export function run(argv, io = {}) {
   if (year !== undefined && typeof year !== 'number') throw new Error(`The profile's year must be a number (got ${JSON.stringify(year)})`);
   if (year === undefined && a.flags.horizon !== undefined) throw new Error('--horizon sets the growth a --year is measured in; give --year too');
   if (year !== undefined && typeof horizon !== 'number') throw new Error(`The profile's horizon must be a number of years (got ${JSON.stringify(horizon)})`);
-  let when = null;
+  let wholeRadius = null, when = null;
   const build = () => {
     const { year: _y, horizon: _h, ...planProfile } = a.profile; // the year is applied below, where the flag can win
     const plan = cityOf(generateCity(planProfile));
     if (year === undefined) return plan;
     const frame = cityAt(plan.layout, { year, horizon });
     when = { year: frame.year, horizon };
+    wholeRadius = planRadius(plan.layout);
     return cityOf(frame.layout); // a frame is a complete city with its networks
   };
   if (a.command === 'metrics') {
@@ -270,8 +271,8 @@ export function run(argv, io = {}) {
       if (format === 'octave-grid') {
         if (!a.flags.grid && !a.flags.window) throw new Error(`an Octave grid needs --grid ${Object.keys(OCTAVE_GRID_PRESETS).join('|')} or --window x0,x1,y0,y1 with --cells w,h`);
         if (a.flags.window && !a.flags.cells) throw new Error('--window needs --cells w,h');
-        const g = toOctaveGrid(city.layout, { ...(a.flags.grid ? { preset: a.flags.grid } : {}), ...(a.flags.window ? { window: a.flags.window, w: a.flags.cells[0], h: a.flags.cells[1] } : {}), ...(a.flags.key ? { key: a.flags.key } : {}) });
-        write(file, octaveGridFile(g, { name: a.flags.name ?? 'CYMATIC_GRID', note: `${city.layout.meta.frequency} Hz, engine ${city.layout.meta.engine}.` }));
+        const g = toOctaveGrid(city.layout, { ...(a.flags.grid ? { preset: a.flags.grid } : {}), ...(a.flags.window ? { window: a.flags.window, w: a.flags.cells[0], h: a.flags.cells[1] } : {}), ...(a.flags.key ? { key: a.flags.key } : {}), ...(when ? { radius: wholeRadius } : {}) });
+        write(file, octaveGridFile(g, { name: a.flags.name ?? 'CYMATIC_GRID', note: `${city.layout.meta.frequency} Hz, engine ${city.layout.meta.engine}${when ? `, year ${when.year} of ${when.horizon}` : ''}.` }));
       } else if (format === 'octave-mod') {
         if (!a.flags.modId) throw new Error('an Octave mod needs --mod-id (3-24 characters: a-z, 0-9, _), and --city-name for its titles');
         if (!city.layout.meta.magic?.underworld && !a.profile.magic?.underworld) throw new Error('an Octave mod is the city\'s catacombs and deeps: the profile needs "magic": { "underworld": { "catacombs": true, "deeps": true } }');

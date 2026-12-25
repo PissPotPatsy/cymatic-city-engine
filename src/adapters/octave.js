@@ -164,10 +164,17 @@ export function unrle(s) {
   return out;
 }
 
+// A city's radius: how far its streets reach. A year of growth passes its plan's, so its cells lie on the plan's.
+export function planRadius(layout) {
+  let R = 0;
+  for (const r of layout.roads) R = Math.max(R, Math.abs(r.a[0]), Math.abs(r.a[2]), Math.abs(r.b[0]), Math.abs(r.b[2]));
+  return R;
+}
+
 /*
  * A window of a city laid into the game's cells.
  * opts: { preset } or { window: [x0, x1, y0, y1] in city radii (y is the plan's z, down the page), w and h in cells or
- * cellsPerRadius, key, classes, outside, order }. `key` is five or six characters that say what each class becomes:
+ * cellsPerRadius, key, classes, outside, order, radius (metres; default how far this layout's streets reach) }. `key` is five or six characters that say what each class becomes:
  * gulf, street, ring, broad way, house, and the rock outside the plate (the gulf again when there are five). Returns { w, h, key, rows (plain), cellM, counts, format }.
  */
 export function toOctaveGrid(layout, opts = {}) {
@@ -188,8 +195,8 @@ export function toOctaveGrid(layout, opts = {}) {
   }
   const order = o.order ?? ['broad', 'house', 'street'];
   const SS = 4, SW = W * SS, SH = H * SS;
-  let R = 0;
-  for (const r of layout.roads) R = Math.max(R, Math.abs(r.a[0]), Math.abs(r.a[2]), Math.abs(r.b[0]), Math.abs(r.b[2]));
+  const R = o.radius ?? planRadius(layout);
+  if (o.radius != null && !(R > 0 && R < Infinity)) throw new Error('radius is the whole city\'s, in metres');
   const sx = SW / ((X1 - X0) * R), sy = SH / ((Y1 - Y0) * R), cellM = (X1 - X0) * R / W;
   const P = (x, z) => [(x / R - X0) * R * sx, (z / R - Y0) * R * sy];
   const layers = Object.fromEntries(CLASSES.map((k) => [k, new Uint8Array(SW * SH)]));
