@@ -1399,9 +1399,9 @@ function glide(pos, target, t = null) {
   stack.tween = { from: camera.position.clone(), to: pos, tf: controls.target.clone(), tt: target, s0: stack.t, s1: t ?? stack.t, at: performance.now() };
   invalidate();
 }
-function stepStack(now) {
-  const w = stack.tween; if (!w) return;
-  const k = Math.min(1, (now - w.at) / 900), e = k * k * (3 - 2 * k);
+function stepStack(now, at = null) {
+  const w = stack.tween; if (!w || (stack.held && at == null)) return;
+  const k = at ?? Math.min(1, (now - w.at) / 900), e = k * k * (3 - 2 * k);
   camera.position.lerpVectors(w.from, w.to, e); controls.target.lerpVectors(w.tf, w.tt, e); stack.t = w.s0 + (w.s1 - w.s0) * e;
   layStack(); invalidate();
   if (k === 1) { stack.tween = null; if (!stack.on && stack.t === 0) layStack(); }
@@ -2332,7 +2332,8 @@ $("ward-district").addEventListener("click", () => { const d = pickedBuilding?.d
 $("ward-all").addEventListener("click", () => setMagic((m) => { m.wards = [{ where: "all", ...wardValues() }]; }));
 
 // small debugging hook: window.cymatic.layout / camera / controls
-window.cymatic = { get layout() { return layout; }, get sim() { return sim; }, get flows() { return currentFlows; }, get people() { return peopleResult; }, camera, controls, invalidate, focusOn, profile: profileOf, applyProfile, showKeyframe, showImpact, levels: { get list() { return levelsNow; }, get shown() { return [...shown]; }, get apart() { return stack.on; }, get spread() { return stack.t; }, only: showOnly, setApart, offsetOf, visible: () => [...new Set(world.children.filter((m) => m.visible && m.userData.layer).map((m) => m.userData.layer))] }, pickBuilding: (i) => { pickedBuilding = layout.buildings[i]; syncWardButtons(); } };
+window.cymatic = { get layout() { return layout; }, get sim() { return sim; }, get flows() { return currentFlows; }, get people() { return peopleResult; }, camera, controls, invalidate, focusOn, profile: profileOf, applyProfile, showKeyframe, showImpact, levels: { get list() { return levelsNow; }, get shown() { return [...shown]; }, get apart() { return stack.on; }, get spread() { return stack.t; }, only: showOnly, setApart, offsetOf, pose: (k) => { stack.held = k < 1; stepStack(0, k); }, // hold the glide at a moment, to film it
+     visible: () => [...new Set(world.children.filter((m) => m.visible && m.userData.layer).map((m) => m.userData.layer))] }, pickBuilding: (i) => { pickedBuilding = layout.buildings[i]; syncWardButtons(); } };
 applyTheme();
 syncMagicUI();
 regenerate(0);
