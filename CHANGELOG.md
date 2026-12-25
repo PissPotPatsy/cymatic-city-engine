@@ -41,6 +41,8 @@ under *Moved* (`test/baseline-179.test.mjs` pins ten cities).
 - Every city has one more network check, `layer-clearance`. Cities with a stray street piece under a building, a crowded
   lift station or sewers under steep relief get new pipes there. Of the ten pinned cities two moved: the sphere town and
   the three-voice town.
+- Growth follows the street graph, so where the links moved the build order did too (the pinned 432 + 540 Hz town). No plan
+  moved. `test/time.test.mjs` was re-recorded for that and for the added check, and says so.
 
 ### Reviews
 - 1.7.9 and Phase 8: `docs/reviews/PHASE8-REVIEW.md`. Phase 9: `docs/reviews/PHASE9-REVIEW.md`.
