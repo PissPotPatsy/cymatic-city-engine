@@ -368,17 +368,19 @@ function watersOf(plate, { N, cell, E, fill, lakeOf, rivers, lakes }) {
     // a value read between cells is their mean, so all four round a point carry its water
     for (const [r, h] of tops) for (const P of [r.a, r.b]) { const i = Math.floor((P[0] + E) / cell - 0.5), j = Math.floor((P[2] + E) / cell - 0.5); put(i, j, h); put(i + 1, j, h); put(i, j + 1, h); put(i + 1, j + 1, h); }
     for (let c = 0; c < N * N; c++) if (lakeOf[c] >= 0) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) put((c % N) + a, Math.floor(c / N) + b, lakes[lakeOf[c]].level);
-    const neg = new Float64Array(N * N), zero = new Float64Array(N * N), heap = cellHeap(neg, zero), out = new Uint8Array(N * N);
-    for (let c = 0; c < N * N; c++) { neg[c] = -top[c]; if (top[c] > -Infinity) heap.push(c); }
+    // the queue holds entries, each a cell with the level it was reached at: a level never changes while it waits
+    const neg = new Float64Array(N * N), level = [], cells = [], heap = cellHeap(level, cells), out = new Uint8Array(N * N);
+    const reach = (c, h) => { neg[c] = h; level.push(h); cells.push(c); heap.push(cells.length - 1); };
+    for (let c = 0; c < N * N; c++) { neg[c] = -top[c]; if (top[c] > -Infinity) reach(c, neg[c]); }
     if (!heap.size) return () => -Infinity; // no water to stand over
     while (heap.size) {
-      const c = heap.pop(); if (out[c]) continue; out[c] = 1;
+      const c = cells[heap.pop()]; if (out[c]) continue; out[c] = 1;
       const i = Math.floor(c / N), j = c % N;
       for (const [di, dj] of STEPS) {
         const a = i + di, b = j + dj; if (a < 0 || b < 0 || a >= N || b >= N) continue;
         const m = a * N + b; if (out[m]) continue;
         const h = neg[c] + RIVERS.ramp * cell * (di && dj ? Math.SQRT2 : 1);
-        if (h < neg[m]) { neg[m] = h; heap.push(m); }
+        if (h < neg[m]) reach(m, h);
       }
     }
     for (let c = 0; c < N * N; c++) top[c] = -neg[c];

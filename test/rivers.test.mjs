@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { generateCity, fieldPreview, toJSON, resolveTerrain } from '../src/cymatic-engine.js';
 import { buildInfrastructure } from '../src/infrastructure.js';
 import { simulate } from '../src/simulation.js';
-import { drain, RIVERS, ringTriangles } from '../src/hydrology.js';
+import { drain, RIVERS, ringTriangles, buildWaters } from '../src/hydrology.js';
 import { layerRegistry, layerClearance } from '../src/layers.js';
 import { cityOf, query, ask, COLLECTIONS } from '../src/query.js';
 import { toGLB, toGeoJSON } from '../src/export.js';
@@ -231,7 +231,45 @@ test('an island behind a deep moat stays unbuilt: no sewer could be dug to it', 
   assert.equal(L.lakes.length, 1); assert.equal(L.lakes[0].holes.length, 1);
   assert.ok(dry.buildings.filter(isle).length > 10); assert.equal(L.buildings.filter(isle).length, 0); assert.ok(L.buildings.length > 0.5 * dry.buildings.length);
   assert.ok(L.stats.terrain.rivers.islandLots > 0);
+  // the island is a hole in the lake's polygon, wound the other way (RFC 7946)
+  const [ring, hole] = JSON.parse(toGeoJSON(L, { origin: [45, 7] })).features.find((f) => f.properties.kind === 'lake').geometry.coordinates, turn = (r) => r.slice(1).reduce((a, q, k) => a + r[k][0] * q[1] - q[0] * r[k][1], 0);
+  assert.ok(turn(ring) > 0 && turn(hole) < 0, 'the outline counter-clockwise, its island clockwise');
   for (const c of [...L.checks, ...L.infra.checks]) assert.notEqual(c.status, 'fail', `${c.id}: ${c.value}`);
+});
+
+// Phase 9 review: the field was spread with a queue whose keys changed under it, so some cells were settled too low and
+// the approach beside them fell up to 2 m in one 6 m cell.
+test('under deep lakes: utility tunnels dive below the bed, and every plant stands on the side most streets are on', () => {
+  const deep = withNets({ frequency: 432, preset: 'megastructure', terrain: { mode: 'relief', relief: 30, rivers: true } }).infra, c = deep.checks.find((x) => x.id === 'layer-clearance');
+  assert.equal(c.status, 'pass', c.value); assert.ok(deep.utilidors.some((u) => deep.graph.edges[u.edge].bedUnder > 5.5), 'no tunnel passes under a deep bed');
+  const { graph: G, sewer, water, power } = withNets({ ...TOWN, terrain: { mode: 'relief', relief: 30, rivers: true } }).infra, part = new Int32Array(G.nodes.length).fill(-1), size = [];
+  G.nodes.forEach((_, s) => { if (part[s] >= 0) return; const st = [s]; part[s] = size.length; let n = 0; while (st.length) { const u = st.pop(); n++; for (const k of G.adj[u]) { const e = G.edges[k], v = e.a === u ? e.b : e.a; if (!(e.bedUnder > RIVERS.deepest) && part[v] < 0) { part[v] = size.length; st.push(v); } } } size.push(n); });
+  const main = size.indexOf(Math.max(...size)); assert.ok(size.length > 1);
+  for (const [what, list] of [['sewage works', sewer.plants], ['water works', [water.plant]], ['power station', power.plants]]) for (const x of list) assert.equal(part[x.node], main, `a ${what} stands beyond deep water`);
+});
+
+test('an approach never comes down faster than the ramp grade, wherever bridges stand', () => {
+  const E = 800, z = (x, y) => 9 * Math.sin(x / 130) * Math.cos(y / 110) + 0.01 * x, rim = (x, y) => { const k = E / Math.hypot(x, y); return [x * k, y * k]; };
+  const W = buildWaters({ extent: E, waterLevel: -1e9, shore: 2, inside: (x, y) => Math.hypot(x, y) <= E, z, toRim: rim }, { share: 0.002, minLakeDepth: 1 }), tops = new Map();
+  let r = 155; const next = () => (r = (r * 16807) % 2147483647) / 2147483647;
+  for (let k = 0; k < 400; k++) { const x = 1000 * (next() - 0.5), y = 1000 * (next() - 0.5); tops.set({ a: [x, 0, y], b: [x + 8, 0, y] }, 20 * next() - 5); }
+  const deck = W.deckField(tops), c = W.cell, at = (i) => -E + (i + 0.5) * c; let steepest = 0;
+  for (let j = 0; j + 1 < RIVERS.grid; j++) for (let i = 0; i + 1 < RIVERS.grid; i++) { const h = deck(at(i), at(j)); steepest = Math.max(steepest, Math.abs(h - deck(at(i + 1), at(j))) / c, Math.abs(h - deck(at(i), at(j + 1))) / c); }
+  assert.ok(steepest <= RIVERS.ramp + 1e-9, `an approach falls at ${(100 * steepest).toFixed(1)} %`);
+  for (const [road, h] of tops) for (const P of [road.a, road.b]) assert.ok(deck(P[0], P[2]) >= h + 2 - 1e-9, 'a deck under its freeboard');
+});
+
+// Phase 9 review: the links that join stray pieces are laid by the networks, after the plan has made its bridges.
+test('a link that joins a stray piece over a river is a bridge, like any street', () => {
+  const L = withNets({ preset: 'town', plate: 'square', seed: 554, chord: [404.7, 674.8, 315, 530.9, 588.8, 259.6], terrain: { mode: 'valleys', rivers: true } }), near = nearReaches(L, 5), N = L.infra.graph.nodes; let over = 0;
+  for (const [i, e] of L.infra.graph.edges.entries()) {
+    const A = N[e.a].pos, B = N[e.b].pos, steps = Math.ceil(e.len / 2); let wet = false;
+    for (let k = 0; k <= steps && !wet; k++) wet = waterOver(L, near, A[0] + ((B[0] - A[0]) * k) / steps, A[2] + ((B[2] - A[2]) * k) / steps) !== null;
+    if (!wet) continue;
+    if (e.kind === 'service') over++;
+    assert.ok(e.bridge, `street ${i} (${e.kind}, ${e.len.toFixed(0)} m) runs through water`);
+  }
+  assert.ok(over > 0, 'no link crosses water here');
 });
 
 test('the rule can fail: a main or a sewer lifted back to its old depth under a river is seen', () => {

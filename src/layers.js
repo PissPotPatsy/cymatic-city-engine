@@ -105,13 +105,14 @@ export function networkLayers(graph, { pipes, mains, feeders, transmission, util
 // A lift station's wet well: a box at its node, along the pipe it pumps into, from the street down to the incoming
 // invert plus the sump. The sewers that start or end at its node, and the ones it was slid along (`well.along`), enter
 // it. Where its own sewer runs in a utility tunnel the station is a pump chamber of that tunnel (`well.chamber`, the
-// tunnel's crown): it opens off the tunnels at its node instead of coming down from the street through them.
+// tunnel's crown): it opens off the tunnels at its node instead of coming down from the street through them. The sewer lies
+// in the tunnel there, so the chamber's floor is measured from the crown where that is deeper than the sewer was sized at.
 export function liftWells(graph, pipes, liftStations) {
   const out = new Map(pipes.map((p) => [p.up, p]));
   return liftStations.map((ls, i) => {
     const p = out.get(ls.node), P = ls.well?.pos ?? graph.nodes[ls.node].pos, Q = p ? graph.nodes[p.down].pos : [P[0] + 1, P[1], P[2]];
     const D = p ? p.diameter : 0, axis = ls.well?.axis ?? [Q[0] - P[0], Q[1] - P[1], Q[2] - P[2]];
-    return { lift: i, node: ls.node, pos: P, axis, length: LAYER_RULES.lift.size, width: LAYER_RULES.lift.size, top: ls.well?.chamber ?? 0, ...(ls.well?.chamber === undefined ? null : { chamber: true }), ...(ls.well?.along ? { along: ls.well.along } : null), bottom: Math.round((ls.fromDepth + D + LAYER_RULES.lift.sump) * 100) / 100 };
+    return { lift: i, node: ls.node, pos: P, axis, length: LAYER_RULES.lift.size, width: LAYER_RULES.lift.size, top: ls.well?.chamber ?? 0, ...(ls.well?.chamber === undefined ? null : { chamber: true }), ...(ls.well?.along ? { along: ls.well.along } : null), bottom: Math.round((Math.max(ls.fromDepth, ls.well?.chamber ?? 0) + D + LAYER_RULES.lift.sump) * 100) / 100 };
   });
 }
 export const foundationLayer = (layout) => layerOf('foundation', layout.buildings.map((b, i) => ({ building: i, top: 0, bottom: foundationDepth(b) })), 'footprint');

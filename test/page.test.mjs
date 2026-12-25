@@ -326,3 +326,39 @@ test('the Phase 9 switches: each one sets its profile key, the city is the one N
   assert.deepEqual(errors, []);
   await page.close();
 });
+
+// Phase 9 review: the bridge over a river was described by the standing water's level, which a city on dry relief has not.
+test('a bridge over a river says how high its own deck is; Reset closes the cut a sphere\'s stack opened', async (t) => {
+  if (!browser) return t.skip(why);
+  const page = await browser.newPage({ viewport: { width: 1300, height: 850 }, reducedMotion: 'reduce' });
+  await page.goto(`${base}/dist/cymatic-city-standalone.html`);
+  await page.waitForFunction(() => !!window.cymatic?.layout?.infra, null, { timeout: 120000 });
+  const load = async (p, ready) => { await page.evaluate((x) => { window.__was = window.cymatic.layout; window.cymatic.applyProfile(x); }, p); await page.waitForFunction((r) => { const L = window.cymatic.layout; return L !== window.__was && !!L.infra && new Function('L', `return ${r}`)(L); }, ready, { timeout: 180000 }); };
+  await load({ frequency: 300, preset: 'town', terrain: { mode: 'relief', relief: 15, rivers: true } }, '!!L.rivers');
+  // aim at the middle of a bridge and click it, from straight above; the first that is picked is read
+  let seen = null;
+  for (let i = 0; i < 25 && !seen; i++) {
+    const at = await page.evaluate((k) => {
+      const { layout: L, camera, controls, focusOn } = window.cymatic, r = L.roads.filter((x) => x.bridge && Math.hypot(x.a[0] - x.b[0], x.a[2] - x.b[2]) > 3)[k * 9]; if (!r) return null;
+      const mid = [0, 1, 2].map((q) => (r.a[q] + r.b[q]) / 2);
+      focusOn(mid, 20); camera.position.set(mid[0] + 1, mid[1] + 120, mid[2] + 1); controls.update(); camera.updateMatrixWorld();
+      const v = camera.position.clone().set(...mid).project(camera), b = document.querySelector('canvas').getBoundingClientRect();
+      return { x: b.left + ((v.x + 1) / 2) * b.width, y: b.top + ((1 - v.y) / 2) * b.height, deck: Math.min(r.a[1], r.b[1]) };
+    }, i);
+    if (!at) break;
+    await page.waitForTimeout(150); await page.mouse.click(at.x, at.y); await page.waitForTimeout(100);
+    const text = await page.evaluate(() => (document.getElementById('pick').hidden ? '' : document.getElementById('pick').innerText)), m = /Deck\s+([\d.,−-]+) m/.exec(text);
+    if (/Bridge/i.test(text) && m) seen = { text, deck: Number(m[1].replace('−', '-').replace(',', '')), want: at.deck };
+  }
+  assert.ok(seen, 'no bridge could be clicked');
+  assert.ok(Math.abs(seen.deck - seen.want) < 0.06, `the deck is ${seen.want} m up, the page says ${seen.deck}: ${seen.text}`);
+
+  await load({ frequency: 432, preset: 'town', plate: 'sphere' }, 'L.meta.plate === "sphere"');
+  assert.equal(await page.isChecked('#cut-on'), false);
+  await page.evaluate(() => window.cymatic.levels.setApart(true));
+  assert.equal(await page.isChecked('#cut-on'), true, 'a sphere is opened to show its levels');
+  await page.evaluate(() => document.getElementById('lv-reset').click());
+  assert.equal(await page.evaluate(() => window.cymatic.levels.apart), false);
+  assert.equal(await page.isChecked('#cut-on'), false, 'Reset leaves the sphere cut open');
+  await page.close();
+});

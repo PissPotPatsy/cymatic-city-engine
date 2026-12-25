@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { generateCity, fieldPreview, toJSON, resolveTerrain } from '../src/cymatic-engine.js';
 import { buildInfrastructure } from '../src/infrastructure.js';
-import { simulate } from '../src/simulation.js';
-import { designWall, wallForces, gradeLimit, gradedGround, wallMesh } from '../src/earthworks.js';
+import { simulate, cityAt } from '../src/simulation.js';
+import { designWall, wallForces, gradeLimit, gradedGround, wallMesh, piecesOf } from '../src/earthworks.js';
 import { cityOf, query, ask } from '../src/query.js';
 import { toGLB, toGeoJSON } from '../src/export.js';
 import { run } from '../bin/cymatic.mjs';
@@ -167,5 +167,29 @@ test('walls in files and queries, the drawn ground, and --earthworks', { skip: !
   const C = cityOf(L), tall = query(C, { from: 'walls', orderBy: [{ field: 'height', dir: 'desc' }], limit: 1 }).rows[0]; assert.equal(tall.height, Math.max(...L.earthworks.walls.map((w) => w.height)));
   assert.match(ask(C, 'How many retaining walls are there?').answer, new RegExp(`^${L.earthworks.walls.length.toLocaleString('en-US')} sections of retaining wall`));
   assert.ok(ask(C, 'how much earth is moved').answer.startsWith(`${Math.round(L.earthworks.cutM3).toLocaleString('en-US')} m³ cut`));
+  const most = (k) => Math.max(0, ...L.earthworks.walls.filter((w) => w.kind === k).map((w) => w.height)), row = query(C, { from: 'levels', where: [{ field: 'layer', op: '=', value: 'walls' }] }).rows[0];
+  assert.ok(most('cut') > 0 && most('fill') > 0); assert.ok(Math.abs(row.top - most('fill')) < 0.011 && Math.abs(row.bottom + most('cut')) < 0.011, 'a fill wall stands up, a cut wall goes down');
   const out = []; run(['summary', '-f', '300', '--preset', 'town', '--terrain', 'relief', '--earthworks'], { log: (s) => out.push(s) }); assert.match(out.join('\n'), /earthworks cutM3 [\d,]+ · fillM3/);
+});
+
+// Phase 9 review: the pairs of streets already compared were kept in one Set, which holds 16.7 million at most. The alien
+// city { frequency: 474.4, plate: 'square', seed: 880, terrain: { mode: 'valleys', rivers: true, earthworks: true } }
+// stopped with "Set maximum size exceeded".
+test('streets crowded into one place are cut at their joints, however many pairs that is', () => {
+  const roads = []; for (let y = 0; y < 158; y++) for (let x = 0; x < 53; x++) roads.push({ a: [0.75 * x, 0, 0.25 * y], b: [0.75 * x + 0.5, 0, 0.25 * y], w: 4, kind: 'ring' });
+  assert.ok((roads.length * (roads.length - 1)) / 2 > 2 ** 24);
+  roads.push({ a: [100, 0, 0], b: [120, 0, 0], w: 4, kind: 'ring' }, { a: [110, 0, -10], b: [110, 0, 10], w: 4, kind: 'ring' }); // two that cross
+  const { pieces, nodes } = piecesOf(roads);
+  assert.equal(pieces.length, roads.length + 2); assert.equal(nodes.length, 2 * roads.length + 1);
+});
+
+// Phase 9 review: at year 20 the check counted the 5,846 wall sections of the finished plan beside the 124 that stood, and
+// a shell not yet begun had "25 gates".
+test('a year of growth says which of its checks measure the finished plan', () => {
+  const says = (L, id) => /finished plan/.test(L.checks.find((c) => c.id === id).value);
+  const land = generateCity({ frequency: 300, preset: 'town', terrain: { mode: 'relief', relief: 15, rivers: true, earthworks: true } }), shell = generateCity({ frequency: 432, shellChord: [648], preset: 'megastructure' });
+  for (const [L, ids] of [[land, ['street-grade', 'bridge-ramps', 'wall-stability', 'earth-balance', 'river-crossings']], [shell, ['shell-wall', 'voice-streets']]]) {
+    const early = cityAt(L, { year: 20 }).layout, last = cityAt(L, { year: 100 }).layout; assert.ok(early.roads.length < L.roads.length);
+    for (const id of ids) { assert.ok(says(early, id), `${id}: ${early.checks.find((c) => c.id === id).value}`); assert.ok(!says(L, id)); if (last.roads.length === L.roads.length) assert.ok(!says(last, id)); }
+  }
 });

@@ -371,7 +371,8 @@ export function buildInfrastructure(layout) {
   // below each street the lowest bed under it lies; where that is too deep to dig, the networks go round
   const bedUnder = layout.rivers ? new Float64Array(graph.edges.length) : null;
   const beds = bedUnder ? [bedLayer(layout, graph, bedUnder)] : [];
-  if (bedUnder) graph.edges.forEach((e, i) => { if (bedUnder[i] > 0) e.bedUnder = bedUnder[i]; });
+  // (the links that join stray pieces are laid after the plan's bridges: one over water is a bridge too)
+  if (bedUnder) graph.edges.forEach((e, i) => { if (bedUnder[i] > 0) { e.bedUnder = bedUnder[i]; if (e.kind === 'service' || e.kind === 'corridor') e.bridge = true; } });
   const tooDeep = (e) => e.bedUnder > RIVERS.deepest;
   const rng = mulberry32((meta.seed ^ 0x5bd1e995) >>> 0);
 
@@ -917,7 +918,7 @@ export function buildInfrastructure(layout) {
       cands.push({ i, k: 0, pos: P, axis });
       for (const d of dirs) for (let k = step; k <= d.max + 1e-9; k += step) cands.push({ i, k, pos: add(P, scale3(d.v, k)), axis: d.v });
       // where the sewer itself lies under a river, the well stands on the bank beside it, at the end of a side inlet (120 m at most; the nearest place that is clear)
-      if (beds.length) for (const d of dirs) for (const s of [1, -1]) for (let k = 2 * step; k <= 120; k += 2 * step) aside.push({ i, k, aside: true, pos: add(P, [-d.v[2] * s * k, 0, d.v[0] * s * k]), axis: d.v });
+      if (beds.length) for (let k = 2 * step; k <= 120; k += 2 * step) for (const d of dirs) for (const s of [1, -1]) aside.push({ i, k, aside: true, pos: add(P, [-d.v[2] * s * k, 0, d.v[0] * s * k]), axis: d.v });
       // last, stepped off the pipe's centre line by up to half a well (it still stands over its own sewer): a narrow
       // street's cable leaves no room on the centre line. Taken only where it comes closer than every place on it.
       const up = sphere ? P : [0, 1, 0];
@@ -1180,7 +1181,7 @@ export function buildInfrastructure(layout) {
     if (underworld.catacombs) checks.push(egressCheck(underworld.catacombs));
     if (underworld.deeps) checks.push(deepAccessCheck(underworld.deeps));
     const c = underworld.catacombs;
-    if (c) stats.catacombs = { km: c.km, galleries: c.galleries.length, entrances: c.entrances.length, seeds: c.seeds, skipped: c.skipped.metro + c.skipped.bridge };
+    if (c) stats.catacombs = { km: c.km, galleries: c.galleries.length, entrances: c.entrances.length, seeds: c.seeds, skipped: c.skipped.metro + c.skipped.bridge + (c.skipped.long ?? 0) };
     const dp = underworld?.deeps;
     if (dp) stats.deeps = dp.reason ? { reason: dp.reason } : { hz: dp.hz, km: dp.km, depth: dp.depth, shafts: dp.shafts.length, pieces: dp.pieces };
   }
