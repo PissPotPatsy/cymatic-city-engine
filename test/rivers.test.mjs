@@ -80,6 +80,9 @@ test('the flood by itself: levels equal a slow relaxation, water never climbs, e
   const flat = drain(9, new Float64Array(81), new Uint8Array(81).fill(1));
   for (let c = 0; c < 81; c++) { let u = c, hops = 0; while (flat.to[u] >= 0) { u = flat.to[u]; hops++; } assert.equal(hops, Math.min(Math.floor(c / 9), c % 9, 8 - Math.floor(c / 9), 8 - (c % 9))); }
   assert.equal(flat.to[10], 0, 'the lowest index wins a tie');
+  // two passes of one height either side of a hollow: the far one (18) is found first, from the lower rim cell, and the near one (6) still takes the hollow
+  const pass = new Float64Array(25).fill(9); pass[24] = 1; pass[0] = 2; pass[18] = 5; pass[6] = 5; pass[12] = 0;
+  assert.equal(drain(5, pass, new Uint8Array(25).fill(1)).to[12], 6, 'a tie goes to the lower cell, not to the one pushed first');
 });
 
 for (const [name, p] of Object.entries(PLANS)) test(`${name}: every river falls all its way to the rim, a lake or the standing water`, () => {
