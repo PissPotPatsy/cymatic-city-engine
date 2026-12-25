@@ -38,8 +38,8 @@ export const gradeLimit = (kind) => (EARTHWORKS.arterials.includes(kind) ? EARTH
 
 // ---------------------------------------------------------------- one wall
 // Rankine's active pressure on a concrete cantilever wall holding `height` m of level ground with a surcharge.
-// The forces are per metre of wall; both sides of each factor scale with gravity except that nothing here does not,
-// so the factors hold at any g. The surcharge pushes and is never counted as holding the wall down.
+// The forces are per metre of wall. Every one of them is a weight or comes from one, so gravity cancels out of both
+// factors and they hold at any g. The surcharge pushes and is never counted as holding the wall down.
 export function wallForces(height, base) {
   const { soil, surcharge, concrete, friction, footing } = EARTHWORKS;
   const H = height + footing, t = Math.max(0.3, H / 12), toe = 0.25 * base, heel = base - toe - t;
