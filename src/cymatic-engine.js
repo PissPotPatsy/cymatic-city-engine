@@ -10,6 +10,8 @@ import { LAYER_RULES } from './layers.js';
 import { resolveTraffic, resolveGrowth } from './traffic.js';
 import { SHELL, shellGeometry, shellField, partAt, rhoOf, clipToPart, placeGates, longestGap, wallStreet, gateStreets, gateList, wallCheck } from './shell.js';
 import { eraVoices, voiceStreetKm, voiceCheck, VOICES_REPORTED_FROM } from './voices.js';
+import { resolveRivers, buildWaters, waterStats, waterChecks, isletsOf } from './hydrology.js';
+import { resolveEarthworks, piecesOf, gradeStreets, earthworksChecks } from './earthworks.js';
 
 export const ENGINE_VERSION = '1.7.9';
 const TAU = Math.PI * 2;
@@ -455,6 +457,8 @@ export function resolveParams(input = {}) {
   const az = input.azimuthal ?? 'auto';
   if (az !== 'auto' && !(Number.isInteger(az) && az >= 0)) throw new Error('Sphere meridian count must be "auto" or a whole number ≥ 0');
   const material = resolveMaterial(input.material ?? preset.material, preset.custom ? 'concrete' : preset.material);
+  const terrain = resolveTerrain(input.terrain);
+  if (plate === 'sphere') for (const k of ['rivers', 'earthworks']) if (terrain[k]) throw new Error(`terrain.${k} works on the circle and square plates: ${k === 'rivers' ? 'a sphere has no rim for water to leave by' : 'its cuts and walls are laid out on a plane'}`);
   return {
     frequency, plate, presetKey, preset, fundamentalHz, driveOffset, azimuthal: az,
     seed: (input.seed ?? 1) >>> 0,
@@ -464,7 +468,7 @@ export function resolveParams(input = {}) {
     // enforce: physical limits cap the buildings (realism); false reports them as checks only (fantasy)
     enforce: input.enforce !== false,
     inverse: !!input.inverse,
-    terrain: resolveTerrain(input.terrain),
+    terrain,
     chord,
     ...(shellChord ? { shellChord } : null),
     magic: resolveMagic(input.magic, clamp(num(input.gravity ?? preset.gravity, 'Gravity'), 0.05, 5)),
@@ -655,7 +659,14 @@ export function resolveTerrain(t) {
   if (!t || t === 'flat') return { mode: 'flat', relief: 0, waterLevel: -Infinity, canals: false, heightmap: null };
   const spec = typeof t === 'string' ? { mode: t } : t;
   const mode = TERRAIN_MODES.includes(spec.mode) ? spec.mode : 'flat';
-  if (mode === 'flat') return { mode, relief: 0, waterLevel: -Infinity, canals: false, heightmap: null };
+  // rivers and earthworks (Phase 9): in the terrain only when asked for
+  const rivers = resolveRivers(spec.rivers), earthworks = resolveEarthworks(spec.earthworks);
+  const extras = { ...(rivers ? { rivers } : null), ...(earthworks ? { earthworks } : null) };
+  if (mode === 'flat') {
+    if (rivers) throw new Error('terrain.rivers needs ground that falls: set terrain.mode to relief, valleys or heightmap (flat ground drains nowhere)');
+    if (earthworks) throw new Error('terrain.earthworks needs ground with slopes: set terrain.mode to relief, valleys or heightmap');
+    return { mode, relief: 0, waterLevel: -Infinity, canals: false, heightmap: null };
+  }
   let heightmap = null;
   if (mode === 'heightmap') {
     const h = spec.heightmap;
@@ -668,7 +679,7 @@ export function resolveTerrain(t) {
   if (relief !== 'auto' && !Number.isFinite(relief)) throw new Error('Relief must be a number of metres or "auto"');
   const waterLevel = spec.waterLevel == null || spec.waterLevel === 'auto' ? 'auto' : Number(spec.waterLevel);
   if (waterLevel !== 'auto' && !Number.isFinite(waterLevel)) throw new Error('Water level must be a number of metres or "auto"');
-  return { mode, relief, waterLevel, canals: !!spec.canals, heightmap };
+  return { mode, relief, waterLevel, canals: !!spec.canals, heightmap, ...extras };
 }
 
 export function frequencyRange(plate, fundamentalHz) {
@@ -1237,7 +1248,16 @@ export function makeTerrain(p, field, dom, nodalSpacing, grid = null) {
     ? (P) => { const [u, v] = dom.toNorm(P); return [P[0], z(u, v), P[2]]; }
     : (P) => { const [u, v] = dom.toNorm(P); const k = (dom.Rs + z(u, v)) / len3(P); return [P[0] * k, P[1] * k, P[2] * k]; }; // exactly Rs + z from the centre
   const elevOf = dom.kind === 'plane' ? (P) => P[1] : (P) => len3(P) - dom.Rs;
-  return { mode: t.mode, relief, waterLevel, shore, z, lift, elevOf, waterAt: (u, v) => z(u, v) < waterLevel };
+  const terrain = { mode: t.mode, relief, waterLevel, shore, z, lift, elevOf, waterAt: (u, v) => z(u, v) < waterLevel };
+  if (!t.rivers) return terrain;
+  // rivers: shallow sinks are filled, so the ground everything stands on is the filled one
+  const norm = (x, y) => dom.toNorm([x, 0, y]);
+  const waters = buildWaters({
+    extent: dom.extent, waterLevel, shore, inside: (x, y) => dom.inside(...norm(x, y)), z: (x, y) => z(...norm(x, y)),
+    toRim: (x, y) => { const k = dom.extent / ((dom.shape === 'circle' ? DM.hypot(x, y) : Math.max(Math.abs(x), Math.abs(y))) || 1); return [x * k, y * k]; },
+  }, t.rivers);
+  const filled = (u, v) => { const P = dom.toWorld(u, v); return z(u, v) + waters.raise(P[0], P[2]); };
+  return { ...terrain, waters, z: filled, lift: (P) => [P[0], filled(...dom.toNorm(P)), P[2]], waterAt: (u, v) => filled(u, v) < waterLevel };
 }
 
 // ---------------------------------------------------------------- city
@@ -1310,7 +1330,7 @@ export function generateCity(input = {}) {
 
   const buildings = [], trees = [];
   let terraceRise = null;
-  let greenLots = 0, roadLots = 0, accessLots = 0;
+  let greenLots = 0, roadLots = 0, accessLots = 0, riverLots = 0, islandLots = 0;
   const binding = { material: 0, slenderness: 0, core: 0 };
 
   const frame = (P, u, v) => {
@@ -1345,6 +1365,7 @@ export function generateCity(input = {}) {
       const amp = p.inverse ? 1 - A : A;
       const c = hash.clearance(P);
       if (c < foot * 0.71 + 1) { roadLots++; cellOf.push(-1); continue; }
+      if (terrain.waters && !terrain.waters.clear(P, [1, 0, 0], foot, foot, 0)) { riverLots++; cellOf.push(-1); continue; } // rivers and lakes stay open
       if (amp < 0.06) { greenLots++; trees.push({ pos: P, up: upAt(dom, P), s: 1 + rng() }); cellOf.push(-1); continue; }
       const wi = lotWard ? lotWard[li] : -1;
       let want = pr.designHeight * DM.pow(amp * (0.94 + 0.12 * rng()), 1.15), top = hTop, cap = H, mat = hMat;
@@ -1534,26 +1555,43 @@ export function generateCity(input = {}) {
   // lift moves); the walking reach is kept per building so the shore removal below can drop its lots from the figure
   const minRoadClearance = buildings.reduce((m, b) => Math.min(m, footprintClearance(hash, b, 2)), Infinity);
   const reachOf = pr.arcology ? null : new Map(buildings.map((b) => [b, reach.clearance(b.pos)]));
-  let waterLots = 0, bridges = 0, bridgeLength = 0, maxGrade = 0, waterShare = 0;
+  let waterLots = 0, bridges = 0, bridgeLength = 0, maxGrade = 0, waterShare = 0, earthworks = null;
+  const waters = terrain.waters ?? null;
   if (terrain.mode !== 'flat') {
     const deck = terrain.waterLevel + terrain.shore;
     // every street point takes one elevation from its own plan position: the ground, or the embankment level
     // where the ground is within the freeboard of the water, so streets meeting at a point agree on its height
-    const streetZ = (P) => { const [u, v] = dom.toNorm(P); return Math.max(terrain.z(u, v), deck); };
-    for (const r of rd.roads) {
+    // (rivers and lakes: their own bridge decks, and the approaches down from them)
+    const over = new Map(); if (waters) for (const r of rd.roads) { const h = waters.crossing(r.a, r.b, r.w); if (h !== null) over.set(r, h); }
+    const overWater = waters ? waters.deckField(over) : null;
+    const streetZ = (P) => { const [u, v] = dom.toNorm(P), h = Math.max(terrain.z(u, v), deck); return overWater ? Math.max(h, overWater(P[0], P[2])) : h; };
+    if (p.terrain.earthworks) {
+      earthworks = gradeStreets(rd.roads, { ground: (x, y) => terrain.z(...dom.toNorm([x, 0, y])), waterLevel: terrain.waterLevel, shore: terrain.shore, waters, gravity: p.gravity, before: streetZ }, p.terrain.earthworks);
+      rd.roads = earthworks.roads;
+      for (const r of rd.roads) { const planLen = DM.hypot(r.b[0] - r.a[0], r.b[2] - r.a[2]); if (r.bridge) { bridges++; bridgeLength += planLen; } maxGrade = Math.max(maxGrade, Math.abs(r.b[1] - r.a[1]) / planLen); }
+    } else for (const r of rd.roads) {
       const za = streetZ(r.a), zb = streetZ(r.b);
       let wet = false;
       for (let k = 0; k <= 8 && !wet; k++) { const [u, v] = dom.toNorm(add(r.a, scale3(sub(r.b, r.a), k / 8))); if (terrain.z(u, v) < terrain.waterLevel) wet = true; }
+      if (over.has(r)) wet = true;
       const planLen = len3(sub(r.b, r.a));
       r.a = liftTo(dom, r.a, za); r.b = liftTo(dom, r.b, zb);
       if (wet) { r.bridge = true; bridges++; bridgeLength += planLen; }
       if (planLen > 0) maxGrade = Math.max(maxGrade, Math.abs(zb - za) / planLen);
+    }
+    // islets: ground whose every street out crosses water too deep to dig a sewer under stays unbuilt
+    let cutOff = null;
+    if (waters && waters.lakes.length && !pr.arcology) {
+      const net = piecesOf(rd.roads), pos = net.nodes.map(([x, y], i) => ({ pos: [x, net.height[i], y] }));
+      cutOff = isletsOf({ rivers: waters.rivers, lakes: waters.lakes }, { nodes: pos, edges: net.pieces.map((e) => ({ a: e.a, b: e.b, w: rd.roads[e.road].w, len: len3(sub(pos[e.a].pos, pos[e.b].pos)) })) });
     }
     const keep = [];
     for (const b of buildings) {
       const [u, v] = dom.toNorm(b.pos);
       // shoreline: no building within the shore margin of the water (an arcology spans its basins on piers instead)
       if (!pr.arcology && terrain.z(u, v) < terrain.waterLevel + terrain.shore) { waterLots++; continue; }
+      if (waters && !pr.arcology && !waters.clear(b.pos, b.fwd, b.w, b.d, terrain.shore)) { riverLots++; continue; }
+      if (cutOff && cutOff(terrain.lift(b.pos))) { islandLots++; continue; }
       b.pos = terrain.lift(b.pos); b.elevation = terrain.z(u, v);
       if (dom.kind === 'sphere') b.up = norm3(b.pos);
       keep.push(b);
@@ -1561,7 +1599,7 @@ export function generateCity(input = {}) {
     buildings.length = 0; buildings.push(...keep);
     // landmarks that drowned are re-picked below, trees that drowned go
     const keepT = [];
-    for (const t of trees) { const [u, v] = dom.toNorm(t.pos); if (terrain.z(u, v) < terrain.waterLevel) continue; t.pos = terrain.lift(t.pos); if (dom.kind === 'sphere') t.up = norm3(t.pos); keepT.push(t); }
+    for (const t of trees) { const [u, v] = dom.toNorm(t.pos); if (terrain.z(u, v) < terrain.waterLevel || (waters && !waters.dry(t.pos[0], t.pos[2]))) continue; t.pos = terrain.lift(t.pos); if (dom.kind === 'sphere') t.up = norm3(t.pos); keepT.push(t); }
     trees.length = 0; trees.push(...keepT);
     // share of the plate under water, from the field grid
     let wet = 0, cells = 0;
@@ -1634,7 +1672,8 @@ export function generateCity(input = {}) {
     // measured, not assumed
     maxSlenderness: buildings.reduce((m, b) => (b.shape === 'dome' || b.shape === 'terrace' ? m : Math.max(m, b.h / Math.min(b.w, b.d))), 0),
     maxStreetDistance, minRoadClearance,
-    terrain: { mode: terrain.mode, relief: terrain.relief, waterLevel: Number.isFinite(terrain.waterLevel) ? terrain.waterLevel : null, shore: terrain.shore, waterShare, bridges, bridgeLength, waterLots, maxGrade },
+    terrain: { mode: terrain.mode, relief: terrain.relief, waterLevel: Number.isFinite(terrain.waterLevel) ? terrain.waterLevel : null, shore: terrain.shore, waterShare, bridges, bridgeLength, waterLots, maxGrade,
+      ...(waters ? { rivers: { ...waterStats(waters, rd.roads, terrain.shore, dom.area), lots: riverLots, islandLots } } : null), ...(earthworks ? { earthworks: earthworks.stats } : null) },
     terraceRise,
     maxTerraceStep: steps ? steps.reduce((m, x) => Math.max(m, x), 0) : null,
     accessLimit: pr.arcology ? null : access,
@@ -1664,7 +1703,8 @@ export function generateCity(input = {}) {
       azimuthal: p.azimuthal, sharpness: resp.sharpness,
       chord: chordVoices ? chordVoices.map(describeVoice) : null,
       ...(shell ? { shellChord: shell.parts[1].voices.map(describeVoice), shell: { shape: shell.shape, inner: shell.inner, outer: shell.outer, middle: shell.middle, streetWidth: shell.width, thickness: shell.thickness } } : null),
-      terrain: { mode: terrain.mode, relief: terrain.relief, waterLevel: Number.isFinite(terrain.waterLevel) ? terrain.waterLevel : null, freeboard: terrain.shore, canals: p.terrain.canals, heightmap: p.terrain.heightmap ? { width: p.terrain.heightmap.width, height: p.terrain.heightmap.height } : null },
+      terrain: { mode: terrain.mode, relief: terrain.relief, waterLevel: Number.isFinite(terrain.waterLevel) ? terrain.waterLevel : null, freeboard: terrain.shore, canals: p.terrain.canals, heightmap: p.terrain.heightmap ? { width: p.terrain.heightmap.width, height: p.terrain.heightmap.height } : null,
+         ...(p.terrain.rivers ? { rivers: p.terrain.rivers } : null), ...(p.terrain.earthworks ? { earthworks: p.terrain.earthworks } : null) },
       ...magicMeta(wardInfo, p.magic?.ley, leyFound, p.magic?.underworld),
       ...(p.traffic ? { traffic: p.traffic } : null), ...(p.growth ? { growth: p.growth } : null), // read by people() and schedule()
     },
@@ -1675,6 +1715,8 @@ export function generateCity(input = {}) {
     checks,
     ...(wardInfo ? { wards: wardInfo.wards } : null),
     ...(gates ? { gates } : null),
+    ...(waters ? { rivers: waters.rivers, lakes: waters.lakes } : null),
+    ...(earthworks ? { earthworks: earthworks.works } : null),
     timingMs: Date.now() - t0, // excluded from toJSON so identical inputs give identical files
     // not serializable: lets a viewer paint the plate field onto the ground
     field: { at: (u, v) => field.at(u, v), toNorm: dom.toNorm, toWorld: dom.toWorld },
@@ -1774,9 +1816,11 @@ function plausibilityChecks(p, s) {
   if (s.wards) add('ward-dependence', 'Standing only while a ward holds', `${s.wards.dependent} of ${s.wards.buildings} warded building${s.wards.buildings === 1 ? '' : 's'}, ${s.wards.dependentResidents} resident${s.wards.dependentResidents === 1 ? '' : 's'}`,
     'info', 'Buildings inside a ward that break the world\'s own limits (material height, slenderness or terrace step); impact() with kind "ward" lists them');
   if (s.terrain && s.terrain.mode !== 'flat') {
-    add('street-grade', 'Steepest street', `${(100 * s.terrain.maxGrade).toFixed(1)} %`,
+    if (s.terrain.earthworks) out.push(...earthworksChecks(s.terrain.earthworks));
+    else add('street-grade', 'Steepest street', `${(100 * s.terrain.maxGrade).toFixed(1)} %`,
       s.terrain.maxGrade <= 0.10 ? 'pass' : s.terrain.maxGrade <= 0.15 ? 'warn' : 'fail', 'Arterials up to 6–8 %, local streets to 10 %; above 15 % streets become stairs');
     add('water', 'Water', `${(100 * s.terrain.waterShare).toFixed(0)} % of the plate, ${(s.terrain.bridgeLength / 1000).toFixed(1)} km of bridges`, 'info', `Relief ${s.terrain.relief.toFixed(0)} m; ${s.terrain.waterLots} lots left to the shore`);
+    if (s.terrain.rivers) out.push(...waterChecks(s.terrain.rivers));
   }
   if (!p.enforce) add('enforce', 'Physical limits', 'reported, not enforced', 'warn', 'Fantasy mode: buildings keep their generated heights; the checks above say what real materials would allow');
   add('setback', 'Closest building to a road edge', `${s.minRoadClearance.toFixed(1)} m`,
@@ -1923,6 +1967,7 @@ export function fieldPreview(input = {}) {
     at: field.at, toNorm: dom.toNorm, toWorld: dom.toWorld, inside: dom.inside,
     kind: dom.kind, shape: dom.shape, extent: dom.extent, Rs: dom.Rs ?? null, lo: dom.lo, hi: dom.hi,
     terrain: { mode: terrain.mode, relief: terrain.relief, waterLevel: terrain.waterLevel, shore: terrain.shore, z: terrain.z, lift: terrain.lift, waterAt: terrain.waterAt },
+    ...(terrain.waters ? { waters: { rivers: terrain.waters.rivers, lakes: terrain.waters.lakes } } : null),
     voices: voices ? voices.map((v) => ({ hz: v.hz, weight: v.weight, at: v.field.at, S: v.field.S, env: v.env })) : null,
   };
 }

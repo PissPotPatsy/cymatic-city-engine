@@ -17,13 +17,14 @@
 //   cymatic tools                                    the agent tools and their sizes
 //
 // A profile is a JSON string, a path to a .json file, or shorthand flags (-f/--frequency, --chord 432,540, --shell-chord 648,
-// --plate, --preset, --seed, --Q, --terrain, --gravity, --material, --fantasy). Flags override the JSON.
+// --plate, --preset, --seed, --Q, --terrain, --rivers, --earthworks, --gravity, --material, --fantasy). Flags override the JSON.
 // --json prints machine-readable output instead of text. Exit code 1 on error, 2 when a check fails and --strict.
 import { readFileSync, writeFileSync, realpathSync } from 'node:fs';
 import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { generateCity, fieldPreview, toJSON, toOBJ, ENGINE_VERSION } from '../src/cymatic-engine.js';
 import { cityAt } from '../src/simulation.js';
+import { gradedGround } from '../src/earthworks.js';
 import { toGLB, toGLTF, toGeoJSON, toCityJSON } from '../src/export.js';
 import { cityOf, query, ask, metricsOf, agentTools, METRICS } from '../src/query.js';
 import { cityLevels, layersAt } from '../src/levels.js';
@@ -39,7 +40,7 @@ export function parseArgs(argv, readStdin = () => readFileSync(0, 'utf8')) {
   const args = [...argv];
   if (args.length && COMMANDS.includes(args[0])) out.command = args.shift();
   const num = (v, name) => { const x = Number(v); if (!Number.isFinite(x)) throw new Error(`--${name} needs a number, got "${v}"`); return x; };
-  const shorthand = {}, traffic = {}; // --signals, --parking and --trips add to the profile's own traffic key
+  const shorthand = {}, traffic = {}, land = {}; // --signals, --parking and --trips add to the profile's own traffic key, --rivers and --earthworks to its terrain
   while (args.length) {
     const a = args.shift();
     const val = () => { if (!args.length) throw new Error(`${a} needs a value`); return args.shift(); };
@@ -55,6 +56,8 @@ export function parseArgs(argv, readStdin = () => readFileSync(0, 'utf8')) {
       case '--gravity': shorthand.gravity = num(val(), 'gravity'); break;
       case '--material': shorthand.material = val(); break;
       case '--terrain': shorthand.terrain = val(); break;
+      case '--rivers': land.rivers = true; break;
+      case '--earthworks': land.earthworks = true; break;
       case '--fantasy': shorthand.enforce = false; break;
       case '--depth': out.flags.depth = num(val(), 'depth'); break;
       case '--signals': traffic.signals = true; break;
@@ -105,6 +108,7 @@ export function parseArgs(argv, readStdin = () => readFileSync(0, 'utf8')) {
   if (out.valueGrowth) out.profile.growth = { ...(out.profile.growth ?? {}), valueFeedback: out.profile.growth?.valueFeedback || true };
   delete out.valueGrowth;
   if (Object.keys(traffic).length && (out.command === 'summary' || out.command === 'checks')) out.flags.people = true; // asked for traffic: show it
+  if (Object.keys(land).length) { const t = out.profile.terrain; out.profile.terrain = { ...(typeof t === 'string' ? { mode: t } : t), ...land }; }
   if (out.profile.frequency === undefined && out.profile.chord === undefined) out.profile.frequency = 432;
   return out;
 }
@@ -122,6 +126,10 @@ export function summarize(city, flags = {}) {
     stats: { buildings: s.buildings, population: s.population, jobs: s.jobs, districts: s.districts, tallestM: s.maxHeight, streetKm: r1(s.roadLengthKm), densityPerHa: r1(s.densityPerHa), greenPct: r1((s.greenShare ?? 0) * 100) },
     checks: { total: L.checks.length, notPassing: (flags.all ? L.checks : notPassing(L.checks)).map(({ id, status, value }) => ({ id, status, value })) },
   };
+  // the land: absent without rivers and earthworks
+  const T = s.terrain ?? {};
+  if (T.rivers) out.rivers = { rivers: T.rivers.rivers, lakes: T.rivers.lakes, riverKm: r1(T.rivers.riverKm), bridges: T.rivers.crossings };
+  if (T.earthworks) out.earthworks = { cutM3: Math.round(T.earthworks.cutM3), fillM3: Math.round(T.earthworks.fillM3), wallKm: r1(T.earthworks.wallKm), rampKm: r1(T.earthworks.rampKm) };
   // wards: what the city holds only by magic (absent when no ward resolves)
   if (s.wards) out.wards = { count: s.wards.count, buildings: s.wards.buildings, residents: s.wards.residents, dependent: s.wards.dependent, dependentResidents: s.wards.dependentResidents };
   if (L.gates) out.gates = L.gates.length; // a megastructure with a shell chord
@@ -152,6 +160,7 @@ function summaryText(S) {
     return `${label}: ${c.notPassing.length}/${c.total} not passing\n` + c.notPassing.map((x) => `  ${x.status.padEnd(4)} ${x.id} = ${x.value}`).join('\n');
   };
   if (S.wards) lines.push(`wards ${S.wards.count} · buildings ${fmt(S.wards.buildings)} · residents ${fmt(S.wards.residents)} · dependent ${fmt(S.wards.dependent)} (${fmt(S.wards.dependentResidents)} residents)`);
+  for (const k of ['rivers', 'earthworks']) if (S[k]) lines.push(`${k === 'rivers' ? 'water' : k} ${Object.entries(S[k]).map(([n, v]) => `${n} ${fmt(v)}`).join(' · ')}`);
   lines.push(checkLine('checks', S.checks));
   if (S.infra) {
     const { checks, ...rest } = S.infra;
@@ -194,6 +203,7 @@ streams     a profile of - is read from standard input; --out - with --format wr
 profile     JSON string or file.json, or -f/--frequency, --chord 432,540[:w] (one to six voices), --plate circle|square|sphere,
             --shell-chord 648[:w],… (a megastructure's outer shell follows its own chord),
             --preset town|city|megastructure|alien, --seed, --Q, --gravity, --material, --terrain flat|relief|valleys, --fantasy
+land        --rivers (rain gathers into rivers and lakes), --earthworks (streets graded, retaining walls); both need --terrain
 traffic     --signals (signals, turns), --parking (spaces by zone, search time), --trips all (school, shopping, leisure
             and other beside the commute); summary and checks then show the people stage too
 growth      --value-growth: with --year, land value shares the densification order with the wave
@@ -321,7 +331,7 @@ export function run(argv, io = {}) {
       else {
         // the ground under a terrain city comes from the same field the city was built on
         let elevation;
-        if (layout.meta.plate !== 'sphere' && (layout.meta.terrain?.mode ?? 'flat') !== 'flat') { const F = fieldPreview(a.profile); elevation = (x, z) => F.terrain.z(...F.toNorm([x, 0, z])); }
+        if (layout.meta.plate !== 'sphere' && (layout.meta.terrain?.mode ?? 'flat') !== 'flat') { const F = fieldPreview(a.profile); elevation = gradedGround(layout, (x, z) => F.terrain.z(...F.toNorm([x, 0, z]))); }
         const opts = { ...common, paint: a.flags.paint ?? 'zone', instanced: !!a.flags.instanced, trees: !a.flags.noTrees, elevation };
         if (format === 'glb') write(file, toGLB(layout, opts));
         else {

@@ -15,6 +15,8 @@
     "test:people": "node --test --test-reporter=./test/quiet-reporter.mjs test/people.test.mjs",
     "test:chord": "node --test --test-reporter=./test/quiet-reporter.mjs test/chord.test.mjs",
     "test:infrastructure": "node --test --test-reporter=./test/quiet-reporter.mjs test/infrastructure.test.mjs",
+    "test:rivers": "node --test --test-reporter=./test/quiet-reporter.mjs test/rivers.test.mjs",
+    "test:earthworks": "node --test --test-reporter=./test/quiet-reporter.mjs test/earthworks.test.mjs",
     "test:terrain": "node --test --test-reporter=./test/quiet-reporter.mjs test/terrain.test.mjs",
     "test:time": "node --test --test-reporter=./test/quiet-reporter.mjs test/time.test.mjs",
     "test:formats": "node --test --test-reporter=./test/quiet-reporter.mjs test/formats.test.mjs",

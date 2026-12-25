@@ -17,6 +17,8 @@ import { galleryDistances, farthestPoint } from './underworld.js';
 import { cityLevels, layersAt } from './levels.js';
 import { paraphrase, overreach, refusal, closestTo } from './paraphrase.js';
 import { QUERY_LINKS, linkText, readAny, readJoins, joinRows, chordSizes, distinctVoices, drawChords } from './joins.js';
+import { riverIndex } from './hydrology.js';
+import { segSeg } from './layers.js';
 import { DM } from './detmath.js';
 
 const dist = (a, b) => DM.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -88,11 +90,15 @@ const FIELDS = {
   levels: { index: 'row, sky first', level: 'level id (sky … deeps)', levelName: 'level', layer: 'layer id', name: 'layer', count: 'pieces', top: 'highest point (m above the ground; negative is below)', bottom: 'lowest point (m above the ground)' },
   deepRoads: { index: 'deep road index (0-based)', length: 'length (m)', piece: 'connected piece of the deeps', depth: 'depth of its crown (m)', x: 'east of its middle (m)', z: 'south of its middle (m)' },
   galleries: { index: 'catacomb gallery index (0-based)', edge: 'street edge it runs under', length: 'length (m)', crown: 'depth of its crown (m)', floor: 'depth of its floor (m)', toEntrance: 'farthest point from an entrance, along galleries (m)', x: 'east of its middle (m)', z: 'south of its middle (m)' },
+  // the land (Phase 9): empty without terrain.rivers and terrain.earthworks
+  rivers: { index: 'river index (0-based)', length: 'length (m)', width: 'width at its end (m)', depth: 'depth of its bed there (m)', fall: 'fall from its head to its end (m)', drains: 'share of the plate that drains through its end', from: 'spring | lake', to: 'rim | water | lake | river', into: 'index of the lake or river it runs into, or null', bridges: 'street pieces that cross it', x: 'east of its end (m)', z: 'south of its end (m)' },
+  lakes: { index: 'lake index (0-based)', level: 'elevation of its water (m)', depth: 'greatest depth (m)', areaM2: 'area (m²)', islands: 'islands in it', out: 'index of the river that drains it, or null', x: 'east of its outlet (m)', z: 'south of its outlet (m)' },
+  walls: { index: 'retaining wall section (0-based)', kind: 'fill (holds the street up) | cut (holds the ground back)', height: 'ground it holds (m)', length: 'length (m)', base: 'width of its base (m)', overturning: 'factor of safety against overturning', sliding: 'factor of safety against sliding', road: 'street piece it runs along (index in layout.roads)', x: 'east of its middle (m)', z: 'south of its middle (m)' },
 };
 export const COLLECTIONS = Object.keys(FIELDS);
 export { QUERY_LINKS };
 // collections answered from the plan alone; the rest need the networks
-const PLAN_LEVEL = new Set(['buildings', 'districts', 'wards', 'nexuses']);
+const PLAN_LEVEL = new Set(['buildings', 'districts', 'wards', 'nexuses', 'rivers', 'lakes', 'walls']);
 const needOf = (coll, f) => { const d = FIELDS[coll]?.[f]; return d && typeof d === 'object' ? d.needs : null; };
 
 // substation → the nexus it taps (a substation the ley delivers nothing to has no tap)
@@ -155,6 +161,16 @@ function rowsOf(city, coll, needs, failed) {
       return r;
     });
   }
+  if (coll === 'rivers') {
+    const list = L.rivers ?? [], bridges = list.map(() => 0);
+    if (list.length) {
+      const idx = riverIndex(list), flat = (P) => [P[0], 0, P[2]];
+      for (const r of L.roads) if (r.bridge) for (const k of new Set(idx.near(r.a, r.b, r.w / 2).filter((s) => segSeg(flat(r.a), flat(r.b), s.P, s.Q)[0] < r.w / 2 + s.half).map((s) => s.river))) bridges[k]++;
+    }
+    return list.map((r, i) => { const n = r.points.length - 1; return { index: i, length: r.length, width: r.widths[n], depth: r.depths[n], fall: r.fall, drains: r.drains, from: r.from.kind, to: r.to.kind, into: r.to.index ?? null, bridges: bridges[i], ...xz(r.points[n]) }; });
+  }
+  if (coll === 'lakes') return (L.lakes ?? []).map((l, i) => ({ index: i, level: l.level, depth: l.depth, areaM2: l.areaM2, islands: l.holes.length, out: l.out, ...xz(l.spill) }));
+  if (coll === 'walls') return (L.earthworks?.walls ?? []).map((w, i) => ({ index: i, kind: w.kind, height: w.height, length: w.length, base: w.base, overturning: w.overturning, sliding: w.sliding, road: w.road, x: (w.a[0] + w.b[0]) / 2, z: (w.a[2] + w.b[2]) / 2 }));
   const I = city.infra;
   if (coll === 'levels') return cityLevels(L, I).flatMap((l) => l.layers.map((x) => ({ level: l.id, levelName: l.label, layer: x.id, name: x.label, count: x.count, top: x.top, bottom: x.bottom }))).map((r, i) => ({ index: i, ...r }));
   if (coll === 'deepRoads') {
@@ -386,6 +402,37 @@ function askLoosely(cityLike, text) {
   }
   return { ...ask(city, r.question), readAs: r.question };
 }
+// Questions about the land; they need a city with terrain.rivers or terrain.earthworks.
+export const ASK_TERRAIN_EXAMPLES = ['How many rivers are there?', 'What is the longest river?', 'What is the deepest lake?', 'How many retaining walls are there?', 'How much earth is moved?'];
+function askTerrain(city, t) {
+  const fmtN = (x) => Math.round(x).toLocaleString('en-US'), T = city.layout.meta.terrain ?? {};
+  const none = (key) => `This city has no ${key}: add "${key}": true to the profile's terrain.`;
+  let m;
+  if ((m = t.match(/^how many (rivers|lakes|retaining walls)(?: are there)?$/))) {
+    const coll = m[1] === 'retaining walls' ? 'walls' : m[1], key = coll === 'walls' ? 'earthworks' : 'rivers', q = { from: coll, aggregate: { count: 'count', ...(coll === 'lakes' ? {} : { metres: 'sum:length' }) } };
+    const r = query(city, q), n = r.rows[0].count;
+    if (!T[key]) return { understood: q, rows: r.rows, answer: none(key) };
+    return { understood: q, rows: r.rows, answer: coll === 'walls' ? `${fmtN(n)} ${plural(n, 'section', 'sections')} of retaining wall, ${(r.rows[0].metres / 1000).toFixed(1)} km in all.` : `${fmtN(n)} ${plural(n, m[1].slice(0, -1), m[1])}${coll === 'rivers' ? `, ${(r.rows[0].metres / 1000).toFixed(1)} km in all` : ''}.` };
+  }
+  if ((m = t.match(/^(?:what|which) is the (longest|widest) river$|^(?:the )?(longest|widest) river$/))) {
+    const q = { from: 'rivers', orderBy: [{ field: (m[1] ?? m[2]) === 'widest' ? 'width' : 'length', dir: 'desc' }, { field: 'index', dir: 'asc' }], limit: 1, fields: ['index', 'length', 'width', 'to', 'into', 'bridges', 'x', 'z'] };
+    const r = query(city, q), x = r.rows[0];
+    if (!x) return { understood: q, rows: [], answer: T.rivers ? 'No river drains enough of this plate.' : none('rivers') };
+    return { understood: q, rows: r.rows, answer: `River ${x.index + 1}: ${fmtN(x.length)} m long and ${x.width.toFixed(1)} m wide at its end, ${x.to === 'rim' ? 'where it leaves the plate' : x.to === 'water' ? 'in the standing water' : `in ${x.to} ${x.into + 1}`}; ${fmtN(x.bridges)} street ${plural(x.bridges, 'piece crosses', 'pieces cross')} it.` };
+  }
+  if ((m = t.match(/^(?:what|which) is the (deepest|largest|biggest) lake$|^(?:the )?(deepest|largest|biggest) lake$/))) {
+    const q = { from: 'lakes', orderBy: [{ field: (m[1] ?? m[2]) === 'deepest' ? 'depth' : 'areaM2', dir: 'desc' }, { field: 'index', dir: 'asc' }], limit: 1, fields: ['index', 'depth', 'areaM2', 'level', 'out', 'x', 'z'] };
+    const r = query(city, q), x = r.rows[0];
+    if (!x) return { understood: q, rows: [], answer: T.rivers ? 'This city has no lakes.' : none('rivers') };
+    return { understood: q, rows: r.rows, answer: `Lake ${x.index + 1}: ${x.depth.toFixed(1)} m deep, ${(x.areaM2 / 1e4).toFixed(1)} ha${x.out === null ? '' : `, drained by river ${x.out + 1}`}.` };
+  }
+  if (/^how much earth (?:is|was) (?:moved|cut|filled|cut and filled)$/.test(t)) {
+    const w = city.layout.earthworks, q = { stats: 'terrain.earthworks' };
+    if (!w) return { understood: q, rows: [], answer: none('earthworks') };
+    return { understood: q, rows: [{ cutM3: Math.round(w.cutM3), fillM3: Math.round(w.fillM3) }], answer: `${fmtN(w.cutM3)} m³ cut and ${fmtN(w.fillM3)} m³ filled along the streets.` };
+  }
+  return null;
+}
 // Turn a question into a structured query (or a suggestion) and answer it. Returns { understood, answer, rows, ... }.
 export function ask(cityLike, text, opts = {}) {
   if (opts?.paraphrase) return askLoosely(cityLike, text);
@@ -544,7 +591,8 @@ export function ask(cityLike, text, opts = {}) {
     const s = suggest(city, 'metro-station');
     return { understood: { suggest: 'metro-station' }, rows: s.candidates.map(({ pos, ...c }) => c), answer: s.text + (city.infra.transit.stations.length ? '' : ' (This city has no metro yet.)') };
   }
-  throw Object.assign(new Error(`I didn't understand that. Try one of: ${[...ASK_EXAMPLES, ...ASK_MAGIC_EXAMPLES, ...ASK_TRAFFIC_EXAMPLES].join(' · ')} — or send a structured query.`), { code: 'not-understood' });
+  const land = askTerrain(city, t); if (land) return land;
+  throw Object.assign(new Error(`I didn't understand that. Try one of: ${[...ASK_EXAMPLES, ...ASK_MAGIC_EXAMPLES, ...ASK_TRAFFIC_EXAMPLES, ...ASK_TERRAIN_EXAMPLES].join(' · ')} — or send a structured query.`), { code: 'not-understood' });
 }
 
 // ---------------------------------------------------------------- metrics for the inverse problem
@@ -792,7 +840,7 @@ const summaryText = (n, evaluated, scanned, patterns = n) => `${n} plan${n === 1
 export function agentTools() {
   const voice = { anyOf: [{ type: 'number' }, { type: 'object', properties: { hz: { type: 'number' }, weight: { type: 'number', description: '0.01 to 1 (default 1)' } }, required: ['hz'] }] };
   const condition = { type: 'object', properties: { field: { type: 'string' }, op: { type: 'string', enum: QUERY_OPS }, value: {} }, required: ['field', 'op', 'value'] };
-  const profileSchema = { type: 'object', description: 'a city profile: frequency or chord, plate, preset, seed, Q, gravity, material, terrain, enforce, traffic { signals, parking, trips: "all" }, growth { valueFeedback } …; with year (and horizon, default 100) the city at that year of its growth', properties: { chord: { type: 'array', minItems: 1, maxItems: MAX_VOICES, items: voice, description: 'one to six drive frequencies in place of `frequency`, oldest era first' }, shellChord: { type: 'array', minItems: 1, maxItems: MAX_VOICES, items: voice, description: 'megastructures only: a chord for the outer shell; `frequency` or `chord` is then the interior\'s' }, year: { type: 'number', description: 'a year of the growth (above 0, at most the horizon); omit for the plan' }, horizon: { type: 'number', description: 'years the growth takes to complete the plan (5 or more; default 100)' } }, additionalProperties: true };
+  const profileSchema = { type: 'object', description: 'a city profile: frequency or chord, plate, preset, seed, Q, gravity, material, terrain { mode, rivers, earthworks }, enforce, traffic { signals, parking, trips: "all" }, growth { valueFeedback } …; with year (and horizon, default 100) the city at that year of its growth', properties: { chord: { type: 'array', minItems: 1, maxItems: MAX_VOICES, items: voice, description: 'one to six drive frequencies in place of `frequency`, oldest era first' }, shellChord: { type: 'array', minItems: 1, maxItems: MAX_VOICES, items: voice, description: 'megastructures only: a chord for the outer shell; `frequency` or `chord` is then the interior\'s' }, year: { type: 'number', description: 'a year of the growth (above 0, at most the horizon); omit for the plan' }, horizon: { type: 'number', description: 'years the growth takes to complete the plan (5 or more; default 100)' } }, additionalProperties: true };
   const constraint = { type: 'object', properties: { metric: { type: 'string', enum: Object.keys(METRICS) }, op: { type: 'string', enum: ['=', '!=', '>', '>=', '<', '<=', 'between'] }, value: { type: ['number', 'boolean'] }, value2: { type: 'number', description: 'upper bound for between' } }, required: ['metric', 'op', 'value'] };
   return [
     { name: 'generate_city', description: `Generate a city (Cymatic City Engine ${ENGINE_VERSION}) from a profile and make it the current city. Returns its headline stats and failing checks.`,
@@ -801,7 +849,7 @@ export function agentTools() {
     { name: 'query_city', description: `Structured query over the current city. Collections and fields: ${COLLECTIONS.map((c) => `${c}(${Object.keys(FIELDS[c]).join(',')})`).join('; ')}. Operators: ${QUERY_OPS.join(' ')}. Aggregates: count, sum:f, mean:f, min:f, max:f. \`fail: {kind, index}\` (0-based) adds per-building status and per-district losses. \`join\` follows these links, from either end: ${linkText()}.`,
       input_schema: { type: 'object', properties: { from: { type: 'string', enum: COLLECTIONS }, where: { type: 'array', items: condition }, any: { type: 'array', minItems: 1, items: { anyOf: [condition, { type: 'array', minItems: 1, items: condition }] }, description: 'an "or": a row must also meet one entry; a list inside is an "and"' }, join: { type: 'array', minItems: 1, items: { type: 'object', properties: { with: { type: 'string', enum: COLLECTIONS }, on: { type: 'string', description: 'field of `from` that names a row of `with`' }, by: { type: 'string', description: 'or: field of `with` that names a row of `from`' }, as: { type: 'string', description: 'prefix for its fields (default: the collection)' }, keep: { type: 'boolean', description: 'keep rows without a partner, with nulls (default false)' } }, required: ['with'] }, description: 'rows of linked collections; their fields are then "collection.field"' }, fail: { type: 'object', properties: { kind: { type: 'string', enum: ['tower', 'waterplant', 'water', 'treatment', 'lift', 'sewer', 'plant', 'substation', 'power', 'transmission', 'transit', 'station', 'ward'] }, index: { type: 'integer', minimum: 0, description: '0-based' } }, required: ['kind', 'index'] }, groupBy: { type: 'string' }, aggregate: { type: 'object', additionalProperties: { type: 'string' } }, orderBy: { type: 'array', items: { type: 'object', properties: { field: { type: 'string' }, dir: { type: 'string', enum: ['asc', 'desc'] } } } }, limit: { type: 'integer' }, fields: { type: 'array', items: { type: 'string' } } }, required: ['from'] },
       run: (q, state) => { if (!state.city) throw new Error('Generate a city first'); const r = query(state.city, q); return { rows: r.rows.slice(0, 200), count: r.count, total: r.total, failure: r.failure ?? null }; } },
-    { name: 'ask_city', description: `Ask the current city a question in plain English (template parser). Examples: ${ASK_EXAMPLES.join(' | ')}; with wards or the ley: ${ASK_MAGIC_EXAMPLES.join(' | ')}; with traffic: ${ASK_TRAFFIC_EXAMPLES.join(' | ')}`,
+    { name: 'ask_city', description: `Ask the current city a question in plain English (template parser). Examples: ${ASK_EXAMPLES.join(' | ')}; with wards or the ley: ${ASK_MAGIC_EXAMPLES.join(' | ')}; with traffic: ${ASK_TRAFFIC_EXAMPLES.join(' | ')}; with rivers or graded streets: ${ASK_TERRAIN_EXAMPLES.join(' | ')}`,
       input_schema: { type: 'object', properties: { question: { type: 'string' }, loose: { type: 'boolean', description: 'read synonyms and other word orders of the same questions; `readAs` says how it was read (default false)' } }, required: ['question'] },
       run: ({ question, loose }, state) => { if (!state.city) throw new Error('Generate a city first'); const r = ask(state.city, question, { paraphrase: loose === true }); return { answer: r.answer, understood: r.understood, ...(r.readAs ? { readAs: r.readAs } : null), rows: (r.rows ?? []).slice(0, 50) }; } },
     { name: 'suggest_metro_station', description: 'Where a new metro station would bring the most residents and jobs within 1.2 km of the metro, at the minimum spacing, with the street length to the nearest station.',

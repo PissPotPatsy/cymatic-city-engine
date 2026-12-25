@@ -6,6 +6,7 @@ import { buildInfrastructure, wardGravity, SEWER, TRANSIT } from './infrastructu
 import { people } from './people.js';
 import { blendValue } from './traffic.js';
 import { eraVoices } from './voices.js';
+import { earthworksFor } from './earthworks.js';
 import { DM } from './detmath.js';
 
 const G0 = 9.80665;
@@ -263,15 +264,18 @@ export function frameAt(layout, sched, year) {
   // a later voice's street that an older route opened early was built by the voice of its day: credit it to that
   // voice, and keep whose sand lines it follows
   const builtBy = (y) => { let e = 0; eraStart.forEach((ys, k) => { if (ys != null && ys <= y) e = Math.max(e, k); }); return e; };
-  const roads = [];
+  const roads = [], open = [];
   layout.roads.forEach((rd, i) => {
     if (roadYear[i] > year) return;
+    open.push(i);
     const e = chord ? rd.era ?? 0 : 0;
     if (e > 0 && roadYear[i] < (eraStart[e] ?? Infinity)) roads.push({ ...rd, era: builtBy(roadYear[i]), follows: e });
     else roads.push(rd);
   });
   const trees = layout.trees;
-  const sub = { meta: { ...meta, year, horizon: sched.years }, roads, buildings, trees, stats: { ...layout.stats }, checks: [], ...(layout.gates ? { gates: layout.gates.filter((g) => roads.some((r) => r.gate === g.index)) } : null) };
+  const sub = { meta: { ...meta, year, horizon: sched.years }, roads, buildings, trees, stats: { ...layout.stats }, checks: [], ...(layout.gates ? { gates: layout.gates.filter((g) => roads.some((r) => r.gate === g.index)) } : null),
+    // the land was there before the city: its waters, and the works along the streets that are open
+    ...(layout.rivers ? { rivers: layout.rivers, lakes: layout.lakes } : null), ...(layout.earthworks ? { earthworks: earthworksFor(layout.earthworks, open) } : null) };
   const inf = buildInfrastructure(sub);
   sub.infra = inf;
   const roadLen = roads.reduce((a, rd) => a + dist(rd.a, rd.b), 0), roadArea = roads.reduce((a, rd) => a + dist(rd.a, rd.b) * rd.w, 0);
