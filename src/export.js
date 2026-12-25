@@ -10,7 +10,8 @@ import { DM } from './detmath.js';
 // the viewer's colours, so an exported city looks like the one on the page
 export const EXPORT_COLORS = {
   zone: { core: '#ffb347', mixed: '#d9c27a', residential: '#7fa6b8', green: '#4d8a4a' },
-  era: ['#e3905f', '#63a9be', '#b7d36b'],
+  // one colour per voice: six of the chord (or the interior), six more for a shell chord
+  era: ['#e3905f', '#63a9be', '#b7d36b', '#c98bd1', '#e6cf5a', '#6fd0a8', '#d96c7b', '#7f8fe0', '#a8855c', '#4fb0e6', '#f0a9c0', '#8fae4f'],
   road: { boulevard: '#efe2c2', ring: '#b9ac8d', spoke: '#8c8574', wall: '#d3a658' },
   tree: '#4f7a4a', ground: '#3a3830', water: '#3fa7e0', foundation: '#6f6a60',
   network: { sewer_pipes: '#a8864a', water_mains: '#3fa7e0', power_feeders: '#f2c14e', power_transmission: '#ef6a4a', transit_tunnels: '#9fb6c8', utility_tunnels: '#d7cbb0' },

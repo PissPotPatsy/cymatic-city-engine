@@ -490,6 +490,11 @@ export const METRICS = {
 };
 const STAGES = ['physics', 'plan', 'infra', 'people'];
 function physicsOf(p) {
+  if (Array.isArray(p.chord) && p.chord.length) { // named for its first voice; as sharp as the weighted mean of its voices
+    const vs = p.chord.map((v) => (v && typeof v === 'object' ? { hz: Number(v.hz), weight: v.weight ?? 1 } : { hz: Number(v), weight: 1 }));
+    const each = vs.map((v) => physicsOf({ ...p, chord: null, frequency: v.hz })), wsum = vs.reduce((s, v) => s + v.weight, 0);
+    return { ...each[0], sharpness: each.reduce((s, x, i) => s + vs[i].weight * x.sharpness, 0) / wsum, dominant: each.map((x) => x.dominant).join(' + ') };
+  }
   const modes = enumerateModes({ plate: p.plate, fundamentalHz: p.fundamentalHz, driveOffset: p.driveOffset, azimuthal: p.azimuthal });
   const r = drivenResponse(modes, p.frequency, p.Q ?? 100), d = r.active[0];
   const circle = p.plate === 'circle';
@@ -523,7 +528,7 @@ export function metricsOf(profile, names, opts = {}) {
   }
   return Object.fromEntries([...want].map((n) => [n, out[n]]));
 }
-const resolvedProfile = (p) => ({ plate: p.plate ?? 'circle', fundamentalHz: p.fundamentalHz ?? PLATES[p.plate ?? 'circle'].defaultFundamental, driveOffset: p.driveOffset ?? ((p.plate ?? 'circle') === 'square' ? 0 : 0.37), azimuthal: p.azimuthal, frequency: p.frequency ?? 432, Q: p.Q ?? 100 });
+const resolvedProfile = (p) => ({ plate: p.plate ?? 'circle', fundamentalHz: p.fundamentalHz ?? PLATES[p.plate ?? 'circle'].defaultFundamental, driveOffset: p.driveOffset ?? ((p.plate ?? 'circle') === 'square' ? 0 : 0.37), azimuthal: p.azimuthal, frequency: p.frequency ?? 432, Q: p.Q ?? 100, chord: p.chord });
 
 // How far a value is from satisfying a constraint, relative to the constraint's scale (0 = satisfied).
 function violation(v, c) {

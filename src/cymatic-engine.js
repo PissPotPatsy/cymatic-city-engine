@@ -7,6 +7,7 @@
 import { DM } from './detmath.js';
 import { resolveLey, findNexuses } from './ley.js';
 import { LAYER_RULES } from './layers.js';
+import { eraVoices, voiceStreetKm, voiceCheck, VOICES_REPORTED_FROM } from './voices.js';
 
 export const ENGINE_VERSION = '1.7.9';
 const TAU = Math.PI * 2;
@@ -404,7 +405,7 @@ export function resolveParams(input = {}) {
     if (f < lo - 0.01 || f > hi + 0.01) throw new Error(`${f} Hz is outside this plate's modelled range (${lo.toFixed(1)}–${hi.toFixed(1)} Hz). Change the lowest-mode frequency to move the range.`);
     return clamp(f, lo, hi);
   };
-  // a chord: two or three drive frequencies sounding together; the first voice is the frequency the city is named for
+  // a chord: two to six drive frequencies sounding together; the first voice is the frequency the city is named for
   let chord = null;
   if (input.chord != null) {
     if (!Array.isArray(input.chord) || input.chord.length < 1 || input.chord.length > MAX_VOICES) throw new Error(`A chord is a list of 1 to ${MAX_VOICES} frequencies`);
@@ -441,7 +442,7 @@ export function resolveParams(input = {}) {
     magic: resolveMagic(input.magic, clamp(num(input.gravity ?? preset.gravity, 'Gravity'), 0.05, 5)),
   };
 }
-export const MAX_VOICES = 3;
+export const MAX_VOICES = 6;
 
 const SHAPE_VOLUME = { block: 1, house: 1, tower: 1, terrace: 1, pod: 0.785, dome: 0.5, spire: 0.33 };
 const RES_SHARE = { residential: 0.9, mixed: 0.5, core: 0.25, green: 0 };
@@ -1556,6 +1557,7 @@ export function generateCity(input = {}) {
     }));
     wardInfo = wardReport(statics, buildings, { arcology: !!pr.arcology }, { heightLimit: hLimit, slendernessLimit: sLimit, terraceLimit }, steps);
   }
+  const heard = eraVoices(p); // the voices, in the order they settle
   const stats = {
     areaKm2: km2,
     buildings: buildings.length,
@@ -1590,6 +1592,7 @@ export function generateCity(input = {}) {
     patternSharpness: resp.sharpness,
     eras: voices ? voices.map((_, i) => buildings.filter((b) => b.era === i).length) : null,
     ...(wardInfo ? { wards: wardInfo.stats } : null),
+    ...(heard && heard.length >= VOICES_REPORTED_FROM ? { voiceStreetKm: voiceStreetKm(rd.roads, heard, (r) => len3(sub(r.b, r.a))) } : null),
   };
   const checks = plausibilityChecks(p, stats);
   const dominant = resp.active[0];
@@ -1675,7 +1678,7 @@ export function wardReport(statics, buildings, meta, world, steps = null, terrac
 
 // Recompute the plausibility checks for a layout whose buildings changed (a simulation keyframe).
 export function checksFor(meta, stats) {
-  return plausibilityChecks({ presetKey: meta.preset, preset: { arcology: !!meta.arcology }, enforce: meta.enforce !== false }, stats);
+  return plausibilityChecks({ presetKey: meta.preset, preset: { arcology: !!meta.arcology }, enforce: meta.enforce !== false, frequency: meta.frequency, chord: meta.chord, shellChord: meta.shellChord }, stats);
 }
 function plausibilityChecks(p, s) {
   const urban = !p.preset.arcology;
@@ -1724,6 +1727,7 @@ function plausibilityChecks(p, s) {
     s.minRoadClearance >= 0 ? 'pass' : 'fail', 'Footprints clear every road; overlap between lots is ruled out by lot spacing');
   add('sharpness', 'Pattern sharpness', `${(s.patternSharpness * 100).toFixed(0)}%`,
     s.patternSharpness >= 0.8 ? 'pass' : 'warn', 'Share of plate motion in the standing pattern; between modes the nodal lines blur');
+  if (s.voiceStreetKm) out.push(voiceCheck(eraVoices(p), s.voiceStreetKm));
   return out;
 }
 
