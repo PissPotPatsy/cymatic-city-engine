@@ -127,6 +127,15 @@ test('lift stations stand clear: a pump chamber where the sewer runs in a tunnel
   const round = built({ preset: 'megastructure', plate: 'sphere', seed: 693, chord: [668.4, 206.7] }).I; // 557 conflicts with the ground taken at the chord
   assert.equal(check(round, 'layer-clearance').status, 'pass', check(round, 'layer-clearance').value);
 });
+// Phase 9 review: a tunnel can run deeper than the sewer it carries was sized at. The chamber's box then had its floor over
+// its roof (6 m and 3.78 m here), and a pipe through such a box counts as clear of it.
+test('a pump chamber reaches below its tunnel\'s crown, however shallow its sewer was sized', () => {
+  const { I } = built({ chord: [432, 540], preset: 'megastructure', gravity: 0.38, seed: 5, terrain: { mode: 'valleys', canals: true, rivers: true } }), wells = liftWells(I.graph, I.sewer.pipes, I.sewer.liftStations);
+  const chambers = wells.filter((w) => w.chamber); assert.ok(chambers.length > 5);
+  assert.ok(chambers.some((w) => I.sewer.liftStations[w.lift].fromDepth < w.top - 1), 'no tunnel here is deeper than its sewer');
+  for (const w of wells) assert.ok(w.bottom >= w.top + LAYER_RULES.lift.sump, `well ${w.lift}: from ${w.top} m down to ${w.bottom} m`);
+  assert.equal(check(I, 'layer-clearance').status, 'pass', check(I, 'layer-clearance').value);
+});
 test('two streets that cross on a sphere are compared, however differently they sag', () => {
   // two chords 40 m and 200 m long, crossing at the pole of a 500 m sphere: the long one hangs 10 m lower
   const R = 500, on = (x, z) => [x, Math.sqrt(R * R - x * x - z * z), z];
