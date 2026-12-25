@@ -294,6 +294,8 @@ textarea { font: 400 var(--step--1)/1.3 var(--mono); resize: vertical; }
       <div class="seg" role="group" aria-label="Settlement type" id="preset-seg">
         <button data-v="town">Town</button><button data-v="city">City</button><button data-v="megastructure">Mega</button><button data-v="alien">Alien</button><button data-v="custom">Custom</button>
       </div>
+      <label class="field" for="shell-chord" id="shell-row" hidden>Outer shell's own chord (Hz, up to 6, commas between)
+        <input type="text" class="text" id="shell-chord" inputmode="decimal" placeholder="same as inside" autocomplete="off"></label>
     </div>
 
     <div class="scroll">
@@ -335,6 +337,8 @@ textarea { font: 400 var(--step--1)/1.3 var(--mono); resize: vertical; }
           </label>
         </div>
         <label class="check" for="canals" id="canals-row"><input type="checkbox" id="canals"><span>Flood the valleys into canals</span></label>
+        <label class="check" for="rivers" id="rivers-row"><input type="checkbox" id="rivers"><span>Rivers and lakes: rain drains to the rim, streets bridge what they cross</span></label>
+        <label class="check" for="earthworks" id="earthworks-row"><input type="checkbox" id="earthworks"><span>Earthworks: ramps, cut and fill, retaining walls</span></label>
         <div class="inline" id="heightmap-row">
           <button id="heightmap-load" type="button">Load heightmap PNG</button>
           <input type="file" id="heightmap-file" accept="image/png,image/jpeg,image/webp" hidden>
@@ -453,6 +457,10 @@ textarea { font: 400 var(--step--1)/1.3 var(--mono); resize: vertical; }
         <div class="stats" id="flow-stats"></div>
         <ul class="checks" id="flow-flags"></ul>
         <h2>People, traffic, land</h2>
+        <label class="check" for="ext-signals"><input type="checkbox" id="ext-signals"><span>Signals and turns: waiting at junctions</span></label>
+        <label class="check" for="ext-parking"><input type="checkbox" id="ext-parking"><span>Parking: spaces by zone, and the search when they run short</span></label>
+        <label class="check" for="ext-trips"><input type="checkbox" id="ext-trips"><span>Every trip: school, shopping and leisure beside the commute</span></label>
+        <label class="check" for="ext-value"><input type="checkbox" id="ext-value"><span>Growth follows land value as well as the wave</span></label>
         <div class="inline">
           <button class="primary" id="people-run">Run people and traffic</button>
           <span class="hint" id="people-progress"></span>
@@ -468,6 +476,7 @@ textarea { font: 400 var(--step--1)/1.3 var(--mono); resize: vertical; }
           <input type="text" id="ask-text" class="text" placeholder="Which districts lose water if tank 3 fails?" aria-label="Ask the city a question">
           <button class="primary" id="ask-run">Ask</button>
         </div>
+        <label class="check" for="ask-loose"><input type="checkbox" id="ask-loose" checked><span>Understand other wordings of the same questions</span></label>
         <div class="chips" id="ask-examples"></div>
         <p class="hint" id="ask-answer" aria-live="polite"></p>
         <details id="ask-details" hidden><summary>The query it ran</summary><pre id="ask-query" class="hint" style="white-space:pre-wrap;margin:0"></pre><div id="ask-table"></div></details>
@@ -557,7 +566,7 @@ const $ = (id) => document.getElementById(id);
 const DEFAULTS = { frequency: 432, plate: "circle", preset: "city", seed: 1, Q: 100, inverse: false,
   gravity: null, material: null, fundamentalHz: null, driveOffset: null, azimuthal: null,
   enforce: true, theme: "realistic", custom: { base: "city" }, customMaterial: null,
-  terrain: { mode: "flat", relief: null, waterLevel: null, canals: false }, voices: [], weight0: 1, magic: null };
+  terrain: { mode: "flat", relief: null, waterLevel: null, canals: false }, voices: [], weight0: 1, magic: null, traffic: null, growth: null, shellChord: null };
 // voices: extra chord voices beyond the drive frequency, [{ hz, weight }] (up to MAX_VOICES − 1)
 let heightmapData = null; // { width, height, data: Float32Array, name } — kept in memory, not in the profile
 let params = { ...DEFAULTS };
@@ -577,8 +586,12 @@ const engineParams = () => {
   o.terrain = terrainSpec();
   if (params.voices?.length) o.chord = [{ hz: params.frequency, weight: params.weight0 ?? 1 }, ...params.voices.slice(0, MAX_VOICES - 1).map((v) => ({ hz: v.hz, weight: v.weight ?? 1 }))];
   const mg = magicSpec(); if (mg) o.magic = mg;
+  // the optional extensions (Phase 9): sent only when on, so a city without them keeps its bytes
+  for (const k of ["traffic", "growth"]) { const v = onlyOn(params[k]); if (v) o[k] = v; }
+  if (params.shellChord?.length && params.preset === "megastructure") o.shellChord = params.shellChord.map((v) => (typeof v === "object" ? { ...v } : v));
   return o;
 };
+const onlyOn = (x) => { const e = Object.entries(x ?? {}).filter(([, v]) => v !== false && v != null); return e.length ? JSON.parse(JSON.stringify(Object.fromEntries(e))) : null; };
 // the `magic` key: only what is on, so a city without magic keeps its bytes
 function magicSpec() {
   const m = params.magic; if (!m) return null;
@@ -595,6 +608,7 @@ function terrainSpec() {
   const o = { mode: t.mode, canals: !!t.canals };
   if (t.relief != null) o.relief = t.relief;
   if (t.waterLevel != null) o.waterLevel = t.waterLevel;
+  Object.assign(o, onlyOn({ rivers: t.rivers, earthworks: t.earthworks }) ?? {});
   if (t.mode === "heightmap") {
     if (!heightmapData) return "flat"; // nothing loaded yet: build flat and say so
     o.heightmap = { width: heightmapData.width, height: heightmapData.height, data: heightmapData.data };
@@ -633,12 +647,14 @@ function applyProfile(p) {
   }
   if (p.terrain) {
     const t = typeof p.terrain === "string" ? { mode: p.terrain } : p.terrain;
-    n.terrain = { mode: TERRAIN_MODES.includes(t.mode) ? t.mode : "flat", relief: Number.isFinite(+t.relief) && t.relief !== "auto" && t.relief != null ? +t.relief : null, waterLevel: Number.isFinite(+t.waterLevel) && t.waterLevel !== "auto" && t.waterLevel != null ? +t.waterLevel : null, canals: !!t.canals };
+    n.terrain = { mode: TERRAIN_MODES.includes(t.mode) ? t.mode : "flat", relief: Number.isFinite(+t.relief) && t.relief !== "auto" && t.relief != null ? +t.relief : null, waterLevel: Number.isFinite(+t.waterLevel) && t.waterLevel !== "auto" && t.waterLevel != null ? +t.waterLevel : null, canals: !!t.canals, ...(onlyOn({ rivers: t.rivers, earthworks: t.earthworks }) ?? {}) };
   }
+  for (const k of ["traffic", "growth"]) if (p[k] != null) { if (typeof p[k] !== "object" || Array.isArray(p[k])) throw new Error(`The profile's ${k} must be an object`); n[k] = JSON.parse(JSON.stringify(p[k])); }
+  if (p.shellChord != null) { if (!Array.isArray(p.shellChord)) throw new Error("The profile's shellChord must be a list of frequencies"); n.shellChord = JSON.parse(JSON.stringify(p.shellChord)); }
   if (p.magic != null) { if (typeof p.magic !== "object" || Array.isArray(p.magic)) throw new Error("The profile's magic must be an object { wards, ley, underworld }"); n.magic = JSON.parse(JSON.stringify(p.magic)); }
   $("sim-years").value = horizonP;
   pendingYear = p.year ?? null; // a saved year of growth: opened once its plan is built
-  params = n; applyTheme(); syncMagicUI(); regenerate(0);
+  params = n; applyTheme(); syncMagicUI(); syncExtras(); regenerate(0);
 }
 
 // ------------------------------------------------------------ themes: names and colours only
@@ -714,7 +730,7 @@ self.onmessage = (e) => {
       const target = k != null && SIM ? SIM.keyframes[k].layout : CITY;
       if (!target) throw new Error("No city yet");
       const B = bundleOf(target);
-      const r = type === "ask" ? askCity(B, e.data.text) : query(B, e.data.q);
+      const r = type === "ask" ? askCity(B, e.data.text, { paraphrase: !!e.data.loose }) : query(B, e.data.q);
       self.postMessage({ id, gen, ok: true, A: { answer: r.answer ?? null, understood: r.understood ?? r.query, rows: (r.rows ?? []).slice(0, 200), count: r.count ?? (r.rows ?? []).length } });
     }
     else if (type === "search") {
@@ -748,7 +764,7 @@ function ask(type, payload, onProgress) {
       else if (type === "simulate") { if (!LOCAL.city) throw new Error("No city to simulate yet"); LOCAL.sim = simulate(LOCAL.city, { years: payload.years, keyframes: payload.keyframes, onKeyframe: (i, K) => onProgress?.(i + 1, K) }); if (payload.at != null) addYear(LOCAL.sim, LOCAL.city, payload.at); resolve({ id, gen, sim: { years: LOCAL.sim.years, founding: LOCAL.sim.founding, events: LOCAL.sim.events, eraStarts: LOCAL.sim.eraStarts, keyframes: LOCAL.sim.keyframes.map((x) => ({ year: x.year, stats: x.stats, infraStats: x.infra.stats })) } }); }
       else if (type === "keyframe") { if (!LOCAL.sim) throw new Error("The simulation belongs to an earlier city"); const K = LOCAL.sim.keyframes[payload.k]; resolve({ id, gen, L: strip(K.layout), R: resilience(K.layout, K.infra), k: payload.k }); }
       else if (type === "people") { const target = payload.k != null && LOCAL.sim ? LOCAL.sim.keyframes[payload.k].layout : LOCAL.city; if (!target) throw new Error("No city yet"); const P = people(target, target.infra, { onProgress: (it, i, n) => onProgress?.(i, n, it) }); localBundle(target).adoptPeople(P); resolve({ id, gen, P }); }
-      else if (type === "ask" || type === "query") { const target = payload.k != null && LOCAL.sim ? LOCAL.sim.keyframes[payload.k].layout : LOCAL.city; if (!target) throw new Error("No city yet"); const B = localBundle(target), r = type === "ask" ? askCity(B, payload.text) : query(B, payload.q); resolve({ id, gen, A: { answer: r.answer ?? null, understood: r.understood ?? r.query, rows: (r.rows ?? []).slice(0, 200), count: r.count ?? (r.rows ?? []).length } }); }
+      else if (type === "ask" || type === "query") { const target = payload.k != null && LOCAL.sim ? LOCAL.sim.keyframes[payload.k].layout : LOCAL.city; if (!target) throw new Error("No city yet"); const B = localBundle(target), r = type === "ask" ? askCity(B, payload.text, { paraphrase: !!payload.loose }) : query(B, payload.q); resolve({ id, gen, A: { answer: r.answer ?? null, understood: r.understood ?? r.query, rows: (r.rows ?? []).slice(0, 200), count: r.count ?? (r.rows ?? []).length } }); }
       else if (type === "search") resolve({ id, gen, S: search(payload.spec, (i, n) => onProgress?.(i, n)) });
       else throw new Error("Unknown request " + type);
     } catch (err) { reject(err); }
@@ -1591,7 +1607,7 @@ function syncControls() {
   $("seed").value = params.seed; $("q").value = params.Q; $("inverse").checked = params.inverse;
   const t = params.terrain ?? DEFAULTS.terrain;
   for (const b2 of $("terrain-seg").children) b2.setAttribute("aria-pressed", b2.dataset.v === t.mode);
-  $("terrain-fields").hidden = t.mode === "flat"; $("canals-row").hidden = t.mode !== "valleys"; $("heightmap-row").hidden = t.mode !== "heightmap";
+  $("terrain-fields").hidden = t.mode === "flat"; $("canals-row").hidden = t.mode !== "valleys"; $("rivers-row").hidden = $("earthworks-row").hidden = t.mode === "flat" || params.plate === "sphere"; syncExtras(); $("heightmap-row").hidden = t.mode !== "heightmap";
   if (document.activeElement !== $("relief")) $("relief").value = t.relief ?? "";
   if (document.activeElement !== $("water-level")) $("water-level").value = t.waterLevel ?? "";
   $("canals").checked = !!t.canals;
@@ -2074,7 +2090,7 @@ async function runAsk(text) {
   $("ask-run").disabled = true; $("ask-answer").textContent = "Working it out…";
   const forLayout = layout, k = currentKeyframe >= 0 ? currentKeyframe : null;
   try {
-    const r = await ask("ask", { text, k });
+    const r = await ask("ask", { text, k, loose: $("ask-loose").checked });
     if (r.gen !== genSeq || layout !== forLayout) return;
     const A = r.A;
     $("ask-answer").textContent = A.answer;
@@ -2323,6 +2339,25 @@ function setMagic(change) {
   params.magic = Object.keys(m).length ? m : null;
   syncMagicUI(); regenerate();
 }
+// the optional extensions (Phase 9)
+function syncExtras() {
+  const t = params.terrain ?? {}, tr = params.traffic ?? {};
+  $("rivers").checked = !!t.rivers; $("earthworks").checked = !!t.earthworks;
+  $("ext-signals").checked = !!tr.signals; $("ext-parking").checked = !!tr.parking; $("ext-trips").checked = tr.trips === "all"; $("ext-value").checked = !!params.growth?.valueFeedback;
+  $("shell-row").hidden = params.preset !== "megastructure";
+  if (document.activeElement !== $("shell-chord")) $("shell-chord").value = (params.shellChord ?? []).map((v) => (typeof v === "object" ? v.hz : v)).join(", ");
+}
+for (const k of ["rivers", "earthworks"]) $(k).addEventListener("change", (e) => setTerrain({ [k]: e.target.checked ? true : undefined }));
+const setExtra = (key, name, value) => { const o = { ...(params[key] ?? {}) }; if (value) o[name] = value; else delete o[name]; params[key] = Object.keys(o).length ? o : null; syncExtras(); regenerate(0); };
+$("ext-signals").addEventListener("change", (e) => setExtra("traffic", "signals", e.target.checked));
+$("ext-parking").addEventListener("change", (e) => setExtra("traffic", "parking", e.target.checked));
+$("ext-trips").addEventListener("change", (e) => setExtra("traffic", "trips", e.target.checked ? "all" : null));
+$("ext-value").addEventListener("change", (e) => setExtra("growth", "valueFeedback", e.target.checked));
+$("shell-chord").addEventListener("change", (e) => {
+  const hz = e.target.value.split(/[,;\s]+/).filter(Boolean).map(Number);
+  if (hz.some((x) => !(x > 0)) || hz.length > MAX_VOICES) { $("status").textContent = `The shell's chord is 1 to ${MAX_VOICES} frequencies in Hz, with commas between.`; return; }
+  params.shellChord = hz.length ? hz : null; regenerate(0);
+});
 $("magic-ley").addEventListener("change", (e) => setMagic((m) => { if (e.target.checked) m.ley = true; else delete m.ley; }));
 for (const [id, k] of [["magic-catacombs", "catacombs"], ["magic-deeps", "deeps"]]) $(id).addEventListener("change", (e) => setMagic((m) => { m.underworld ??= {}; if (e.target.checked) m.underworld[k] = true; else delete m.underworld[k]; if (!Object.keys(m.underworld).length) delete m.underworld; }));
 const wardValues = () => { const o = {}; for (const [id, k] of [["ward-gravity", "gravity"], ["ward-strength", "strength"], ["ward-pressure", "pressure"], ["ward-height", "height"]]) { const v = parseFloat($(id).value); if (Number.isFinite(v) && v !== 1) o[k] = v; } return o; };
