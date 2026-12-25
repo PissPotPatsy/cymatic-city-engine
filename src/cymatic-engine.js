@@ -7,6 +7,7 @@
 import { DM } from './detmath.js';
 import { resolveLey, findNexuses } from './ley.js';
 import { LAYER_RULES } from './layers.js';
+import { resolveTraffic, resolveGrowth } from './traffic.js';
 
 export const ENGINE_VERSION = '1.7.9';
 const TAU = Math.PI * 2;
@@ -439,6 +440,7 @@ export function resolveParams(input = {}) {
     terrain: resolveTerrain(input.terrain),
     chord,
     magic: resolveMagic(input.magic, clamp(num(input.gravity ?? preset.gravity, 'Gravity'), 0.05, 5)),
+    traffic: resolveTraffic(input.traffic), growth: resolveGrowth(input.growth),
   };
 }
 export const MAX_VOICES = 3;
@@ -1609,6 +1611,7 @@ export function generateCity(input = {}) {
       chord: voices ? voices.map((v) => ({ hz: v.hz, weight: v.weight, note: noteName(v.hz), dominant: modeLabel(v.resp.active[0]), sharpness: v.resp.sharpness, modes: v.resp.active.map((m) => ({ label: modeLabel(m), f: m.f, weight: m.weight, detuneHz: m.detuneHz })) })) : null,
       terrain: { mode: terrain.mode, relief: terrain.relief, waterLevel: Number.isFinite(terrain.waterLevel) ? terrain.waterLevel : null, freeboard: terrain.shore, canals: p.terrain.canals, heightmap: p.terrain.heightmap ? { width: p.terrain.heightmap.width, height: p.terrain.heightmap.height } : null },
       ...magicMeta(wardInfo, p.magic?.ley, leyFound, p.magic?.underworld),
+      ...(p.traffic ? { traffic: p.traffic } : null), ...(p.growth ? { growth: p.growth } : null), // read by people() and schedule()
     },
     roads: rd.roads,
     buildings,

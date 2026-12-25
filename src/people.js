@@ -8,6 +8,7 @@
 import { mulberry32 } from './cymatic-engine.js';
 import { dijkstra } from './infrastructure.js';
 import { DM } from './detmath.js';
+import { resolveTraffic, assignTrips } from './traffic.js';
 
 export const TRAFFIC = {
   laneCapacity: 1800,      // veh/h per lane (HCM basic capacity for urban arterials with signals ≈ 1,800–1,900)
@@ -87,12 +88,19 @@ function metroModel(layout, infra) {
   return { nearest, walk, D, stations: st };
 }
 
+// What the extensions of Phase 9 are asked to do: `opts` first, else the profile's own `traffic`. Null is the plain commute.
+const extensionsOf = (layout, opts) => {
+  const mine = layout.meta.traffic ?? {}, pick = (k) => (opts[k] === undefined ? mine[k] : opts[k]);
+  return resolveTraffic({ signals: pick('signals'), parking: pick('parking'), trips: pick('trips') });
+};
+
 export function people(layout, infra, opts = {}) {
   const t0 = Date.now();
   const graph = infra.graph, N = graph.nodes.length, E = graph.edges.length;
   const originsWanted = Math.max(8, opts.origins ?? 160), iterations = Math.max(1, opts.iterations ?? 3);
   const rng = mulberry32(((layout.meta.seed ?? 1) ^ 0x9e3779b9) >>> 0);
   const onProgress = opts.onProgress ?? (() => {});
+  const ext = extensionsOf(layout, opts) ?? (opts.router === 'turns' ? {} : null); // router: the extensions' own assignment with none of them on (tests)
 
   // ---- population on the street graph
   const resAt = new Float64Array(N), jobsAt = new Float64Array(N);
@@ -133,7 +141,14 @@ export function people(layout, infra, opts = {}) {
   let trips = 0, tripKm = 0, tripMin = 0, walkTrips = 0, metroTrips = 0, carTrips = 0, carKm = 0;
   let byOriginSum = 0;
   const destPicks = new Array(origins.length).fill(null);
-  for (let it = 1; it <= iterations; it++) {
+  let hourly = null; // what the extensions found
+  if (ext) {
+    const cells = new Float64Array(origins.length); for (const i of resNodes) if (originOf[i] >= 0) cells[originOf[i]] += resAt[i];
+    hourly = assignTrips({ layout, infra, T: TRAFFIC, origins, originCommuters, originResidents: cells, jobsAt, resAt, metro, lanes, capacity, freeMin: t0min, bpr: bprMinutes, sample: weightedSample,
+      rngOf: (p) => (p === 0 ? rng : mulberry32(((layout.meta.seed ?? 1) ^ Math.imul(p, 0x85ebca6b) ^ 0x9e3779b9) >>> 0)), iterations, options: ext, onProgress });
+    const c = hourly.commute; flow = hourly.flow; edgeMin.set(hourly.edgeMin); access.set(hourly.access);
+    trips = c.trips; byOriginSum = c.trips; tripKm = c.km; tripMin = c.min; walkTrips = c.walk; metroTrips = c.metro; carTrips = c.car; carKm = c.carKm;
+  } else for (let it = 1; it <= iterations; it++) {
     const aon = new Float64Array(E);
     trips = 0; tripKm = 0; tripMin = 0; walkTrips = 0; metroTrips = 0; carTrips = 0; carKm = 0; byOriginSum = 0;
     const timeOf = (e) => edgeMin[edgeIndex.get(e)];
@@ -236,6 +251,7 @@ export function people(layout, infra, opts = {}) {
     metroDaily: Math.round(metroTrips * 2), metroTrips, carKmPerCommuter: carTrips ? carKm / carTrips : 0, carKm,
     zoneAgreement, meanLandValue: B.length ? landValue.reduce((s, x) => s + x, 0) / B.length : 0,
   };
+  if (hourly) Object.assign(stats, extensionStats(hourly, residents));
   const checks = [];
   const check = (id, label, value, status, basis) => checks.push({ id, label, value, status, basis });
   const congShare = streetKm ? congestedKm / streetKm : 0;
@@ -244,10 +260,38 @@ export function people(layout, infra, opts = {}) {
   check('commute', 'Mean commute', `${meanKm.toFixed(1)} km · ${meanMin.toFixed(0)} min door to door`, meanMin >= 10 && meanMin <= 45 ? 'pass' : 'warn', 'Gravity destination choice with a 5 km decay on street distance; 15–35 min is typical of cities this size');
   check('mode-share', 'Mode share', `walk ${(100 * modeShare.walk).toFixed(0)} % · metro ${(100 * modeShare.metro).toFixed(0)} % · car ${(100 * modeShare.car).toFixed(0)} %`, 'info', 'Walk by distance (half at 1.2 km); metro vs. car by door-to-door time (logit, 0.12/min)');
   check('zoning', 'Zoning the land market would produce', `${(100 * zoneAgreement).toFixed(0)} % of lots agree with the wave's zoning`, zoneAgreement >= 0.5 ? 'pass' : 'info', 'Value = 0.6 × accessibility^0.7 + 0.25 × amplitude + 0.15 × metro proximity, accessibility relative to the city; top 15 % core, next 35 % mixed');
+  if (hourly) checks.push(...extensionChecks(hourly, residents));
   return {
     sample: { origins, commuters: originCommuters },
     trips: { total: trips, meanKm, meanMin, modeShare, assigned: byOriginSum },
     traffic: { edgeFlow: flow, vc, speedKmh, lanes: Int8Array.from(lanes), lanesNeeded, capacity: Float64Array.from(capacity), congestedKm, vkt, underbuiltKm, overbuiltKm },
-    access: accessNode, landValue, emergentZone, zoneAgreement, stats, checks, timingMs: Date.now() - t0,
+    access: accessNode, landValue, emergentZone, zoneAgreement, stats, checks, ...(hourly ? extensionResults(hourly) : null), timingMs: Date.now() - t0,
   };
+}
+
+// The extensions' share of the result: present only when one of them is on, so the plain commute keeps its shape.
+function extensionStats(h) {
+  const out = { peakVehicles: Math.round(h.peakVehicles), metroTrips: h.metroTrips, metroDaily: Math.round(h.metroTrips * 2), peakHour: h.hour };
+  if (h.trips) out.trips = { perDay: h.trips.perDay, meanKm: h.trips.meanKm, meanMin: h.trips.meanMin, modeShare: h.trips.modeShare, perPurpose: Object.fromEntries(Object.entries(h.trips.byPurpose).map(([k, p]) => [k, p.perDay])) };
+  if (h.signals) out.signals = h.signals.stats;
+  if (h.parking) out.parking = h.parking.stats;
+  return out;
+}
+function extensionChecks(h, residents) {
+  const out = [];
+  if (h.trips) {
+    // every origin's trips leave it, each purpose at its own rate
+    let worst = 0; for (const [k, due] of Object.entries(h.trips.due)) due.forEach((d, i) => { worst = Math.max(worst, Math.abs(h.trips.assigned[k][i] - d) / Math.max(1, d)); });
+    out.push({ id: 'trips', label: 'Trips of every purpose', value: `${Math.round(h.trips.perDay).toLocaleString('en-US')} a day, ${(h.trips.perDay / Math.max(1, residents)).toFixed(2)} a resident; busiest for cars at ${h.trips.peakHour}:00`, status: worst < 1e-6 ? 'pass' : 'fail', basis: 'US NHTS 2022 rates by purpose (table 4-5) beside the commute; every trip an origin owes is assigned' });
+  }
+  if (h.signals) out.push(...h.signals.checks);
+  if (h.parking) out.push(...h.parking.checks);
+  return out;
+}
+function extensionResults(h) {
+  const out = {};
+  if (h.trips) out.allTrips = h.trips;
+  if (h.signals) { const { checks: _c, ...rest } = h.signals; out.signals = rest; }
+  if (h.parking) { const { checks: _c, ...rest } = h.parking; out.parking = rest; }
+  return out;
 }
