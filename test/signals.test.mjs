@@ -151,6 +151,14 @@ test('signals stand exactly where the rule asks for them', () => {
   close(vkt, (P.stats.carKm * TRAFFIC.peakShare) / TRAFFIC.occupancy, 0.01 * vkt, 'vkt');
 });
 
+test('the checks name the rule and the cycle that were used', () => {
+  const { layout, infra } = bare([[0, 0], [-500, 0], [500, 0], [0, -500], [0, 500]], [[1, 0], [0, 2], [3, 0], [0, 4]], [[1, 20000, 0], [2, 0, 12000]]);
+  const basis = (signals, id) => people(layout, infra, { signals }).checks.find((x) => x.id === id).basis;
+  assert.match(basis({ cycleMin: 60, cycleMax: 120 }, 'signal-delay'), /a 60–120 s cycle .* 4 s lost a phase/);
+  assert.match(basis({ cycleMin: 45, cycleMax: 90 }, 'signal-delay'), /a 45–90 s cycle/);
+  assert.match(basis({ cycleMin: 60, cycleMax: 120 }, 'signals'), /\(boulevard, ring, wall\).* v\/c 0\.3 .*not a MUTCD warrant/);
+});
+
 test('full junctions get more passes, and the queues at them shorten', () => {
   const c = city(SQUARE), saved = TRAFFIC.laneCapacity, sat = SIGNALS.satFlow;
   assert.equal(people(c.layout, c.infra, { signals: true }).stats.signals.passes, 3, 'an easy town stops at three');

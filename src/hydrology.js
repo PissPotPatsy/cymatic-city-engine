@@ -16,13 +16,15 @@
 import { DM } from './detmath.js';
 import { segSeg, segBox, LAYER_RULES, networkLayers, streetElement, crownNeeds, layerClearance } from './layers.js';
 
+// Every number here is a design choice of this engine: no standard sets them. What sources say near them is in
+// docs/research-notes/rivers_walls_traffic_checked.md (measured streams are narrower than these rivers).
 export const RIVERS = {
   grid: 256,          // cells along each side of the plate
   share: 0.002,       // a river drains at least this share of the plate
   minLakeDepth: 1,    // m: a sink deeper than this holds a lake; a shallower one is filled
-  widthPerRootKm2: 8, // m of width per √km² drained (width grows with the square root of what drains through)
+  widthPerRootKm2: 8, // m of width per √km² drained (Leopold & Maddock 1953 have width as the square root of discharge; here the area stands in for it)
   minWidth: 2,        // m
-  depthPerWidth: 0.1, // bed depth as a share of the width
+  depthPerWidth: 0.1, // bed depth as a share of the width (ten times as wide as deep)
   minDepth: 0.5,      // m
   setback: 3,         // m from the water's edge to the nearest building
   ramp: 0.08,         // m/m: how fast a bridge's approach comes down to the ground
@@ -441,7 +443,7 @@ export function waterChecks(s) {
     { id: 'river-drainage', label: 'Rivers that reach the rim or standing water', value: `${n(s.rivers, 'river')} (${s.riverKm.toFixed(1)} km) and ${n(s.lakes, 'lake')}${drains ? '' : `; ${s.lost} never leave, ${s.rising} stretches rise`}`,
       status: drains ? 'pass' : 'fail', basis: 'Priority flood from the rim: every river runs down all its way to the rim, a lake or the water level' },
     { id: 'river-crossings', label: 'Streets over rivers and lakes', value: `${n(s.crossings, 'street piece')} over water, ${s.unbridged ? `${s.unbridged} without a bridge` : 'every one a bridge'}${s.lowestDeck === null ? '' : `; lowest deck ${s.lowestDeck.toFixed(1)} m over the water`}`,
-      status: bridged ? 'pass' : 'fail', basis: `Bridge decks at the freeboard (${s.freeboard.toFixed(1)} m) or more above the water they cross` },
+      status: bridged ? 'pass' : 'fail', basis: `Bridge decks at the freeboard (${s.freeboard.toFixed(1)} m, a design choice, measured to the deck and not its underside) or more above the water they cross` },
   ];
 }
 
