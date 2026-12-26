@@ -1,6 +1,6 @@
 # Phase 8 — Master-engine integration: spec
 
-Status: **calls approved by sleeves on 2026-12-04** (A, B, C and E as recommended; D: only a region's largest city is laid out by its note, so Resonance's is Oakhaven). 8a, 8b, 8c and 8e built and committed after sleeves saw the pictures (2026-12-04). 8d waits for the Forge on PissPotPatsy. Written 2026-12-04 against engine 1.7.9. sleeves asked on 2026-12-04 to
+Status: **calls approved by sleeves on 2026-12-04** (A, B, C and E as recommended; D: only a region's largest city is laid out by its note, so Resonance's is Oakhaven). 8a, 8b, 8c and 8e built and committed after sleeves saw the pictures (2026-12-04). 8d built 2026-12-25, waiting for sleeves to see the frames. Written 2026-12-04 against engine 1.7.9. sleeves asked on 2026-12-04 to
 connect the city engine to *Echoes of the Shattered Octave* (the browser RPG,
 `PissPotPatsy/echoes-of-the-shattered-octave`), its standalone HD-2D game *Resonance*
 (`PissPotPatsy/echoes-of-the-shattered-octave-resonance`), and the Forge (`idtech3-nextgen-forge`, to be copied to
@@ -50,7 +50,7 @@ time. A check in each game regenerates from the profile and compares.
 | `toOctaveGrid(layout, { window, cell, key })` | a grid in the game's own format (`w`, `h`, `key`, run-length rows) | a walkable city place, as the Tiers and Null-Watch are, without a Python script |
 | `toOctaveMod(city, { entrances, cell })` | a `mod.v1` JSON file | the catacombs and deeps as dungeons you enter from the game's Mod dungeons menu, today, with no game code change |
 | `toResonanceZone(layout, { window, scale })` | a zone plan: houses, trees, lamps, streets in canvas pixels | a Resonance zone laid out by a note; Resonance gains one function that builds a zone from it |
-| `toForgePlace(…)` | to be designed once the Forge is on PissPotPatsy | a Forge place, with the glTF beside it |
+| `toForgePlace(layout, { centre, size, scale })` | a place file, data only | a Forge place its own loader builds (no glTF beside it: see 8d as built) |
 | `places.json` (each game) | the realm → profile table, with the engine version | one source for every city the game uses |
 
 Events out (the growth log, ward failures) and fields in (terrain from another engine as a heightmap, already
@@ -94,6 +94,9 @@ supported) need no new code in this phase. They are listed under Later.
 
 Designed when `idtech3-nextgen-forge` is on PissPotPatsy: read its *places as data* format and translate into it,
 with the glTF (`--infra` for the underworld) beside it. Until then the glTF and GeoJSON doors stand.
+
+**Changed when built (2026-12-25): no glTF.** The Forge's rule is "no imported meshes, textures or sound files, ever",
+so a place is data only.
 
 ### 8e. Places table
 
@@ -143,3 +146,48 @@ A small script in the game regenerates every generated file from it and fails if
   loaded and keeps the town's random draws unchanged. Shown to sleeves with the other option (let the plan replace the
   nine unnamed houses); he went ahead without choosing it, so the town keeps them.
 - **Determinism scan** now reads `src/adapters/` too.
+
+## 8d as built (2026-12-25)
+
+`src/adapters/forge.js`, `toForgePlace(layout, { name, cityName, centre, size, scale, houses })` → `{ place, stats }`;
+CLI `cymatic generate <profile> --out x.forge-place.json --name id --city-name "Name" [--size w,d] [--centre x,z]
+[--scale s] [--houses a,b]`. Read against the Forge at 76c7dcb (`docs/PLACES.md`, `scripts/core/forge_place_file.gd`).
+
+**What the format holds.** A place is one JSON file: a generated land (600 m at most), an anchor found on it, at most 8
+levelled pads of 2 to 200 m a side, at most 200 placed parts (library recipes or inline ones, each at any `yaw`), and an
+optional town of 24 m blocks. Its one place, Port Cantabile, places 36 parts and 9 blocks on a 74 × 76 m pad.
+
+**The window.** 160 × 160 m by default, up to 200 × 200 (one pad), in real metres. Without a `centre`, the sixteen likeliest
+windows on a street are laid out and the one with the most houses is kept, a crossing counting as up to three. Oakhaven's
+is round (−844.82, 41.71) on the plan.
+
+| In the plan | In the place |
+|---|---|
+| Streets, at any angle and of the plan's width | inline recipes of one `paving` each (setts; flags for boulevards and walls), joined and straightened to within 0.6 m. Where two cross, one lies 5 cm over the other, so no two layers of stone share a height |
+| Buildings | a row of the Forge's own six houses at real size along the side of the plot that faces the nearest street, all inside the plot |
+| Crossings; trees | `lamp_post` off the paving; `tree` where one has room |
+| Land | one level pad under the window. The land and light are Port Cantabile's, because the loader's only anchor is a quay and that shore is known to have one; the window stands 197 m east of it |
+
+**Left out, and counted in `stats`:** storeys over three (the library has no taller house), hills (`reliefM`), rivers and
+lakes, plots cut by the edge or too small for a house, streets whose full width does not fit inside, and pieces heaped
+more than four deep at a hub. Left out without a count: kerbs, the networks, catacombs and deeps, and districts. The
+`town` key is not used: it lays out the Forge's own blocks at random, not this plan.
+
+**Oakhaven** (174 Hz, 48 Hz, seed 1, city): 45 parts (23 pieces of paving, 19 houses, 3 lamps) on 13 of 13 plots, 470 m of
+the 637 m of street that touches the window, 80 storeys not shown, no tree in the window.
+
+**Proof.** In a copy of the Forge under Godot 4.6.2, `ForgePlaceFile.check` finds nothing wrong, `ForgePlaceFile.build`
+builds it with no ERROR line, the ground is within 5 cm of every part and there is paving underfoot at the eye.
+`test_places` (11) and `test_place_looks` (7) pass with the file present; `test_place_files` passes 8 of 9, and its
+ninth, Port Cantabile's 10 s build budget, misses at 11.6 s on this shared two-core machine and at 11.4 s without the
+file. Oakhaven itself takes about twice Port Cantabile's time to build there (18 to 23 s against 11), some 40 % of it
+the setts: laid in flags it takes 14 s. `test/forge-adapter.test.mjs` holds six windows to the loader's rules, ported.
+
+**Godot import check** (open since Phase 6): both files import on 4.6.2. The check script had called them empty: run
+without a project, Godot leaves its importer's own mesh nodes in the scene, which the script did not count. Godot does not
+read `EXT_mesh_gpu_instancing`, so an `--instanced` file shows one unit mesh a group there: export without it for Godot.
+
+**For sleeves:** the scale. At real metres Oakhaven's streets are 14 to 18 m wide (the Forge's own are 6) and its plots
+stand far apart, so it reads as an open place, not the narrow street of the Oakhaven frames. At `--scale 0.45` the
+streets are 6 to 8 m, one house fills a plot, and the same window holds 49 houses. Also: which district, setts or flags,
+whether an inland anchor joins the loader, and whether a tall building should have a piece of its own.

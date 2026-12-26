@@ -14,6 +14,7 @@
 //   cymatic ask      -f 432 "which districts lose water if tower 1 fails"
 //   cymatic generate -f 432 --out city.glb [--infra] [--year 80 --horizon 100]
 //                    (.glb .gltf .geojson .city.json .obj .json; GeoJSON needs --origin lat,lon)
+//   cymatic generate -f 174 --out oakhaven.forge-place.json    a window of the city for the Forge (cymatic help)
 //   cymatic tools                                    the agent tools and their sizes
 //
 // A profile is a JSON string, a path to a .json file, or shorthand flags (-f/--frequency, --chord 432,540, --shell-chord 648,
@@ -29,10 +30,11 @@ import { toGLB, toGLTF, toGeoJSON, toCityJSON } from '../src/export.js';
 import { cityOf, query, ask, metricsOf, agentTools, METRICS } from '../src/query.js';
 import { cityLevels, layersAt } from '../src/levels.js';
 import { toOctaveGrid, planRadius, octaveGridFile, toOctaveMod, OCTAVE_GRID_PRESETS } from '../src/adapters/octave.js';
+import { toForgePlace, FORGE_HOUSES } from '../src/adapters/forge.js';
 
 const COMMANDS = ['summary', 'checks', 'levels', 'metrics', 'query', 'ask', 'generate', 'export', 'tools', 'help'];
 // file formats by extension, longest first (so city.city.json is CityJSON, not plain JSON)
-const FORMATS = [['.octave-mod.json', 'octave-mod'], ['.octave-grid.js', 'octave-grid'], ['.city.json', 'cityjson'], ['.geojson', 'geojson'], ['.gltf', 'gltf'], ['.glb', 'glb'], ['.obj', 'obj'], ['.json', 'json']];
+const FORMATS = [['.forge-place.json', 'forge-place'], ['.octave-mod.json', 'octave-mod'], ['.octave-grid.js', 'octave-grid'], ['.city.json', 'cityjson'], ['.geojson', 'geojson'], ['.gltf', 'gltf'], ['.glb', 'glb'], ['.obj', 'obj'], ['.json', 'json']];
 export const formatOf = (file) => FORMATS.find(([ext]) => file.toLowerCase().endsWith(ext))?.[1] ?? null;
 
 export function parseArgs(argv, readStdin = () => readFileSync(0, 'utf8')) {
@@ -75,6 +77,10 @@ export function parseArgs(argv, readStdin = () => readFileSync(0, 'utf8')) {
       case '--grid': out.flags.grid = val(); break;
       case '--window': { const parts = val().split(',').map((v) => num(v, 'window')); if (parts.length !== 4) throw new Error('--window needs x0,x1,y0,y1 in city radii, for example --window -0.48,0.48,-0.4,0.95'); out.flags.window = parts; break; }
       case '--cells': { const parts = val().split(',').map((v) => num(v, 'cells')); if (parts.length !== 2) throw new Error('--cells needs w,h, for example --cells 160,226'); out.flags.cells = parts; break; }
+      case '--centre': { const parts = val().split(',').map((v) => num(v, 'centre')); if (parts.length !== 2) throw new Error('--centre needs x,z on the plan in metres, for example --centre -845,42'); out.flags.centre = parts; break; }
+      case '--size': { const parts = val().split(',').map((v) => num(v, 'size')); if (parts.length !== 2) throw new Error('--size needs w,d in metres, for example --size 160,160'); out.flags.size = parts; break; }
+      case '--scale': out.flags.scale = num(val(), 'scale'); break;
+      case '--houses': out.flags.houses = val().split(','); break;
       case '--key': out.flags.key = val(); break;
       case '--name': out.flags.name = val(); break;
       case '--mod-id': out.flags.modId = val(); break;
@@ -184,6 +190,7 @@ commands
   query     structured query: --q '<json>'   (see src/query.js FIELDS)
   ask       plain-English question (template parser)   --loose reads synonyms and other word orders of the same questions
   generate  --out file.glb | .gltf | .geojson | .city.json | .obj | .json | .octave-grid.js | .octave-mod.json
+            | .forge-place.json
             (export is the same command)
             --infra adds the networks; --format names the format when the extension does not
             glTF: --paint zone|era, --instanced (EXT_mesh_gpu_instancing), --no-trees
@@ -191,6 +198,10 @@ commands
             Octave grid (Echoes of the Shattered Octave): --grid tiers92|wall100, or --window x0,x1,y0,y1 --cells w,h;
               --key (six characters), --name CONSTANT
             Octave mod: --mod-id id --city-name "Name"; the profile turns on magic.underworld
+            Forge place (a window of the city as data for the Forge's places/; no mesh): --name id, --city-name "Name",
+              --size w,d (metres, 40 to 200 each; default 160,160), --centre x,z (on the plan, in metres; default the
+              window with the most houses), --scale (metres of the place per metre of the city, 0.2 to 1; default 1),
+              --houses name,… (default all: ${FORGE_HOUSES.join(', ')})
   tools     agent tool names, descriptions and schema sizes
 
 time        --year Y [--horizon H] works with every city command: the city as it stood Y years into a growth
@@ -210,8 +221,8 @@ growth      --value-growth: with --year, land value shares the densification ord
 output      text by default; --json for machine-readable; --strict exits 2 when any check fails (with --infra, the networks' too)`;
 
 // flags that only mean something to `generate`, and the formats each applies to
-const EXPORT_FLAGS = { out: ['--out', null], format: ['--format', null], grid: ['--grid', ['octave-grid']], window: ['--window', ['octave-grid']], cells: ['--cells', ['octave-grid']], key: ['--key', ['octave-grid']], name: ['--name', ['octave-grid']], modId: ['--mod-id', ['octave-mod']], cityName: ['--city-name', ['octave-mod']], origin: ['--origin', ['geojson']], bearing: ['--bearing', ['geojson']], paint: ['--paint', ['glb', 'gltf']], instanced: ['--instanced', ['glb', 'gltf']], noTrees: ['--no-trees', ['glb', 'gltf']] };
-const FORMAT_NAMES = { 'octave-grid': 'an Octave grid', 'octave-mod': 'an Octave mod', glb: 'glTF', gltf: 'glTF', geojson: 'GeoJSON', cityjson: 'CityJSON', obj: 'OBJ', json: 'JSON' };
+const EXPORT_FLAGS = { out: ['--out', null], format: ['--format', null], grid: ['--grid', ['octave-grid']], window: ['--window', ['octave-grid']], cells: ['--cells', ['octave-grid']], key: ['--key', ['octave-grid']], name: ['--name', ['octave-grid', 'forge-place']], centre: ['--centre', ['forge-place']], size: ['--size', ['forge-place']], scale: ['--scale', ['forge-place']], houses: ['--houses', ['forge-place']], modId: ['--mod-id', ['octave-mod']], cityName: ['--city-name', ['octave-mod', 'forge-place']], origin: ['--origin', ['geojson']], bearing: ['--bearing', ['geojson']], paint: ['--paint', ['glb', 'gltf']], instanced: ['--instanced', ['glb', 'gltf']], noTrees: ['--no-trees', ['glb', 'gltf']] };
+const FORMAT_NAMES = { 'forge-place': 'a Forge place', 'octave-grid': 'an Octave grid', 'octave-mod': 'an Octave mod', glb: 'glTF', gltf: 'glTF', geojson: 'GeoJSON', cityjson: 'CityJSON', obj: 'OBJ', json: 'JSON' };
 
 // io.log prints a line; io.write puts file bytes on standard output (--out -); io.note reports beside them;
 // io.stdin reads a profile given as -
@@ -313,7 +324,12 @@ export function run(argv, io = {}) {
         else writeFileSync(name, body);
         written.push({ file: toStdout ? '(standard output)' : name, bytes: typeof body === 'string' ? Buffer.byteLength(body) : body.length });
       };
-      if (format === 'octave-grid') {
+      let laid = null; // what a Forge place holds: only a window of the city
+      if (format === 'forge-place') {
+        if (a.flags.infra) throw new Error('a Forge place is what stands on the ground: --infra has nothing to add to it');
+        const { place, stats } = toForgePlace(city.layout, { name: a.flags.name, cityName: a.flags.cityName, centre: a.flags.centre, size: a.flags.size, scale: a.flags.scale, houses: a.flags.houses });
+        write(file, JSON.stringify(place, null, 1) + '\n'); laid = stats;
+      } else if (format === 'octave-grid') {
         if (!a.flags.grid && !a.flags.window) throw new Error(`an Octave grid needs --grid ${Object.keys(OCTAVE_GRID_PRESETS).join('|')} or --window x0,x1,y0,y1 with --cells w,h`);
         if (a.flags.window && !a.flags.cells) throw new Error('--window needs --cells w,h');
         const g = toOctaveGrid(city.layout, { ...(a.flags.grid ? { preset: a.flags.grid } : {}), ...(a.flags.window ? { window: a.flags.window, w: a.flags.cells[0], h: a.flags.cells[1] } : {}), ...(a.flags.key ? { key: a.flags.key } : {}), ...(when ? { radius: wholeRadius } : {}) });
@@ -343,9 +359,10 @@ export function run(argv, io = {}) {
       const out = { wrote: written[0].file, bytes: written[0].bytes, format, buildings: layout.buildings.length };
       if (written[1]) out.also = written[1];
       if (when) Object.assign(out, when);
+      if (laid) out.place = laid;
       if (a.flags.instanced && (format === 'glb' || format === 'gltf')) out.note = 'instanced: per-building extras are not written, and importers without EXT_mesh_gpu_instancing show one unit mesh per group';
       // when the file itself is on standard output, the report goes beside it, not into it
-      print(out, `wrote ${out.wrote} (${fmt(out.bytes)} bytes${written[1] ? ` + ${written[1].file}, ${fmt(written[1].bytes)} bytes` : ''}) · ${format} · ${fmt(out.buildings)} buildings${when ? ` · year ${when.year} of ${when.horizon}` : ''}${out.note ? ` · ${out.note}` : ''}`, toStdout ? note : log);
+      print(out, `wrote ${out.wrote} (${fmt(out.bytes)} bytes${written[1] ? ` + ${written[1].file}, ${fmt(written[1].bytes)} bytes` : ''}) · ${format} · ${laid ? `${laid.houses} houses on ${laid.plots.built} of ${laid.plots.inWindow} plots, ${laid.streets.laidM} m of street, round ${laid.window.centre.join(', ')} on the plan` : `${fmt(out.buildings)} buildings`}${when ? ` · year ${when.year} of ${when.horizon}` : ''}${out.note ? ` · ${out.note}` : ''}`, toStdout ? note : log);
       break;
     }
   }
