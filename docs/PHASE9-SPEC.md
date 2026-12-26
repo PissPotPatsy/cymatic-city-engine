@@ -50,7 +50,7 @@ Unknown keys and values of the wrong type are refused with a message that names 
 
 ### 9b Earthworks — `terrain.earthworks`
 - Approach ramps at the grade limit for embanked shore streets and bridge ends; cut and fill where a street's grade is
-  over its limit (6 % arterials, 10 % local); a **retaining wall** where cut or fill is over `wallAt` (1.5 m).
+  over its limit (6 % arterials, 10 % local: design choices, see `research-notes/rivers_walls_traffic_checked.md`); a **retaining wall** where cut or fill is over `wallAt` (1.5 m).
 - A wall is checked for overturning and sliding against Rankine earth pressure. Cut and fill volumes reported and balanced.
 - **Proof:** no street over its limit; every bridge has ramps; every wall stands; off = same bytes.
 

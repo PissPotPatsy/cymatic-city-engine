@@ -10,18 +10,19 @@
 // Pure: plain data in, plain data out. Flat plates only.
 import { DM } from './detmath.js';
 
+// What each figure rests on: docs/research-notes/rivers_walls_traffic_checked.md.
 export const EARTHWORKS = {
-  arterial: 0.06, local: 0.10,           // grade limits (AASHTO: arterials to 6–8 %, local streets to 10 %)
+  arterial: 0.06, local: 0.10,           // grade limits, design choices (TxDOT, urban: arterials 5–9 % by speed and terrain, local streets 8 %)
   arterials: ['boulevard', 'wall'],      // the streets held to the arterial limit
   wallAt: 1.5,                           // m of cut or fill at a street's edge that needs a wall
-  slope: 1.5,                            // unwalled cut and fill: 1 m up for each 1.5 m out
+  slope: 1.5,                            // unwalled cut and fill: 1 m up for each 1.5 m out, a design choice (Caltrans: steeper than 2 wants a stability analysis)
   section: 10,                           // m: the longest stretch of wall built to one design
-  soil: { phi: 30, gamma: 18 },          // friction angle (degrees) and unit weight (kN/m³) of a granular backfill
-  surcharge: 12,                         // kPa of traffic or buildings on the retained ground
-  concrete: 24,                          // kN/m³
-  friction: 0.5,                         // base on soil (NAVFAC DM 7.2: 0.45–0.55 on clean coarse soils)
-  footing: 0.6,                          // m from the lower ground down to the underside of the base
-  overturning: 2, sliding: 1.5,          // factors of safety asked of a wall
+  soil: { phi: 30, gamma: 18 },          // friction angle (degrees; TxDOT 30) and unit weight (kN/m³; a little under TxDOT's 120 pcf = 18.9) of a granular backfill
+  surcharge: 12,                         // kPa of traffic or buildings on the retained ground (NYSDOT: 250 psf)
+  concrete: 24,                          // kN/m³, plain (EN 1991-1-1; reinforced is 25, so the wall's own weight is on the safe side)
+  friction: 0.5,                         // base on soil (US Army Corps ETL 1110-3-446: 0.45–0.55 on clean fine to medium sand, 0.55–0.60 on gravel and coarse sand)
+  footing: 0.6,                          // m from the lower ground down to the underside of the base: a design choice, not a frost depth
+  overturning: 2, sliding: 1.5,          // factors of safety asked of a wall (NYSDOT, fill-type walls)
 };
 
 // The `earthworks` key of a terrain: null when off, { wallAt } when on; anything else is refused by name.
@@ -248,7 +249,7 @@ export function earthworksChecks(s) {
   const stand = s.walls === 0 || (s.overturning >= EARTHWORKS.overturning - 1e-9 && s.sliding >= EARTHWORKS.sliding - 1e-9);
   return [
     { id: 'street-grade', label: 'Steepest street', value: `arterials ${pc(s.steepestArterial)}, local streets ${pc(s.steepestLocal)}${s.over ? `; ${n(s.over)} pieces over their limit` : ''} (${pc(s.steepestBefore)} before the earthworks, ${n(s.overBefore)} over)`,
-      status: s.over ? 'fail' : 'pass', basis: `Every street graded: arterials to ${100 * s.limits.arterial} %, local streets to ${100 * s.limits.local} %` },
+      status: s.over ? 'fail' : 'pass', basis: `Every street graded: arterials to ${100 * s.limits.arterial} %, local streets to ${100 * s.limits.local} % (this engine's limits)` },
     { id: 'bridge-ramps', label: 'Bridge approaches', value: `${n(s.bridgeEnds)} bridge ends, ${s.rampKm.toFixed(1)} km of ramps; ${s.steepEnds ? `${n(s.steepEnds)} approaches too steep` : `steepest at ${(100 * s.steepestApproach).toFixed(0)} % of its limit`}`,
       status: s.steepEnds ? 'fail' : 'pass', basis: 'Every street that leaves a bridge comes down at its own grade limit or less' },
     { id: 'wall-stability', label: 'Retaining walls', value: s.walls ? `${n(s.walls)} sections, ${s.wallKm.toFixed(1)} km, up to ${s.tallestWall.toFixed(1)} m; least factor ${s.overturning.toFixed(2)} against overturning, ${s.sliding.toFixed(2)} against sliding` : 'none needed',

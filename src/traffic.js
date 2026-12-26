@@ -8,11 +8,11 @@
 import { DM } from './detmath.js';
 
 export const SIGNALS = {
-  cycleMin: 60, cycleMax: 120,     // s: shortest cycle of the HCM quick method; four-leg cycles are best kept to 120 s (FHWA Signal Timing Manual, ch. 6)
+  cycleMin: 60, cycleMax: 120,     // s: shortest cycle of the HCM quick method; four-leg cycles should generally stay within 120 s (FHWA Signal Timing Manual, ch. 6)
   lostPerPhase: 4,                 // s per phase (HCM default, FHWA STM §3.3.3)
   satFlow: 1800,                   // veh/h per lane of green (FHWA STM §3.4.3)
   minGreen: 7,                     // s: through phase of an arterial at 40 mph or less (FHWA STM table 5-3)
-  volumeRatio: 0.3,                // a junction of four or more ways earns a signal when one of its streets is over this v/c
+  volumeRatio: 0.3,                // a junction of four or more ways earns a signal when one of its streets is over this v/c (a design choice: MUTCD warrants count vehicles, none uses v/c)
   arterials: ['boulevard', 'ring', 'wall'], // a signal stands where three or more arterial legs meet
   rightTurnSec: 5, leftTurnSec: 10, // turn penalties: left costs two standard turns, right one (Rodrigue); the 5 s is a design choice
   maxSaturation: 0.95,             // Webster's delay is evaluated up to here; past it the queue grows for `overHours`
@@ -20,20 +20,20 @@ export const SIGNALS = {
   maxPasses: 12,                   // passes of the assignment while an approach is still over `maxSaturation`; an easy city stops at people()'s three
 };
 export const PARKING = {
-  // spaces per 1,000 sq ft of non-residential floor, and per dwelling (Fairfax County VA, Parking Reimagined):
-  // small premises 3, large ones 2 at 70 % by a station and 60 % in a transit-oriented centre
+  // spaces per 1,000 sq ft of non-residential floor, and per dwelling (Fairfax County VA, Parking Reimagined, as proposed):
+  // small premises 3, large ones 2 at 70 % by a station and 60 % in a transit-oriented centre; flats 1.3, at the same shares
   jobSpacesPerKsf: { residential: 3, green: 3, mixed: 1.4, core: 1.2 },
   dwellingSpaces: { residential: 1.3, green: 1.3, mixed: 0.91, core: 0.78 },
   visitorSpaces: 0.2,              // of a dwelling's spaces, those a visitor may take
   personsPerDwelling: 2.4,         // US NHTS 2022, table 2-6
   m2PerJob: 15, netToGross: 0.7,   // the engine's own floor rule, to turn jobs back into gross floor
   poolM: 400,                      // m: drivers share the spaces of one cell this wide
-  passSeconds: 1.8,                // s to pass one space while searching, so 1.8 / (1 − occupancy) (Arnott & Williams 2016)
-  fullSearchMin: 8.1,              // min: average of the 16 cruising studies (Shoup 2007); the search when a cell is just full
+  passSeconds: 1.8,                // s to pass one space while searching, so 1.8 / (1 − occupancy) (Arnott & Williams 2016, who find it a third of the simulated time at 5/6 full)
+  fullSearchMin: 8.1,              // min: average of 16 cruising studies (Shoup 2007: about eight); taking it for a cell that is just full is a design choice
   freeOccupancy: 0.85,             // Shoup's target; the commute's fixed 8 min already covers a search up to here
 };
 // US NHTS 2022. rate: trips per person per day (table 4-5; the commute's own rate is TRAFFIC.commuters). occupancy:
-// table 5-2 (shopping 1.53 and errands 1.60 by their trips; school and other take the all-purpose 1.52). medianKm,
+// table 5-2, person-miles per vehicle-mile (shopping 1.53 and errands 1.60 by their trips; school and other take the all-purpose 1.52). medianKm,
 // hours (start hour, % of weekday trips), homeward (share of trips that go home, before and after noon) and parked
 // (share of the cars driven there that stand there at each hour): tabulated from the public-use trip file.
 export const TRIPS = {
@@ -509,12 +509,12 @@ export function assignTrips(m) {
       byPurpose, byHour, vehiclesByHour: Array.from({ length: 24 }, (_, h) => P.reduce((s, p, i) => s + sums[i].vehicles * p.hourShare[h], 0)),
       due: Object.fromEntries(P.map((p) => [p.name, Float64Array.from(p.due)])), assigned: Object.fromEntries(P.map((p, i) => [p.name, sums[i].byOrigin])) };
   }
-  if (sig) result.signals = signalReport(graph, signals, arcFlow, vcNow(), sums, P, hour, passes);
+  if (sig) result.signals = signalReport(graph, signals, arcFlow, vcNow(), sums, P, hour, passes, sig);
   if (park) result.parking = parkingReport(m.layout, park, { occupancy, demand, extra, hour: parkHour });
   return result;
 }
 
-function signalReport(graph, signals, arcFlow, vc, sums, P, hour, passes) {
+function signalReport(graph, signals, arcFlow, vc, sums, P, hour, passes, opts) {
   const E = graph.edges.length, delay = new Float64Array(E), weight = new Float64Array(E);
   let served = 0, seconds = 0;
   const junctions = [...signals.values()].sort((a, b) => a.node - b.node).map((s) => {
@@ -530,8 +530,8 @@ function signalReport(graph, signals, arcFlow, vc, sums, P, hour, passes) {
   const stats = { count, arterial: junctions.filter((j) => j.reason === 'arterial').length, volume: junctions.filter((j) => j.reason === 'volume').length, unmet, meanDelaySec: served > 0 ? seconds / served : 0, delayHours: seconds / 3600,
     delayPerCarSec: cars > 0 ? seconds / cars : 0, meanCycle: count ? junctions.reduce((s, j) => s + j.cycle, 0) / count : 0, worstDelaySec: junctions.reduce((m, j) => Math.max(m, j.delay), 0), worstSaturation: junctions.reduce((m, j) => Math.max(m, j.saturation), 0), over, passes };
   const checks = [
-    { id: 'signals', label: 'Junctions that need a signal', value: `${count} signal${count === 1 ? '' : 's'}: ${stats.arterial} where arterials meet, ${stats.volume} by volume${unmet ? `; ${unmet} junctions still without one` : ''}`, status: unmet ? 'fail' : 'pass', basis: 'Three or more arterial legs (boulevard, ring, wall), or four or more ways with a street over v/c 0.3 at the peak' },
-    { id: 'signal-delay', label: 'Delay at the signals', value: count ? `${stats.meanDelaySec.toFixed(0)} s a car, ${stats.worstDelaySec.toFixed(0)} s at the worst; ${over} over capacity` : 'no signals', status: !count ? 'info' : stats.meanDelaySec <= 55 && over === 0 ? 'pass' : stats.meanDelaySec <= 80 && over <= 0.1 * count ? 'warn' : 'fail', basis: 'Webster (1958) with a 60–120 s cycle from the critical flows and 4 s lost a phase; level of service D ends at 55 s, E at 80 s (HCM)' },
+    { id: 'signals', label: 'Junctions that need a signal', value: `${count} signal${count === 1 ? '' : 's'}: ${stats.arterial} where arterials meet, ${stats.volume} by volume${unmet ? `; ${unmet} junctions still without one` : ''}`, status: unmet ? 'fail' : 'pass', basis: `Three or more arterial legs (${SIGNALS.arterials.join(', ')}), or four or more ways with a street over v/c ${SIGNALS.volumeRatio} at the peak: this engine's rule, not a MUTCD warrant` },
+    { id: 'signal-delay', label: 'Delay at the signals', value: count ? `${stats.meanDelaySec.toFixed(0)} s a car, ${stats.worstDelaySec.toFixed(0)} s at the worst; ${over} over capacity` : 'no signals', status: !count ? 'info' : stats.meanDelaySec <= 55 && over === 0 ? 'pass' : stats.meanDelaySec <= 80 && over <= 0.1 * count ? 'warn' : 'fail', basis: `Webster (1958) with a ${opts.cycleMin}–${opts.cycleMax} s cycle from the critical flows and ${SIGNALS.lostPerPhase} s lost a phase; level of service D ends at 55 s, E at 80 s (HCM)` },
   ];
   return { hour, junctions, edgeDelay: delay, stats, checks };
 }
@@ -543,6 +543,6 @@ function parkingReport(layout, park, { occupancy, demand, extra, hour }) {
   const full = cells.filter((c) => c.occupancy > PARKING.freeOccupancy), over = cells.filter((c) => c.occupancy > 1), overShare = parked > 0 ? over.reduce((s, c) => s + c.parked, 0) / parked : 0;
   const stats = { spaces: open, reserved: cells.reduce((s, c) => s + c.reserved, 0), wanted, parked, occupancy: open > 0 ? parked / open : 0, meanSearchMin: parked > 0 ? cells.reduce((s, c) => s + c.parked * c.searchMin, 0) / parked : 0, fullCells: full.length, overCells: over.length, cells: cells.length, hour, movedCars: wanted - parked };
   const checks = [{ id: 'parking', label: 'Parking where car trips end', value: `${Math.round(open).toLocaleString('en-US')} spaces, ${(100 * stats.occupancy).toFixed(0)} % full at ${hour}:00; ${stats.meanSearchMin.toFixed(1)} min to find one, ${over.length} of ${cells.length} cells over capacity`,
-    status: stats.occupancy <= PARKING.freeOccupancy && overShare <= 0.1 ? 'pass' : overShare <= 0.5 ? 'warn' : 'fail', basis: 'Spaces by zone from floor area (Fairfax County ratios); at most 85 % full overall (Shoup), and no more than a tenth of the cars where demand outruns the spaces' }];
+    status: stats.occupancy <= PARKING.freeOccupancy && overShare <= 0.1 ? 'pass' : overShare <= 0.5 ? 'warn' : 'fail', basis: "Spaces by zone from floor area (Fairfax County's proposed ratios); at most 85 % full overall (Shoup), and no more than a tenth of the cars where demand outruns the spaces" }];
   return { hour, open: lots.open, reserved: lots.reserved, cell: lots.pool, occupancy: Float64Array.from(lots.pool, (c) => (c >= 0 ? cells[c].occupancy : 0)), cells, byZone, stats, checks };
 }
