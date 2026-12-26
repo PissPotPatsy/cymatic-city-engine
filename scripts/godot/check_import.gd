@@ -1,5 +1,5 @@
 # Imports Cymatic City glTF exports with Godot's own glTF importer and reports what it built.
-# Godot 4.3 or later, no project needed:
+# Godot 4.3 or later, no project needed (run on 4.6.2):
 #
 #   node bin/cymatic.mjs generate -f 432 --infra --out city.glb
 #   node bin/cymatic.mjs generate -f 432 --instanced --out city-instanced.glb
@@ -52,8 +52,14 @@ func check(path: String) -> bool:
 		nodes += 1
 		var local := AABB()
 		var has := false
-		if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
-			var m: Mesh = (n as MeshInstance3D).mesh
+		# run without a project, the editor's build starts as if in the editor and leaves the importer's own mesh nodes
+		# in the scene (4.6.2: ImporterMeshInstance3D); in a project it hands over MeshInstance3D. Both are the mesh.
+		var m: Mesh = null
+		if n is MeshInstance3D:
+			m = (n as MeshInstance3D).mesh
+		elif n is ImporterMeshInstance3D and (n as ImporterMeshInstance3D).mesh != null:
+			m = (n as ImporterMeshInstance3D).mesh.get_mesh()
+		if m != null:
 			meshes += 1
 			surfaces += m.get_surface_count()
 			for s in m.get_surface_count():
@@ -78,8 +84,10 @@ func check(path: String) -> bool:
 	var ok := (meshes + multimeshes) > 0 and size.x > 1.0 and size.z > 1.0 and size.x < 1.0e6 and size.z < 1.0e6
 	print("%s: %s | %d nodes, %d meshes (%d surfaces, %d line surfaces), %d multimeshes with %d instances, extent %.0f x %.0f x %.0f m" % [
 		path, "OK" if ok else "FAILED", nodes, meshes, surfaces, lines, multimeshes, instances, size.x, size.y, size.z])
-	var used: Array = state.json.get("extensionsUsed", [])
-	if not used.is_empty():
+	var used: Variant = state.json.get("extensionsUsed") # present and null when the file names none
+	if used is Array and not (used as Array).is_empty():
 		print("  extensions: %s" % ", ".join(PackedStringArray(used)))
+		if "EXT_mesh_gpu_instancing" in used and multimeshes == 0:
+			print("  note: this Godot does not read EXT_mesh_gpu_instancing: one unit mesh a group shows, not its copies")
 	root.free()
 	return ok
