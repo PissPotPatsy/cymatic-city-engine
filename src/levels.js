@@ -2,7 +2,7 @@
 // levels, each with its layers, how many pieces each layer has, and the band of heights it occupies.
 // Heights are metres above the ground at each piece's own spot: a tower 80 m tall is [80, 0], a pipe 2 m down is
 // [-2, -2.3]. A reader of the city: it computes nothing new and changes nothing.
-import { LAYER_RULES, foundationDepth, liftWells } from './layers.js';
+import { LAYER_RULES, foundationDepth, liftWells, liftInlets } from './layers.js';
 
 // Height classes: 12 m is four storeys, where fire codes start to ask for lifts and second stairs; 35 m is the usual
 // floor of a high-rise and 150 m of a skyscraper (CTBUH, Emporis).
@@ -48,6 +48,7 @@ export const LEVELS = [
     layer('sewers', 'Sewer pipes', 'gravity sewers and force mains', (L, I) => I.sewer.pipes, (p) => down(Math.min(p.upDepth, p.downDepth), Math.max(p.upDepth, p.downDepth) + p.diameter)),
     layer('manholes', 'Manholes', 'from the street to the sewer', (L, I) => I.sewer.manholes, (m) => down(0, m.depth)),
     layer('lifts', 'Lift stations', 'wet wells that pump sewage up', (L, I) => liftWells(I.graph, I.sewer.pipes, I.sewer.liftStations), (w) => down(w.top, w.bottom)),
+    layer('inlets', 'Lift station inlets', 'from the sewer to a well that stands off it', (L, I) => liftInlets(I.graph, I.sewer.pipes, I.sewer.liftStations), (p) => down(Math.min(...p.top), Math.max(...p.bottom))),
   ] },
   { id: 'foundations', label: 'Foundations', layers: [
     layer('foundations', 'Foundations', 'under every building', (L) => L.buildings, (b) => down(0, foundationDepth(b)), false),

@@ -44,8 +44,8 @@ export function elements(L, I) {
   I.transit.tunnels.forEach((t, i) => strip('metro', i, t.edge, t.a, t.b, 0, t.diameter, [t.depth - t.diameter / 2, t.depth - t.diameter / 2], [t.depth + t.diameter / 2, t.depth + t.diameter / 2]));
   I.transit.stations.forEach((s, i) => { if (s.box) box('station', i, s.box.center, s.box.axis, s.box.length / 2, s.box.width / 2, s.box.top, s.box.bottom); });
   const outOf = new Map(I.sewer.pipes.map((p) => [p.up, p]));
-  I.sewer.liftStations.forEach((ls, i) => { const p = outOf.get(ls.node), P = ls.well?.pos ?? G.nodes[ls.node].pos; box('lift', i, P, ls.well?.axis ?? [1, 0, 0], 1.5, 1.5, ls.well?.chamber ?? 0, Math.max(ls.fromDepth, ls.well?.chamber ?? 0) + (p?.diameter ?? 0) + 1.5, { node: ls.node, along: ls.well?.along ?? [], chamber: ls.well?.chamber !== undefined }); });
-  I.sewer.liftStations.forEach((ls, i) => { // the inlet to a well beside its street
+  I.sewer.liftStations.forEach((ls, i) => { const p = outOf.get(ls.node), P = ls.well?.pos ?? G.nodes[ls.node].pos; box('lift', i, P, ls.well?.axis ?? [1, 0, 0], 1.5, 1.5, ls.well?.chamber ?? 0, (ls.well?.inlet ? ls.well.inlet[1] : Math.max(ls.fromDepth, ls.well?.chamber ?? 0)) + (p?.diameter ?? 0) + 1.5, { node: ls.node, along: ls.well?.along ?? [], chamber: ls.well?.chamber !== undefined }); });
+  I.sewer.liftStations.forEach((ls, i) => { // the inlet to a well that stands off its node
     if (!ls.well?.inlet) return;
     const P = G.nodes[ls.node].pos, Q = ls.well.pos, A = flat(P), B = flat(Q), u = unit(sub(B, A)), C = add(A, sub(B, A), 0.5), D = outOf.get(ls.node).diameter, z = [h(P), h(Q)];
     out.push({ k: 'inlet', i, node: ls.node, C, u, v: unit(cross(u, upAt(C))), hu: len(sub(B, A)) / 2, hv: D / 2, t: below(ls.well.inlet, z), b: below(ls.well.inlet.map((x) => x + D), z) });
@@ -83,7 +83,7 @@ export function pairGap(A, B, eps = 5e-3) {
   return { gap: g, at: add(add(o, X, where[0]), Y, where[1]) };
 }
 
-const CARRIED = new Set(['sewer', 'water', 'power', 'transmission']), SELF = new Set(['lift', 'shaft', 'station']);
+const CARRIED = new Set(['sewer', 'water', 'power', 'transmission']), SELF = new Set(['lift', 'inlet', 'shaft', 'station']), OWN = new Set(['shaft', 'station']);
 export function survey(L, I) {
   const E = elements(L, I), cell = 40, grid = new Map(), res = { pairs: 0, short: {}, exempt: {} }, B = E.map((e) => { const r = [0, 1, 2].map((k) => Math.abs(e.u[k]) * e.hu + Math.abs(e.v[k]) * e.hv + 1e-6); return [sub(e.C, r), add(e.C, r)]; });
   const done = new Set();
@@ -97,7 +97,7 @@ export function survey(L, I) {
     const k = [a.k, b.k].sort().join('/'), need = Math.max(CLEAR[a.k], CLEAR[b.k]);
     const lift = a.k === 'lift' ? [a, b] : b.k === 'lift' ? [b, a] : null;
     const inlet = a.k === 'inlet' ? [a, b] : b.k === 'inlet' ? [b, a] : null;
-    const exempt = (inlet && ((inlet[1].k === 'lift' && inlet[1].i === inlet[0].i) || (inlet[1].k === 'sewer' && inlet[1].nodes.includes(inlet[0].node)))) || a.k === b.k || (a.k === 'utilidor' && CARRIED.has(b.k)) || (b.k === 'utilidor' && CARRIED.has(a.k)) || k === 'metro/station' || k === 'deep/shaft' || (lift && lift[1].k === 'sewer' && (lift[1].nodes.includes(lift[0].node) || lift[0].along.includes(lift[1].edge))) || (lift && lift[1].k === 'utilidor' && lift[0].chamber && lift[1].nodes.includes(lift[0].node));
+    const exempt = (inlet && ((inlet[1].k === 'lift' && inlet[1].i === inlet[0].i) || (inlet[1].k === 'sewer' && inlet[1].nodes.includes(inlet[0].node)))) || (a.k === b.k && OWN.has(a.k)) || (a.k === 'utilidor' && CARRIED.has(b.k)) || (b.k === 'utilidor' && CARRIED.has(a.k)) || k === 'metro/station' || k === 'deep/shaft' || (lift && lift[1].k === 'sewer' && (lift[1].nodes.includes(lift[0].node) || lift[0].along.includes(lift[1].edge))) || (lift && lift[1].k === 'utilidor' && lift[0].chamber && lift[1].nodes.includes(lift[0].node));
     if (!exempt) res.pairs++;
     if (r.gap >= need - 1e-6) continue;
     const T = exempt ? res.exempt : res.short, c = (T[k] ??= { n: 0, worst: Infinity, need });

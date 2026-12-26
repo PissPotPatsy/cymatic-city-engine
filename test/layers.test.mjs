@@ -5,8 +5,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateCity, groundOf, toJSON } from '../src/cymatic-engine.js';
-import { buildInfrastructure, SEWER, sewerMinSlope, WATER, TRANSIT, UTILIDOR, dijkstra } from '../src/infrastructure.js';
-import { LAYER_RULES, layerRegistry, layerClearance, overlaps, foundationDepth, streetSlot, networkLayers, foundationLayer, waterSewerPairs, separationCheck, liftWells, liftInlets } from '../src/layers.js';
+import { buildInfrastructure, inletEnds, SEWER, sewerMinSlope, WATER, TRANSIT, UTILIDOR, dijkstra } from '../src/infrastructure.js';
+import { LAYER_RULES, layerRegistry, layerClearance, overlaps, crownNeeds, foundationDepth, streetSlot, networkLayers, foundationLayer, waterSewerPairs, separationCheck, liftWells, liftInlets } from '../src/layers.js';
 import { survey } from './clearance-by-height.mjs';
 import { buildCatacombs, catacombLayer, egressCheck } from '../src/underworld.js';
 
@@ -154,9 +154,10 @@ test('a wet well beside its sewer stands at the nearest clear place on either ba
 });
 // A spoke that climbs onto a long crest steps from side to side of it and lies folded over itself, up to 540 times 31 m
 // (`traceSpokes`): kilometres of street a few metres wide of one another. Ninety metres along such a sewer is a few metres
-// of ground, so a station slid along it finds only more pipes (15 and 160 conflicts here in 1.8.1).
-const FOLDED = [{ preset: 'town', frequency: 299, gravity: 0.38 }, { preset: 'town', frequency: 299, gravity: 0.38, terrain: 'relief' }, { preset: 'alien', chord: [383.3, 172.7] }];
-test('where folded streets leave a lift station no clear place over its sewers, it stands beside them at the end of an inlet', () => {
+// of ground, so a station slid along it finds only more pipes (15 and 160 conflicts in the first and last of these in 1.8.1).
+// A hub of many streets does the same (city, 575.1 Hz: 2 conflicts).
+const FOLDED = [{ preset: 'town', frequency: 299, gravity: 0.38 }, { preset: 'town', frequency: 299, gravity: 0.38, terrain: 'relief' }, { preset: 'town', frequency: 376.8, gravity: 0.16, terrain: 'relief' }, { frequency: 575.1 }, { preset: 'alien', chord: [383.3, 172.7] }];
+test('where a lift station has no clear place over its sewers, it stands off its node at the end of an inlet', () => {
   for (const p of FOLDED) {
     const { L, I } = built(p), S = I.sewer, c = check(I, 'layer-clearance'), beside = S.liftStations.filter((s) => s.well.inlet), what = JSON.stringify(p);
     assert.equal(c.status, 'pass', `${what}: ${c.value}`);
@@ -164,6 +165,10 @@ test('where folded streets leave a lift station no clear place over its sewers, 
     assert.deepEqual(survey(L, I).short, {}, `${what}: by the check that shares no code with the rule`);
     const inlets = layerRegistry(L, I).find((x) => x.name === 'inlet'), wells = liftWells(I.graph, S.pipes, S.liftStations), ground = groundOf(L);
     assert.equal(inlets.elements.length, beside.length);
+    assert.ok(beside.every((s) => s.well.shift <= 60), `${what}: ${beside.map((s) => s.well.shift)} m off, and nearer places are clear`);
+    // (the metro is laid under the inlets, not they under it)
+    const met = layerRegistry(L, I).filter((x) => !['inlet', 'metro', 'station'].includes(x.name)), needs = crownNeeds(L, I.graph, [inlets, ...met], 0);
+    inlets.elements.forEach((el, k) => assert.ok(el.top[0] >= needs[k][0] - 1e-6 && el.top[1] >= needs[k][1] - 1e-6, `${what}: inlet ${k} at ${el.top}, needs ${needs[k]}`));
     for (const el of inlets.elements) {
       const ls = S.liftStations[el.lift], w = wells[el.lift], P = I.graph.nodes[ls.node].pos, Q = ls.well.pos, run = Math.hypot(Q[0] - P[0], Q[2] - P[2]);
       assert.deepEqual([el.from, el.to], [P, Q], 'it runs from the station\'s node to its well');
@@ -171,9 +176,44 @@ test('where folded streets leave a lift station no clear place over its sewers, 
       assert.ok(el.top[0] >= ls.fromDepth - 1e-9, 'it takes the sewer in from above');
       const fall = (P[1] - el.top[0]) - (Q[1] - el.top[1]);
       assert.ok(fall >= sewerMinSlope(el.width, L.meta.gravity) * run - 1e-9, `${what}: an inlet of ${run.toFixed(0)} m falls ${fall.toFixed(2)} m`);
-      assert.ok(el.top[1] >= SEWER.minCover && el.bottom[1] <= w.bottom + 0.0051, 'it ends in the well, above its floor');
+      assert.ok(el.top[1] >= SEWER.minCover, 'it keeps the cover of a sewer');
+      const sump = w.bottom - el.bottom[1];
+      assert.ok(sump >= LAYER_RULES.lift.sump - 1e-9 && sump < LAYER_RULES.lift.sump + 0.011, `${what}: ${sump.toFixed(3)} m of sump below the inlet`);
     }
   }
+});
+// (0.16 g laid two wells over each other, each clear of every other layer, until wells were compared with wells)
+test('an inlet\'s two depths: under what it meets at each end, and falling over ground that rises or drops', () => {
+  const ends = (needs, rise) => inletEnds(7, needs, 0.1, rise).map((x) => Math.round(x * 100) / 100);
+  assert.deepEqual(ends([0, 0], 0), [7, 7.1], 'in with the sewer, down by the fall');
+  assert.deepEqual(ends([8, 8], 0), [8, 8.1], 'under what it meets');
+  assert.deepEqual(ends([0, 0], 0.5), [7, 7.6], 'deeper where the well stands on higher ground');
+  assert.deepEqual(ends([8, 8], -0.5), [8, 8], 'and still under it where the well stands lower');
+  assert.deepEqual(ends([0, 0], -6.5), [7, SEWER.minCover], 'never above a sewer\'s cover');
+});
+test('no two wells share ground, and no inlet meets another or another station\'s well', () => {
+  for (const p of [...FOLDED, { preset: 'town', frequency: 299, gravity: 0.16 }]) {
+    const { L, I } = built(p), reg = layerRegistry(L, I), boxes = reg.find((x) => x.name === 'lift').elements, inlets = reg.find((x) => x.name === 'inlet').elements;
+    assert.equal(check(I, 'layer-clearance').status, 'pass', `${JSON.stringify(p)}: ${check(I, 'layer-clearance').value}`);
+    // by samples of each well and inlet, every 25 cm
+    const axes = (w) => { const l = Math.hypot(w.axis[0], w.axis[2]); return [w.axis[0] / l, w.axis[2] / l]; };
+    const inside = (w, x, z) => { const [a, b] = axes(w), dx = x - w.pos[0], dz = z - w.pos[2]; return Math.abs(dx * a + dz * b) < 1.5 && Math.abs(dz * a - dx * b) < 1.5; };
+    const far = (w, x, z) => Math.abs(w.pos[0] - x) > 5 || Math.abs(w.pos[2] - z) > 5;
+    for (const w of boxes) { const [a, b] = axes(w); for (let s = -1.45; s <= 1.46; s += 0.29) for (let t = -1.45; t <= 1.46; t += 0.29) { const x = w.pos[0] + a * s - b * t, z = w.pos[2] + b * s + a * t; for (const o of boxes) assert.ok(o === w || far(o, x, z) || !inside(o, x, z), `wells ${w.lift} and ${o.lift}`); } }
+    for (const el of inlets) for (let k = 0; k <= 400; k++) {
+      const u = k / 400, x = el.from[0] + (el.to[0] - el.from[0]) * u, z = el.from[2] + (el.to[2] - el.from[2]) * u, crown = el.from[1] + (el.to[1] - el.from[1]) * u - (el.top[0] + (el.top[1] - el.top[0]) * u);
+      for (const o of boxes) assert.ok(o.lift === el.lift || far(o, x, z) || !inside(o, x, z) || crown <= o.pos[1] - o.bottom - LAYER_RULES.clearance.lift + 1e-6, `inlet ${el.lift} and well ${o.lift}`);
+    }
+  }
+});
+test('the rule compares wells with wells and inlets with inlets', () => {
+  const { L, I } = built(FOLDED[0]), G = I.graph, P = G.nodes[0].pos, at = (x) => [P[0] + x, P[1], P[2]];
+  const wells = (...xs) => ({ name: 'lift', kind: 'box', clearance: LAYER_RULES.clearance.lift, elements: xs.map((x, lift) => ({ lift, node: -1 - lift, pos: at(x), axis: [1, 0, 0], length: 3, width: 3, top: 0, bottom: 9 })) });
+  const inlet = (lift, x, depth) => ({ lift, node: -1 - lift, from: at(x), to: at(x + 6), width: 0.2, top: [depth, depth], bottom: [depth + 0.2, depth + 0.2] }), inlets = (...elements) => ({ name: 'inlet', kind: 'segment', clearance: LAYER_RULES.clearance.inlet, elements });
+  const n = (...layers) => layerClearance(L, G, layers).conflictCount;
+  assert.deepEqual([n(wells(0, 2)), n(wells(0, 3.1)), n(inlets(inlet(0, 0, 8), inlet(1, 2, 8.1))), n(inlets(inlet(0, 0, 8), inlet(1, 2, 8.7)))], [1, 0, 1, 0]);
+  assert.equal(n(wells(6, 40), inlets(inlet(0, 0, 8))), 0, 'an inlet enters its own well');
+  assert.equal(n(wells(40, 6), inlets(inlet(0, 0, 8))), 1, 'and passes through any other');
 });
 test('an inlet is a layer: one laid at the depth of the mains, or through another station\'s sewer, is a conflict', () => {
   const { L, I } = built(FOLDED[0]), S = I.sewer;
