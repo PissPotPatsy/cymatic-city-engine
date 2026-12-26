@@ -4,8 +4,7 @@
 // same layout and options give the same bytes).
 import { ENGINE_VERSION, buildingMesh, PRESETS } from './cymatic-engine.js';
 import { underground } from './infrastructure.js';
-import { liftInlets } from './layers.js';
-import { foundationDepth } from './layers.js';
+import { foundationDepth, liftInlets } from './layers.js';
 import { ringTriangles, riverRibbon } from './hydrology.js';
 import { wallMesh } from './earthworks.js';
 import { DM } from './detmath.js';
