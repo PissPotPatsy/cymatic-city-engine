@@ -179,7 +179,7 @@ Two optional stages (Phase 9), for the disk and the square plate with relief, va
 
 **Earthworks** (`terrain.earthworks: true` or `{ wallAt }`). Streets are graded to 6 % on arterials and 10 % on local streets, bridges get approach ramps, cut and fill are balanced where the grading leaves room, and a cut or fill over `wallAt` (1.5 m) gets a cantilever retaining wall checked for overturning (factor 2.0) and sliding (1.5). Roads carry `dz` (height above or below the ground); `layout.earthworks { cutM3, fillM3, walls[], ramps[] }`; checks `bridge-ramps`, `wall-stability`, `earth-balance`. `gradedGround(layout, z)` gives the ground with its cuts and fills.
 
-Reasons and formulas: the comments in `src/hydrology.js` and `src/earthworks.js`. The standards' figures cited there are from memory and have not been checked against the documents.
+Reasons and formulas: the comments in `src/hydrology.js` and `src/earthworks.js`. Each figure and its source: `docs/research-notes/rivers_walls_traffic_checked.md`.
 
 ## Levels: every layer, one at a time or all at once
 
@@ -212,7 +212,7 @@ Reasons and formulas: the comments in `src/hydrology.js` and `src/earthworks.js`
 Sources and tunables: `docs/research-notes/people_traffic.md`. Not modelled: route choice between equal paths.
 
 **Optional (Phase 9), each off by default:**
-- `traffic.signals`: signals where arterials meet or a junction is busy, two or more phases on Webster cycles, delay by the HCM formula, turns charged as time. Checks `signals`, `signal-delay`; `people().signals`; collection `signals`.
+- `traffic.signals`: signals where arterials meet or a junction is busy, two or more phases on Webster cycles, delay by Webster's formula, turns charged as time. Checks `signals`, `signal-delay`; `people().signals`; collection `signals`.
 - `traffic.parking`: spaces by zone, the busiest hour's demand, and the minutes to find one, which feed back into the choice of the car. Check `parking`; `people().parking`; collection `parking`.
 - `traffic.trips: "all"`: school, shopping, social and other trips beside the commute, by hour. Check `trips`; `people().allTrips`.
 - `growth.valueFeedback` (`true` or 0 to 1): lots are rebuilt in an order that blends amplitude with the commute model's land value. A small effect: at 0.5 buildings move 0.8 years on average.

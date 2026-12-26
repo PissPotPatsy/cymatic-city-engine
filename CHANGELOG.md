@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.9.0 — a door to the Forge, folded streets, and the figures checked (2026-12-25)
+
+### New
+- **The Forge adapter** (8d): `toForgePlace` (`src/adapters/forge.js`) and `cymatic generate … --out x.forge-place.json` write a
+  window of a city as a place for the Forge, sleeves' Godot engine: its streets as laid stone, the Forge's own houses on the
+  plan's plots, lamps, trees and levelled land. Data only, since the Forge loads no file it did not make. What the format cannot
+  say (tall buildings, hills, what is underground) is left out and counted.
+- **The Godot import check, run at last** (4.6.2): the plain and the `--instanced` exports both import. Godot does not read
+  `EXT_mesh_gpu_instancing`, so an `--instanced` file shows one of each building there: use the plain file.
+  `scripts/godot/check_import.gd` reported a good file as failed; fixed.
+
+### Fixed
+- **Folded streets.** A spoke that reaches a long crest of the plate steps back and forth across it, up to hundreds of times,
+  and leaves its lift station no clear place over its own sewers. Such a station now stands beside the street, within 120 m, at
+  the end of an inlet (a new layer, `inlet`, which `layer-clearance` checks). The two known bad cities pass: alien
+  383.3 + 172.7 Hz (160 conflicts), town 299 Hz at 0.38 g (15). No street moved, and cities that passed keep their bytes.
+- **Citations.** Every figure behind the rivers, walls, signals, parking and trips was looked up; the table says which are
+  confirmed, which are this engine's own choices and which could not be read
+  (`docs/research-notes/rivers_walls_traffic_checked.md`). No value changed. The `signal-delay` check names the cycle limits in
+  use, and `signals`, `parking`, `street-grade` and `river-crossings` say what is a choice.
+
 ## 1.8.1 — real heights on slopes, and sewers round deep water (2026-12-25)
 
 sleeves' three calls on 1.8.0's open items: fix the clearance rule on slopes, send sewers round deep lakes, and keep the
