@@ -28,6 +28,7 @@ export const LAYER_RULES = {
     shaft: 0.5,
     riverbed: 0.9,     // cover kept under a river or lake bed (Ten States Standards 36.1: 3 ft in earth)
     lift: 0.5,         // a lift station's wet well (a pit from the street down below the incoming sewer)
+    inlet: 0.45,       // the short sewer from a lift station's node to a well that stands beside its street: a sewer's clearance
   },
   duct: { power: { width: 0.6, height: 0.3 }, transmission: { width: 0.6, height: 0.3 } }, // direct-buried cable bank
   waterSewerApart: 3.05, // m edge to edge between a water main and the sewer beside it (Illinois 35 IAC 604.1440(a): 10 ft)
@@ -98,7 +99,11 @@ export function networkLayers(graph, { pipes, mains, feeders, transmission, util
   if (transmission) out.push(layerOf('transmission', free(transmission).map(duct('transmission'))));
   if (utilidors) out.push(layerOf('utilidor', utilidors.map((u) => streetElement(graph, 'utilidor', u.edge, u.a, u.b, u.width, ...level(u.depth, u.height)))));
   if (tunnels) out.push(layerOf('metro', tunnels.map((t) => streetElement(graph, 'metro', t.edge, t.a, t.b, t.diameter, ...level(t.depth - t.diameter / 2, t.diameter)))));
-  if (liftStations && pipes) out.push(layerOf('lift', liftWells(graph, pipes, liftStations), 'box'));
+  if (liftStations && pipes) {
+    out.push(layerOf('lift', liftWells(graph, pipes, liftStations), 'box'));
+    const inlets = liftInlets(graph, pipes, liftStations);
+    if (inlets.length) out.push(layerOf('inlet', inlets, 'segment'));
+  }
   if (stations) out.push(layerOf('station', stations.map((s, i) => (s.box ? { station: i, pos: s.box.center ?? s.pos, axis: s.box.axis, length: s.box.length, width: s.box.width, top: s.box.top, bottom: s.box.bottom } : null)).filter(Boolean), 'box'));
   return out;
 }
@@ -113,6 +118,16 @@ export function liftWells(graph, pipes, liftStations) {
     const p = out.get(ls.node), P = ls.well?.pos ?? graph.nodes[ls.node].pos, Q = p ? graph.nodes[p.down].pos : [P[0] + 1, P[1], P[2]];
     const D = p ? p.diameter : 0, axis = ls.well?.axis ?? [Q[0] - P[0], Q[1] - P[1], Q[2] - P[2]];
     return { lift: i, node: ls.node, pos: P, axis, length: LAYER_RULES.lift.size, width: LAYER_RULES.lift.size, top: ls.well?.chamber ?? 0, ...(ls.well?.chamber === undefined ? null : { chamber: true }), ...(ls.well?.along ? { along: ls.well.along } : null), bottom: Math.round((Math.max(ls.fromDepth, ls.well?.chamber ?? 0) + D + LAYER_RULES.lift.sump) * 100) / 100 };
+  });
+}
+// The inlets of the wells that stand beside their street (`well.inlet`, the depth of its crown at the node and at the
+// well, each below its own ground): a straight sewer from the station's node to the well, as wide as the one it serves.
+export function liftInlets(graph, pipes, liftStations) {
+  const out = new Map(pipes.map((p) => [p.up, p]));
+  return liftStations.flatMap((ls, i) => {
+    if (!ls.well?.inlet) return [];
+    const [t0, t1] = ls.well.inlet, D = out.get(ls.node)?.diameter ?? 0;
+    return [{ lift: i, node: ls.node, from: graph.nodes[ls.node].pos, to: ls.well.pos, width: D, top: [t0, t1], bottom: [t0 + D, t1 + D] }];
   });
 }
 export const foundationLayer = (layout) => layerOf('foundation', layout.buildings.map((b, i) => ({ building: i, top: 0, bottom: foundationDepth(b) })), 'footprint');
@@ -276,7 +291,9 @@ export function overlaps(layout, graph, layers, visit, focus = null, apart = nul
   const enters = (a, b, A, B) => (a === 'utilidor' && CARRIED.has(b)) || (b === 'utilidor' && CARRIED.has(a)) || (a === 'metro' && b === 'station') || (a === 'station' && b === 'metro')
     || (a === 'deep' && b === 'shaft') || (a === 'shaft' && b === 'deep') // a shaft opens into its deep road
     || (a === 'sewer' && b === 'lift' && intoWell(A, B)) || (a === 'lift' && b === 'sewer' && intoWell(B, A)) // a sewer that starts or ends at a lift station enters its well
-    || (a === 'utilidor' && b === 'lift' && !!B.chamber && touches(A, B)) || (a === 'lift' && b === 'utilidor' && !!A.chamber && touches(B, A)); // a pump chamber opens off its own tunnels
+    || (a === 'utilidor' && b === 'lift' && !!B.chamber && touches(A, B)) || (a === 'lift' && b === 'utilidor' && !!A.chamber && touches(B, A)) // a pump chamber opens off its own tunnels
+    || (a === 'sewer' && b === 'inlet' && touches(A, B)) || (a === 'inlet' && b === 'sewer' && touches(B, A)) // the sewers at a station's node lead into its inlet,
+    || (((a === 'lift' && b === 'inlet') || (a === 'inlet' && b === 'lift')) && A.lift === B.lift); // and the inlet into its own well
   const focused = layers.map((_, li) => inFocus(li));
   for (const k of [...grid.keys()].sort((a, b) => a - b)) { // order never depends on insertion
     const list = grid.get(k), cz = (k % CELLS) - HALF, cy = (Math.floor(k / CELLS) % CELLS) - HALF, cx = Math.floor(k / (CELLS * CELLS)) - HALF;

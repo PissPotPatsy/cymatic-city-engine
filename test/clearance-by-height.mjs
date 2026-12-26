@@ -8,7 +8,7 @@ import { buildCity } from '../src/simulation.js';
 import { buildInfrastructure } from '../src/infrastructure.js';
 import { gradedGround } from '../src/earthworks.js';
 
-const CLEAR = { sewer: 0.45, water: 0.3, power: 0.3, transmission: 0.3, utilidor: 0.5, metro: 2, station: 2, foundation: 4.5, catacomb: 1, deep: 6, shaft: 0.5, lift: 0.5, riverbed: 0.9 };
+const CLEAR = { sewer: 0.45, water: 0.3, power: 0.3, transmission: 0.3, utilidor: 0.5, metro: 2, station: 2, foundation: 4.5, catacomb: 1, deep: 6, shaft: 0.5, lift: 0.5, inlet: 0.45, riverbed: 0.9 };
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], len = (a) => Math.hypot(...a), unit = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -45,6 +45,11 @@ export function elements(L, I) {
   I.transit.stations.forEach((s, i) => { if (s.box) box('station', i, s.box.center, s.box.axis, s.box.length / 2, s.box.width / 2, s.box.top, s.box.bottom); });
   const outOf = new Map(I.sewer.pipes.map((p) => [p.up, p]));
   I.sewer.liftStations.forEach((ls, i) => { const p = outOf.get(ls.node), P = ls.well?.pos ?? G.nodes[ls.node].pos; box('lift', i, P, ls.well?.axis ?? [1, 0, 0], 1.5, 1.5, ls.well?.chamber ?? 0, Math.max(ls.fromDepth, ls.well?.chamber ?? 0) + (p?.diameter ?? 0) + 1.5, { node: ls.node, along: ls.well?.along ?? [], chamber: ls.well?.chamber !== undefined }); });
+  I.sewer.liftStations.forEach((ls, i) => { // the inlet to a well beside its street
+    if (!ls.well?.inlet) return;
+    const P = G.nodes[ls.node].pos, Q = ls.well.pos, A = flat(P), B = flat(Q), u = unit(sub(B, A)), C = add(A, sub(B, A), 0.5), D = outOf.get(ls.node).diameter, z = [h(P), h(Q)];
+    out.push({ k: 'inlet', i, node: ls.node, C, u, v: unit(cross(u, upAt(C))), hu: len(sub(B, A)) / 2, hv: D / 2, t: below(ls.well.inlet, z), b: below(ls.well.inlet.map((x) => x + D), z) });
+  });
   L.buildings.forEach((b, i) => box('foundation', i, b.pos, b.fwd, b.w / 2, b.d / 2, 0, Math.min(60, 2 + 0.1 * b.h)));
   const c = I.underworld?.catacombs, d = I.underworld?.deeps;
   c?.galleries.forEach((g, i) => strip('catacomb', i, g.edge, g.a, g.b, 0, 2, [g.crown, g.crown], [g.floor, g.floor]));
@@ -91,7 +96,8 @@ export function survey(L, I) {
     const r = pairGap(a, b); if (!r) continue;
     const k = [a.k, b.k].sort().join('/'), need = Math.max(CLEAR[a.k], CLEAR[b.k]);
     const lift = a.k === 'lift' ? [a, b] : b.k === 'lift' ? [b, a] : null;
-    const exempt = a.k === b.k || (a.k === 'utilidor' && CARRIED.has(b.k)) || (b.k === 'utilidor' && CARRIED.has(a.k)) || k === 'metro/station' || k === 'deep/shaft' || (lift && lift[1].k === 'sewer' && (lift[1].nodes.includes(lift[0].node) || lift[0].along.includes(lift[1].edge))) || (lift && lift[1].k === 'utilidor' && lift[0].chamber && lift[1].nodes.includes(lift[0].node));
+    const inlet = a.k === 'inlet' ? [a, b] : b.k === 'inlet' ? [b, a] : null;
+    const exempt = (inlet && ((inlet[1].k === 'lift' && inlet[1].i === inlet[0].i) || (inlet[1].k === 'sewer' && inlet[1].nodes.includes(inlet[0].node)))) || a.k === b.k || (a.k === 'utilidor' && CARRIED.has(b.k)) || (b.k === 'utilidor' && CARRIED.has(a.k)) || k === 'metro/station' || k === 'deep/shaft' || (lift && lift[1].k === 'sewer' && (lift[1].nodes.includes(lift[0].node) || lift[0].along.includes(lift[1].edge))) || (lift && lift[1].k === 'utilidor' && lift[0].chamber && lift[1].nodes.includes(lift[0].node));
     if (!exempt) res.pairs++;
     if (r.gap >= need - 1e-6) continue;
     const T = exempt ? res.exempt : res.short, c = (T[k] ??= { n: 0, worst: Infinity, need });

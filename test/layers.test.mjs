@@ -5,8 +5,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateCity, groundOf, toJSON } from '../src/cymatic-engine.js';
-import { buildInfrastructure, WATER, TRANSIT, UTILIDOR, dijkstra } from '../src/infrastructure.js';
-import { LAYER_RULES, layerRegistry, layerClearance, overlaps, foundationDepth, streetSlot, networkLayers, foundationLayer, waterSewerPairs, separationCheck, liftWells } from '../src/layers.js';
+import { buildInfrastructure, SEWER, sewerMinSlope, WATER, TRANSIT, UTILIDOR, dijkstra } from '../src/infrastructure.js';
+import { LAYER_RULES, layerRegistry, layerClearance, overlaps, foundationDepth, streetSlot, networkLayers, foundationLayer, waterSewerPairs, separationCheck, liftWells, liftInlets } from '../src/layers.js';
+import { survey } from './clearance-by-height.mjs';
 import { buildCatacombs, catacombLayer, egressCheck } from '../src/underworld.js';
 
 const CAT = { underworld: { catacombs: true } };
@@ -150,6 +151,41 @@ test('a wet well beside its sewer stands at the nearest clear place on either ba
     const nearer = tried.find((_, i) => !hit.has(i));
     assert.equal(nearer?.k, undefined, `the well of node ${s.node} stands ${s.well.shift} m off, ${nearer?.k} m is clear`);
   }
+});
+// A spoke that climbs onto a long crest steps from side to side of it and lies folded over itself, up to 540 times 31 m
+// (`traceSpokes`): kilometres of street a few metres wide of one another. Ninety metres along such a sewer is a few metres
+// of ground, so a station slid along it finds only more pipes (15 and 160 conflicts here in 1.8.1).
+const FOLDED = [{ preset: 'town', frequency: 299, gravity: 0.38 }, { preset: 'town', frequency: 299, gravity: 0.38, terrain: 'relief' }, { preset: 'alien', chord: [383.3, 172.7] }];
+test('where folded streets leave a lift station no clear place over its sewers, it stands beside them at the end of an inlet', () => {
+  for (const p of FOLDED) {
+    const { L, I } = built(p), S = I.sewer, c = check(I, 'layer-clearance'), beside = S.liftStations.filter((s) => s.well.inlet), what = JSON.stringify(p);
+    assert.equal(c.status, 'pass', `${what}: ${c.value}`);
+    assert.ok(beside.length && beside.length <= 0.05 * S.liftStations.length, `${what}: ${beside.length} of ${S.liftStations.length} stations beside their sewers`);
+    assert.deepEqual(survey(L, I).short, {}, `${what}: by the check that shares no code with the rule`);
+    const inlets = layerRegistry(L, I).find((x) => x.name === 'inlet'), wells = liftWells(I.graph, S.pipes, S.liftStations), ground = groundOf(L);
+    assert.equal(inlets.elements.length, beside.length);
+    for (const el of inlets.elements) {
+      const ls = S.liftStations[el.lift], w = wells[el.lift], P = I.graph.nodes[ls.node].pos, Q = ls.well.pos, run = Math.hypot(Q[0] - P[0], Q[2] - P[2]);
+      assert.deepEqual([el.from, el.to], [P, Q], 'it runs from the station\'s node to its well');
+      assert.ok(Math.abs(Q[1] - ground(Q)[1]) < 1e-9, 'the well stands on the ground');
+      assert.ok(el.top[0] >= ls.fromDepth - 1e-9, 'it takes the sewer in from above');
+      const fall = (P[1] - el.top[0]) - (Q[1] - el.top[1]);
+      assert.ok(fall >= sewerMinSlope(el.width, L.meta.gravity) * run - 1e-9, `${what}: an inlet of ${run.toFixed(0)} m falls ${fall.toFixed(2)} m`);
+      assert.ok(el.top[1] >= SEWER.minCover && el.bottom[1] <= w.bottom + 0.0051, 'it ends in the well, above its floor');
+    }
+  }
+});
+test('an inlet is a layer: one laid at the depth of the mains, or through another station\'s sewer, is a conflict', () => {
+  const { L, I } = built(FOLDED[0]), S = I.sewer;
+  const raised = S.liftStations.map((s) => (s.well.inlet ? { ...s, well: { ...s.well, inlet: [2.2, 2.2] } } : s)), G = I.graph;
+  const r = layerClearance(L, G, layerRegistry(L, { ...I, sewer: { ...S, liftStations: raised } }));
+  assert.ok(r.byPair['inlet/water']?.conflicts > 0, JSON.stringify(r.byPair));
+  assert.ok(!r.byPair['inlet/lift'], 'an inlet enters its own well');
+  // its own sewers lead into it, any other passes through it
+  const [el] = liftInlets(G, S.pipes, S.liftStations), over = (node) => ({ name: 'inlet', kind: 'segment', clearance: LAYER_RULES.clearance.inlet, elements: [{ ...el, node, top: [el.top[0], el.top[0]], bottom: [el.bottom[0], el.bottom[0]] }] });
+  const e = G.edges[S.pipes[S.byUp[el.node]].edge], sewer = { name: 'sewer', kind: 'street', clearance: LAYER_RULES.clearance.sewer, elements: [{ edge: G.edges.indexOf(e), a: e.a, b: e.b, offset: 0, width: 0.5, top: [el.top[0], el.top[0]], bottom: [el.bottom[0], el.bottom[0]] }] };
+  assert.equal(layerClearance(L, G, [sewer, over(el.node)]).conflictCount, 0);
+  assert.equal(layerClearance(L, G, [sewer, over(-1)]).conflictCount, 1);
 });
 test('two streets that cross on a sphere are compared, however differently they sag', () => {
   // two chords 40 m and 200 m long, crossing at the pole of a 500 m sphere: the long one hangs 10 m lower

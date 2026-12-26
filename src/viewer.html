@@ -1232,6 +1232,12 @@ function showNetworks(L) {
   const lot = L.meta.presetSpec?.lot ?? PRESETS[L.meta.preset].lot;
   struct("sewer", "treatment", I.sewer.plants, unitBox, "#7a6a3e", (p) => [lot * 2.2, 6, lot * 1.6]);
   struct("sewer", "lift", I.sewer.liftStations, unitDisc, "#c9a45c", (l) => [3.5, Math.max(1.5, l.fromDepth - (l.well?.chamber ?? 0)), 3.5], (l) => Math.max(l.fromDepth, (l.well?.chamber ?? 0) + 1.5), (l) => l.well?.pos ?? l.pos); // the well stands where it is clear, not always at its node
+  const beside = I.sewer.liftStations.filter((l) => l.well?.inlet); // and the inlet to one beside its street
+  if (beside.length) {
+    const inlets = new THREE.InstancedMesh(unitPipe, mkMat({ color: NET.sewer.color, emissive: NET.sewer.emissive, roughness: 0.55, metalness: 0.15 }), beside.length);
+    beside.forEach((l, i) => inlets.setMatrixAt(i, segMatrix(m4, under(nodes[l.node].pos, l.well.inlet[0]), under(l.well.pos, l.well.inlet[1]), Math.max(0.35, 0.3 * px) / 2, 1.02)));
+    add("sewer", inlets, "lift", I.sewer.liftStations); inlets.userData.index = beside.map((l) => I.sewer.liftStations.indexOf(l));
+  }
   struct("sewer", "manhole", I.sewer.manholes.length < 25000 ? I.sewer.manholes : [], unitDisc, "#6f6250", (m) => [1.2, m.depth, 1.2], (m) => m.depth);
   struct("water", "tower", I.water.towers, unitTank, "#4fb5ea", (t) => [Math.max(8, Math.cbrt(t.storageM3) * 0.9), t.height, Math.max(8, Math.cbrt(t.storageM3) * 0.9)]);
   struct("water", "waterplant", [I.water.plant], unitBox, "#2f86b5", () => [lot * 2, 7, lot * 1.4]);
