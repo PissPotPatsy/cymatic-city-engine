@@ -190,7 +190,7 @@ function rowsOf(city, coll, needs, failed) {
   if (coll === 'towers') return I.water.towers.map((t, i) => ({ index: i, height: t.height, served: t.served, storageM3: t.storageM3, ...xz(t.pos) }));
   if (coll === 'substations') { const tapOf = tapsOf(I); return I.power.substations.map((s, i) => ({ index: i, loadMVA: s.loadMVA, ratingMVA: s.ratingMVA, loading: s.loadMVA / s.ratingMVA, nexus: tapOf.get(i) ?? null, ...xz(s.pos) })); }
   if (coll === 'stations') return I.transit.stations.map((s, i) => ({ index: i, district: s.district, name: s.name, ...xz(s.pos) }));
-  if (coll === 'liftStations') return I.sewer.liftStations.map((s, i) => ({ index: i, flow: s.flow, fromDepth: s.fromDepth, ...xz(s.pos) }));
+  if (coll === 'liftStations') return I.sewer.liftStations.map((s, i) => ({ index: i, flow: s.flow, fromDepth: s.fromDepth, ...xz(s.well?.pos ?? s.pos) })); // (where its well stands)
   if (coll === 'treatment') return I.sewer.plants.map((p, i) => ({ index: i, flowM3Day: p.flowM3Day, served: p.served, ...xz(p.pos) }));
   if (coll === 'pipes') return I.sewer.pipes.map((p, i) => ({ index: i, diameter: p.diameter, slope: p.slope, upDepth: p.upDepth, downDepth: p.downDepth, length: p.length, forceMain: !!p.forceMain, flow: p.flow }));
   throw new Error(`Unknown collection "${coll}". Collections: ${COLLECTIONS.join(', ')}`);

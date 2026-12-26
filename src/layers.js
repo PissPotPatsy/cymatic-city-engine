@@ -28,7 +28,7 @@ export const LAYER_RULES = {
     shaft: 0.5,
     riverbed: 0.9,     // cover kept under a river or lake bed (Ten States Standards 36.1: 3 ft in earth)
     lift: 0.5,         // a lift station's wet well (a pit from the street down below the incoming sewer)
-    inlet: 0.45,       // the short sewer from a lift station's node to a well that stands beside its street: a sewer's clearance
+    inlet: 0.45,       // the short sewer from a lift station's node to a well that stands off it: a sewer's clearance
   },
   duct: { power: { width: 0.6, height: 0.3 }, transmission: { width: 0.6, height: 0.3 } }, // direct-buried cable bank
   waterSewerApart: 3.05, // m edge to edge between a water main and the sewer beside it (Illinois 35 IAC 604.1440(a): 10 ft)
@@ -112,15 +112,16 @@ export function networkLayers(graph, { pipes, mains, feeders, transmission, util
 // it. Where its own sewer runs in a utility tunnel the station is a pump chamber of that tunnel (`well.chamber`, the
 // tunnel's crown): it opens off the tunnels at its node instead of coming down from the street through them. The sewer lies
 // in the tunnel there, so the chamber's floor is measured from the crown where that is deeper than the sewer was sized at.
+// Where an inlet leads to it (`well.inlet`), the sump lies below the inlet's own end, which has fallen on the way.
 export function liftWells(graph, pipes, liftStations) {
   const out = new Map(pipes.map((p) => [p.up, p]));
   return liftStations.map((ls, i) => {
     const p = out.get(ls.node), P = ls.well?.pos ?? graph.nodes[ls.node].pos, Q = p ? graph.nodes[p.down].pos : [P[0] + 1, P[1], P[2]];
-    const D = p ? p.diameter : 0, axis = ls.well?.axis ?? [Q[0] - P[0], Q[1] - P[1], Q[2] - P[2]];
-    return { lift: i, node: ls.node, pos: P, axis, length: LAYER_RULES.lift.size, width: LAYER_RULES.lift.size, top: ls.well?.chamber ?? 0, ...(ls.well?.chamber === undefined ? null : { chamber: true }), ...(ls.well?.along ? { along: ls.well.along } : null), bottom: Math.round((Math.max(ls.fromDepth, ls.well?.chamber ?? 0) + D + LAYER_RULES.lift.sump) * 100) / 100 };
+    const D = p ? p.diameter : 0, inlet = ls.well?.inlet, floor = (inlet ? inlet[1] : Math.max(ls.fromDepth, ls.well?.chamber ?? 0)) + D + LAYER_RULES.lift.sump, axis = ls.well?.axis ?? [Q[0] - P[0], Q[1] - P[1], Q[2] - P[2]];
+    return { lift: i, node: ls.node, pos: P, axis, length: LAYER_RULES.lift.size, width: LAYER_RULES.lift.size, top: ls.well?.chamber ?? 0, ...(ls.well?.chamber === undefined ? null : { chamber: true }), ...(ls.well?.along ? { along: ls.well.along } : null), bottom: (inlet ? Math.ceil(floor * 100 - 1e-6) : Math.round(floor * 100)) / 100 };
   });
 }
-// The inlets of the wells that stand beside their street (`well.inlet`, the depth of its crown at the node and at the
+// The inlets of the wells that stand off their node (`well.inlet`, the depth of its crown at the node and at the
 // well, each below its own ground): a straight sewer from the station's node to the well, as wide as the one it serves.
 export function liftInlets(graph, pipes, liftStations) {
   const out = new Map(pipes.map((p) => [p.up, p]));
@@ -253,8 +254,11 @@ export const bandGap = ([t1, b1], [t2, b2]) => Math.max(t2 - b1, t1 - b2);
 // A utility that meets a utility tunnel enters it there (the tunnel carries it): that is not visited.
 // grid cells as integers: plates span a few kilometres, so ±1024 cells of 60 m on each axis is ample
 const CELLS = 2048, HALF = 1024, OVERLAP_CELL = 60;
+const PITS = new Set(['lift', 'inlet']); // the layers compared with themselves
 const cellKey = (x, y, z) => ((x + HALF) * CELLS + (y + HALF)) * CELLS + (z + HALF);
 // `focus` (optional): only pairs that involve one of these layers are visited.
+// A network meets itself at its own joints, so a layer is not compared with itself; but every wet well is a pit of its own,
+// and so is every inlet: without a focus those two are (with one, their elements are alternatives for one station).
 // `apart(li, ei, lj, ej)` (optional): true when the two are far enough apart in depth wherever they meet; such a pair is
 // visited without its places (`null`), which take most of the time to work out.
 export function overlaps(layout, graph, layers, visit, focus = null, apart = null) {
@@ -299,7 +303,7 @@ export function overlaps(layout, graph, layers, visit, focus = null, apart = nul
     const list = grid.get(k), cz = (k % CELLS) - HALF, cy = (Math.floor(k / CELLS) % CELLS) - HALF, cx = Math.floor(k / (CELLS * CELLS)) - HALF;
     for (let x = 0; x < list.length; x++) for (let y = x + 1; y < list.length; y++) {
       const p = list[x], q = list[y], i = p < q ? p : q, j = p < q ? q : p, li = layerAt[i], lj = layerAt[j];
-      if (li === lj) continue; // a network meets itself at its own joints
+      if (li === lj && (focus || !PITS.has(layers[li].name))) continue;
       if (!focused[li] && !focused[lj]) continue;
       const a = 6 * i, b = 6 * j;
       if (bounds[a] > bounds[b + 3] || bounds[b] > bounds[a + 3] || bounds[a + 1] > bounds[b + 4] || bounds[b + 1] > bounds[a + 4] || bounds[a + 2] > bounds[b + 5] || bounds[b + 2] > bounds[a + 5]) continue; // bounds apart

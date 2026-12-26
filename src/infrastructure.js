@@ -1043,30 +1043,44 @@ export function buildInfrastructure(layout) {
     }
     if (farther.length) place(farther);
     for (const [i, [c]] of best) sewer.liftStations[i].well = { ...liftOf(c).well, shift: c.k };
-    // A street folded over itself (a spoke that zigzags along a crest of the plate) leaves no place over its sewers: there
-    // the station stands beside them, at the nearest place clear of everything, the other wells included, looking eight
-    // ways from its node. An inlet leads to it: under all it meets, falling as a sewer must, into the well above its floor.
+    // Where many pipes crowd a node (a spoke that zigzags along a crest of the plate lies folded over itself; at a hub many
+    // streets meet) no place over its sewers is clear, or only one where another station's well stands. There the station
+    // stands off its node, mostly 3 to 9 m, in the carriageway beside its sewers: at the nearest place clear of everything,
+    // the other wells included, looking eight ways. An inlet leads to it, under all it meets, falling as a sewer must; the
+    // well keeps its whole sump below the inlet's end, which may come in by no more than a sump's depth under the sewer.
     const groundHeight = (X) => (sphere ? len3(X) - meta.world.Rs : X[1]);
-    for (const [i, [, short]] of best) if (short > 0) {
+    const movable = (i) => sewer.liftStations[i].well.chamber === undefined && dirsOf.get(i).length > 0, moving = new Set([...best].filter(([i, [, short]]) => short > 0 && movable(i)).map(([i]) => i));
+    const sharing = () => { // pairs of stations whose wells share ground, by the later one
+      const lifts = networkLayers(graph, { pipes: sewer.pipes, liftStations: sewer.liftStations }).filter((l) => l.name === 'lift');
+      return layerClearance(layout, graph, lifts, { keep: Infinity }).conflicts.map((c) => c.elements).sort((x, y) => x[1] - y[1] || x[0] - y[0]);
+    };
+    for (const [a, b] of sharing()) { const c = movable(b) ? b : a; if (!moving.has(a) && !moving.has(b) && movable(c)) moving.add(c); }
+    const standOff = (i) => {
       const ls = sewer.liftStations[i], P = graph.nodes[ls.node].pos;
-      if (ls.well.chamber !== undefined || !dirsOf.get(i).length) continue;
       const rest = networkLayers(graph, { pipes: sewer.pipes, liftStations: sewer.liftStations }).filter((l) => l.name !== 'sewer')
-        .map((l) => ({ ...l, name: `other ${l.name}`, elements: l.elements.filter((el) => el.lift !== i) }));
-      const against = [...shallow, ...rest], tries = [];
+        .map((l) => ({ ...l, name: `other ${l.name}`, elements: l.elements.filter((el) => !moving.has(el.lift)) })); // (one still to move is not in the way)
+      const against = [...shallow, ...rest], tries = [], deepest = ls.fromDepth + LAYER_RULES.lift.sump;
       const { v } = dirsOf.get(i)[0], side = sideOf(v, sphere ? P : [0, 1, 0]);
       const ways = [[0, 1], [0, -1], [-1, 0], [-1, 1], [-1, -1], [1, 1], [1, -1], [1, 0]].map(([on, off]) => norm3(add(scale3(v, on), scale3(side, off))));
-      for (let k = 2 * step; k <= INLET_REACH; k += 2 * step) for (const way of ways) tries.push({ ...ls, k, well: { pos: ground()(onGround(layout, add(P, scale3(way, k)))), axis: way, aside: true, inlet: [0, 0] } });
+      for (let k = 2 * step; k <= INLET_REACH; k += 2 * step) for (const way of ways) tries.push({ ...ls, k, well: { pos: ground()(onGround(layout, add(P, scale3(way, k)))), axis: way, aside: true, inlet: [ls.fromDepth, deepest] } }); // (as deep as it may come to be)
       const wells = networkLayers(graph, { pipes: sewer.pipes, liftStations: tries }).find((l) => l.name === 'lift');
       const taken = new Set(layerClearance(layout, graph, [wells, ...against], { keep: Infinity, focus: new Set([0]) }).conflicts.map((x) => x.elements[x.layers.indexOf('lift')]));
       const open = tries.filter((_, j) => !taken.has(j)), inlets = { name: 'inlet', kind: 'segment', clearance: LAYER_RULES.clearance.inlet, elements: liftInlets(graph, sewer.pipes, open) };
       const needs = crownNeeds(layout, graph, [inlets, ...against], 0);
       for (const [j, t] of open.entries()) {
-        const slope = sewerMinSlope(inlets.elements[j].width, gOf(ls.node)), to = t.well.pos;
-        const start = Math.max(ls.fromDepth, needs[j][0]), end = Math.max(start + slope * dist(P, to) + groundHeight(to) - groundHeight(P), needs[j][1], SEWER.minCover);
-        if (end > ls.fromDepth + LAYER_RULES.lift.sump) continue; // it would come in under the well's floor
-        ls.well = { ...t.well, inlet: [start, end], shift: t.k };
-        break;
+        const to = t.well.pos, inlet = inletEnds(ls.fromDepth, needs[j], sewerMinSlope(inlets.elements[j].width, gOf(ls.node)) * dist(P, to), groundHeight(to) - groundHeight(P));
+        if (inlet[1] > deepest) continue;
+        ls.well = { ...t.well, inlet, shift: t.k }; moving.delete(i);
+        return;
       }
+    };
+    for (let todo = [...moving].sort((x, y) => x - y); todo.length;) {
+      todo.forEach(standOff);
+      if (!moving.size) break;
+      // one still finds no place: a well that shares its ground moves too, after it
+      const added = [...new Set(sharing().filter(([a, b]) => moving.has(a) !== moving.has(b)).map(([a, b]) => (moving.has(a) ? b : a)))].filter((i) => movable(i) && !sewer.liftStations[i].well.inlet);
+      todo = added.length ? [...[...moving].sort((x, y) => x - y), ...added] : [];
+      for (const i of added) moving.add(i);
     }
   }
 
@@ -1304,8 +1318,15 @@ export function buildInfrastructure(layout) {
 // Does a strip from A to B, `half` to either side, pass under any building? The buildings are held in a grid by the
 // cells their bounding circles touch, so a query reads only the cells along the strip.
 const WELL_REACH = 90; // m: how far along its own sewers a lift station may stand from its node
-const INLET_REACH = 120; // m: how far beside its street a lift station may stand, at the end of an inlet
+const INLET_REACH = 120; // m: how far off its node a lift station may stand, at the end of an inlet
 const LINK_REACH = 400; // m: how far a stray piece looks for a link that keeps off the buildings
+// The depths of an inlet's crown at its station's node and at its well, each below its own ground: in with the sewer
+// (`from`), under everything it meets (`needs` at either end, from `crownNeeds`), and lower at the well by `fall`, over
+// ground that is `rise` higher there.
+export function inletEnds(from, needs, fall, rise) {
+  const start = Math.max(from, needs[0]);
+  return [start, Math.max(start + fall + rise, needs[1], SEWER.minCover)];
+}
 // a long street on a sphere is a chord that sinks below the ground: the ground over a point of it
 const onGround = (layout, X) => (layout.meta.plate === 'sphere' ? scale3(norm3(X), layout.meta.world.Rs) : X);
 function footprintTest(layout, half) {
