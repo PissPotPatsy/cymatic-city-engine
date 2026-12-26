@@ -80,7 +80,7 @@
   "tee",
   "yard"
  ],
- "boxesNote": "x0, z0, x1, z1 in metres of what each recipe draws, unturned, measured in Godot 4.6.2 (eaves, porches and steps counted); a house's front is +z",
+ "boxesNote": "x0, z0, x1, z1 in metres of what each recipe draws, unturned, from the vertices of its mesh as the loader builds it (a part named as its recipe: the name seeds the tree's leaves), measured in Godot 4.6.2, eaves and porches counted; a house's front is +z",
  "boxes": {
   "stone_house_a": [
    -4.95,
@@ -119,16 +119,22 @@
    3.61
   ],
   "lamp_post": [
-   -0.38,
-   -0.38,
-   0.38,
-   0.38
+   -0.33,
+   -0.24,
+   0.33,
+   0.24
   ],
   "tree": [
-   -3.55,
-   -3.57,
-   3.8,
-   3.67
+   -3.24,
+   -3.44,
+   3.14,
+   3.35
   ]
+ },
+ "pavingTriangles": {
+  "note": "the most triangles a square metre, stones and bed, of ten shapes measured in Godot 4.6.2 (sett 2 to 22 m wide, flag 10 to 36 m); a recipe holds 400,000 (scripts/forge/recipe/forge_recipe_builder.gd)",
+  "sett": 942,
+  "flag": 96,
+  "most": 400000
  }
 }

@@ -41,7 +41,7 @@ export function parseArgs(argv, readStdin = () => readFileSync(0, 'utf8')) {
   const out = { command: 'summary', profile: {}, positional: [], flags: {} };
   const args = [...argv];
   if (args.length && COMMANDS.includes(args[0])) out.command = args.shift();
-  const num = (v, name) => { const x = Number(v); if (!Number.isFinite(x)) throw new Error(`--${name} needs a number, got "${v}"`); return x; };
+  const num = (v, name) => { const x = Number(v); if (!Number.isFinite(x) || !String(v).trim()) throw new Error(`--${name} needs a number, got "${v}"`); return x; };
   const shorthand = {}, traffic = {}, land = {}; // --signals, --parking and --trips add to the profile's own traffic key, --rivers and --earthworks to its terrain
   while (args.length) {
     const a = args.shift();
@@ -200,7 +200,8 @@ commands
             Octave mod: --mod-id id --city-name "Name"; the profile turns on magic.underworld
             Forge place (a window of the city as data for the Forge's places/; no mesh): --name id, --city-name "Name",
               --size w,d (metres, 40 to 200 each; default 160,160), --centre x,z (on the plan, in metres; default the
-              window with the most houses), --scale (metres of the place per metre of the city, 0.2 to 1; default 1),
+              best of the 16 most built-up windows on a street: most houses, a lit crossing counting as three), --scale
+              (metres of the place per metre of the city, 0.35 to 1; default 1; a town's plots want 0.5 or more),
               --houses name,… (default all: ${FORGE_HOUSES.join(', ')})
   tools     agent tool names, descriptions and schema sizes
 
@@ -326,7 +327,7 @@ export function run(argv, io = {}) {
       };
       let laid = null; // what a Forge place holds: only a window of the city
       if (format === 'forge-place') {
-        if (a.flags.infra) throw new Error('a Forge place is what stands on the ground: --infra has nothing to add to it');
+        for (const [key, flag] of [['infra', '--infra'], ['people', '--people']]) if (a.flags[key]) throw new Error(`a Forge place is what stands on the ground: ${flag} has nothing to add to it`);
         const { place, stats } = toForgePlace(city.layout, { name: a.flags.name, cityName: a.flags.cityName, centre: a.flags.centre, size: a.flags.size, scale: a.flags.scale, houses: a.flags.houses });
         write(file, JSON.stringify(place, null, 1) + '\n'); laid = stats;
       } else if (format === 'octave-grid') {
@@ -360,6 +361,7 @@ export function run(argv, io = {}) {
       if (written[1]) out.also = written[1];
       if (when) Object.assign(out, when);
       if (laid) out.place = laid;
+      if (laid && !laid.houses) out.note = laid.plots.tooSmall ? `no house fits: at this scale all ${laid.plots.tooSmall} whole plots of the window are smaller than the Forge's houses; give a larger --scale` : 'no house stands: no plot is whole in this window';
       if (a.flags.instanced && (format === 'glb' || format === 'gltf')) out.note = 'instanced: per-building extras are not written, and importers without EXT_mesh_gpu_instancing show one unit mesh per group';
       // when the file itself is on standard output, the report goes beside it, not into it
       print(out, `wrote ${out.wrote} (${fmt(out.bytes)} bytes${written[1] ? ` + ${written[1].file}, ${fmt(written[1].bytes)} bytes` : ''}) · ${format} · ${laid ? `${laid.houses} houses on ${laid.plots.built} of ${laid.plots.inWindow} plots, ${laid.streets.laidM} m of street, round ${laid.window.centre.join(', ')} on the plan` : `${fmt(out.buildings)} buildings`}${when ? ` · year ${when.year} of ${when.horizon}` : ''}${out.note ? ` · ${out.note}` : ''}`, toStdout ? note : log);

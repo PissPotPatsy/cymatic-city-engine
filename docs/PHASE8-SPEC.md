@@ -157,9 +157,16 @@ CLI `cymatic generate <profile> --out x.forge-place.json --name id --city-name "
 levelled pads of 2 to 200 m a side, at most 200 placed parts (library recipes or inline ones, each at any `yaw`), and an
 optional town of 24 m blocks. Its one place, Port Cantabile, places 36 parts and 9 blocks on a 74 × 76 m pad.
 
-**The window.** 160 × 160 m by default, up to 200 × 200 (one pad), in real metres. Without a `centre`, the sixteen likeliest
-windows on a street are laid out and the one with the most houses is kept, a crossing counting as up to three. Oakhaven's
-is round (−844.82, 41.71) on the plan.
+**The window.** 160 × 160 m by default, 40 to 200 m a side (one pad), in real metres or down to a scale of 0.35: below that
+no plot of a city holds even the narrowest house (measured: 0 % of plots at 0.3, about 30 % at 0.35, 55 % at 0.4; a town's
+smaller plots want 0.5, and the CLI says so when no house fits). Without a `centre`, the 16 windows centred on a street
+with the most buildings round them are laid out and the best kept: a point a house, three a lit crossing (four at most, and
+never more points than houses), one off for each piece of street heaped too deep. Oakhaven's is round (−844.82, 41.71) on
+the plan. A window no street fits in whole is refused.
+
+**200 parts.** Streets take at most 120, whole streets, the widest first and then the longest; houses fill the rest, nearest
+the middle first; lamps and trees come last. What does not fit is in `leftOut.overLimitPieces` and `overLimitM`, and in
+`plots.overLimit`.
 
 | In the plan | In the place |
 |---|---|

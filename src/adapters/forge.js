@@ -10,20 +10,26 @@
 // the format cannot say (storeys, hills, what is underground) is left out and counted in `stats`, never written as a
 // key its loader does not know.
 import { DM } from '../detmath.js';
+import { PLATES } from '../cymatic-engine.js';
 
 // What each piece draws, [x0, z0, x1, z1] in metres in its own frame, eaves and porches counted (measured in Godot
 // 4.6.2; test/fixtures/forge-library.json). A house's front is +z.
 const BOX = {
   stone_house_a: [-4.95, -3.91, 4.95, 5.01], timber_house_a: [-4.31, -3.69, 4.85, 3.64], timber_house_b: [-3.61, -3.65, 3.61, 3.95],
   timber_house_c: [-4.72, -3.49, 4.86, 3.61], timber_house_c_honey: [-4.72, -3.49, 4.86, 3.61], timber_house_c_cream: [-4.72, -3.49, 4.86, 3.61],
-  lamp_post: [-0.38, -0.38, 0.38, 0.38], tree: [-3.55, -3.57, 3.8, 3.67],
+  lamp_post: [-0.33, -0.24, 0.33, 0.24], tree: [-3.24, -3.44, 3.14, 3.35],
 };
 export const FORGE_HOUSES = Object.keys(BOX).filter((k) => k.includes('house')); // the houses its town blocks are built of
 const HOUSE_STOREYS = 3; // the tallest of them
 
 // The Forge's limits (forge_place_file.gd MAX_PARTS; forge_landscape.gd: a pad is 2 to 200 m a side) and, for paving, the
-// largest piece its builder takes: 400,000 triangles a recipe, some 890 a square metre in setts.
-const MAX_PLACED = 200, MAX_LAMPS = 24, MIN_SIDE = 40, MAX_SIDE = 200;
+// largest piece its builder takes: 400,000 triangles a recipe, some 940 a square metre in setts and 96 in flags. Streets
+// may take 120 of the 200 parts, so that houses have the rest.
+const MAX_PLACED = 200, MAX_STREETS = 120, MAX_LAMPS = 24, MIN_SIDE = 40, MAX_SIDE = 200;
+// Below this no building of a city holds even the narrowest house (measured on nine cities: none at 0.3, 30 % of the plots
+// at 0.35, 55 % at 0.4; a town's plots are smaller and want 0.5).
+const MIN_SCALE = 0.35;
+const OPTIONS = ['name', 'cityName', 'centre', 'size', 'scale', 'houses'];
 const PAVE_M2 = { sett: 400, flag: 1600 };
 // Streets are laid as the Forge's own are: setts, and flags for the broad ways, as its square and its quay have.
 const PAVING = { boulevard: 'flag', wall: 'flag', ring: 'sett', spoke: 'sett' };
@@ -66,7 +72,7 @@ function meet(a, b, slack = 0.01) { // separating axes: do two turned boxes over
 }
 
 // Where the window might stand: middles on a street, those with the most buildings round them first and none within half
-// a window of a better one. Counted on a 20 m grid; a window with less street than its own two sides counts for less.
+// a window, both ways, of a better one. Counted on a 20 m grid; a window with less street than its own two sides counts for less.
 const TRIES = 16;
 function likely(layout, w, d) {
   const C = 20, cell = (v) => Math.floor(v / C); let R = 0;
@@ -121,31 +127,56 @@ function straighten(pts, tol) {
 
 /*
  * opts:
- *   name       the place's name, as the Forge asks for it: a-z, 0-9 and _ (default cymatic_<frequency>)
+ *   name       the place's name, as the Forge asks for it: a-z, 0-9 and _, starting with a letter, 48 at most (default:
+ *              cymatic_ and the note or chord, then what differs from a plain city: preset, plate, seed, first note, year.
+ *              The window is not in it: name two windows of one city yourself, the Forge keys its places by name)
  *   cityName   what the description calls it
- *   centre     [x, z] of the window's middle on the plan, in the city's metres (default: of the likeliest windows on a
- *              street, the one that comes out with the most houses, a crossing of streets counting as up to three)
+ *   centre     [x, z] of the window's middle on the plan, in the city's metres. Without it, the 16 windows centred on a
+ *              street with the most buildings round them are laid out, and the best kept: a point a house, three a lit
+ *              crossing (four at most, and never more points than houses), one off for each piece of street heaped too deep
  *   size       [east-west, north-south] metres of the place, 40 to 200 each: one levelled pad (default [160, 160])
- *   scale      metres of the place per metre of the city, 0.2 to 1 (default 1, real metres)
+ *   scale      metres of the place per metre of the city, 0.35 to 1 (default 1, real metres)
  *   houses     which of FORGE_HOUSES may stand on the plots (default all)
  * Returns { place, stats }: `place` is the file, `stats` what was laid and what was left out.
  */
 export function toForgePlace(layout, opts = {}) {
   const meta = layout.meta;
   if (meta.plate === 'sphere') throw new Error('A Forge place is flat land: a city on a sphere has no plan to lay on it');
-  const name = opts.name ?? `cymatic_${String(meta.frequency).replace(/[^0-9]+/g, '_')}`, size = opts.size ?? [160, 160], s = opts.scale ?? 1, houses = opts.houses ?? FORGE_HOUSES;
+  for (const k of Object.keys(opts)) if (!OPTIONS.includes(k)) throw new Error(`A Forge place has no option "${k}" (options: ${OPTIONS.join(', ')})`);
+  const { name = defaultName(meta), size = [160, 160], scale: s = 1, houses = FORGE_HOUSES, cityName = 'A city', centre } = opts;
   if (typeof name !== 'string' || !/^[a-z][a-z0-9_]{0,47}$/.test(name)) throw new Error('A place\'s name is a-z, 0-9 and _, starting with a letter, 48 at most');
-  if (!Array.isArray(size) || size.length !== 2 || !size.every((v) => v >= MIN_SIDE && v <= MAX_SIDE)) throw new Error(`A place's window is [east-west, north-south] metres, each ${MIN_SIDE} to ${MAX_SIDE} (one levelled pad)`);
-  if (!(s >= 0.2 && s <= 1)) throw new Error('scale is metres of the place per metre of the city, 0.2 to 1');
+  if (typeof cityName !== 'string') throw new Error('cityName is the city\'s name, in words');
+  if (!Array.isArray(size) || size.length !== 2 || !size.every((v) => typeof v === 'number' && v >= MIN_SIDE && v <= MAX_SIDE)) throw new Error(`A place's window is [east-west, north-south] metres, each ${MIN_SIDE} to ${MAX_SIDE} (one levelled pad)`);
+  if (!(typeof s === 'number' && s >= MIN_SCALE && s <= 1)) throw new Error(`scale is metres of the place per metre of the city, ${MIN_SCALE} to 1: below that no plot of a city holds a house`);
   if (!Array.isArray(houses) || !houses.length || !houses.every((h) => FORGE_HOUSES.includes(h))) throw new Error(`houses are some of ${FORGE_HOUSES.join(', ')}`);
-  if (opts.centre && !(Array.isArray(opts.centre) && opts.centre.length === 2 && opts.centre.every(Number.isFinite))) throw new Error('centre is [x, z] on the plan, in metres');
+  if (centre !== undefined && !(Array.isArray(centre) && centre.length === 2 && centre.every(Number.isFinite))) throw new Error('centre is [x, z] on the plan, in metres');
   if (!layout.roads.length) throw new Error('There is no street in this city to lay a place on');
-  const lay = (centre) => layPlace(layout, { name, size, s, houses, cityName: opts.cityName, centre });
-  if (opts.centre) return lay(opts.centre);
+  const lay = (c) => layPlace(layout, { name, size, s, houses, cityName, centre: c });
+  const tried = centre ? [lay(centre)] : likely(layout, size[0] / s, size[1] / s).map(lay), good = tried.filter((t) => t.place);
+  if (!good.length) throw new Error(tried[0].refused);
   const worth = ({ stats: t }) => t.houses + Math.min(t.houses, 3 * Math.min(4, t.lamps)) - t.leftOut.heapedPieces;
-  return likely(layout, size[0] / s, size[1] / s).map(lay).reduce((best, one) => (worth(one) > worth(best) ? one : best));
+  return good.reduce((best, one) => (worth(one) > worth(best) ? one : best));
 }
 
+// A name that tells one city from another: its note or chord (432, 432_540; a point is written p, a voice's weight w), then
+// whatever is not a plain city's. One too long for the Forge ends in a hash of the whole.
+function defaultName(meta) {
+  const n = (v) => String(v).replace('.', 'p').replace(/[^0-9a-z]+/gi, '').toLowerCase();
+  const voice = (v) => n(v.hz) + ((v.weight ?? 1) === 1 ? '' : `w${n(v.weight)}`);
+  const said = ['cymatic', ...(meta.chord?.length > 1 ? meta.chord.map(voice) : [n(meta.frequency)]), ...(meta.shellChord ? ['shell', ...meta.shellChord.map(voice)] : [])];
+  if ((meta.preset ?? 'city') !== 'city') said.push(n(meta.preset));
+  if (meta.plate !== 'circle') said.push(n(meta.plate));
+  if ((meta.seed ?? 1) !== 1) said.push(`s${n(meta.seed)}`);
+  const first = PLATES[meta.plate].defaultFundamental;
+  if ((meta.fundamentalHz ?? first) !== first) said.push(`f${n(meta.fundamentalHz)}`);
+  if (meta.year !== undefined) said.push(`y${n(meta.year)}`, ...((meta.horizon ?? 100) === 100 ? [] : [`h${n(meta.horizon)}`]));
+  const whole = said.join('_');
+  if (whole.length <= 48) return whole;
+  let h = 2166136261; for (let i = 0; i < whole.length; i++) h = Math.imul(h ^ whole.charCodeAt(i), 16777619) >>> 0; // FNV-1a
+  return `${whole.slice(0, 39).replace(/_+$/, '')}_${h.toString(16).padStart(8, '0')}`;
+}
+
+// One window laid out: { place, stats }, or { refused: why } when no street of it can be laid.
 function layPlace(layout, { name, size, s, houses, cityName, centre }) {
   const meta = layout.meta, X = size[0] / 2, Z = size[1] / 2;
   const at = (p) => [(p[0] - centre[0]) * s, (p[2] - centre[1]) * s]; // the plan in the window: metres of the place from its middle
@@ -162,7 +193,7 @@ function layPlace(layout, { name, size, s, houses, cityName, centre }) {
     near.push({ a, b, w: r.w * s, kind: r.kind });
     const c = clip(a, b, X, Z); if (c) { inWindowM += (c[1] - c[0]) * len2(b[0] - a[0], b[1] - a[1]); ground(r.a[1]); ground(r.b[1]); }
   }
-  if (!inWindowM) throw new Error('There is no street in this window: put its centre on the city');
+  if (!inWindowM) return { refused: 'There is no street in this window: put its centre on the city' };
   let pieces = [];
   linesOf(near).forEach((line, street) => {
     const pts = straighten(line.pts, BEND).filter((p, i, all) => i === 0 || len2(p[0] - all[i - 1][0], p[1] - all[i - 1][1]) > 0.01), hw = line.w / 2, dir = [];
@@ -178,11 +209,24 @@ function layPlace(layout, { name, size, s, houses, cityName, centre }) {
       for (let k = 0; k < n; k++) { const t = c[0] * L + (k + 0.5) * f; pieces.push({ ...box(A[0] + u[0] * t, A[1] + u[1] * t, u, hw, f / 2), kind, w: line.w, len: f, ownM: ownM / n, street, level: 0 }); }
     });
   });
+  if (!pieces.length) return { refused: `No street fits in this window at its whole width: give it a larger size or another centre (${size.join(' x ')} m round ${centre.map(cm).join(', ')})` };
   // the widest lie lowest; a piece that crosses others takes the lowest level none of them has
-  pieces.sort((p, q) => q.w - p.w || p.street - q.street);
-  pieces.forEach((p, i) => { const taken = new Set(pieces.slice(0, i).filter((q) => meet(p, q)).map((q) => q.level)); while (taken.has(p.level)) p.level++; });
+  const order = (p, q) => q.w - p.w || p.street - q.street;
+  const level = () => pieces.sort(order).forEach((p, i) => { const taken = new Set(pieces.slice(0, i).filter((q) => meet(p, q)).map((q) => q.level)); p.level = 0; while (taken.has(p.level)) p.level++; });
+  level();
   const heaped = pieces.filter((p) => p.level > MAX_LEVEL).length;
   pieces = pieces.filter((p) => p.level <= MAX_LEVEL);
+  // more than the streets' share: whole streets are kept, the widest first and the longest of those, while they fit
+  const over = { pieces: 0, m: 0 };
+  if (pieces.length > MAX_STREETS) {
+    const streets = new Map(); for (const p of pieces) (streets.get(p.street) ?? streets.set(p.street, []).get(p.street)).push(p);
+    const long = (S) => S.reduce((m, p) => m + p.ownM, 0), kept = [];
+    for (const S of [...streets.values()].sort((a, b) => b[0].w - a[0].w || long(b) - long(a) || a[0].street - b[0].street)) {
+      if (kept.length + S.length <= MAX_STREETS) kept.push(...S); else { over.pieces += S.length; over.m += long(S); }
+    }
+    if (!kept.length) return { refused: `Every street of this window is in more than ${MAX_STREETS} pieces: give it a smaller size` };
+    pieces = kept; level();
+  }
   const laidM = pieces.reduce((m, p) => m + p.ownM, 0);
   const parts = pieces.map((p) => {
     const [x, z] = out(p.x, p.z);
@@ -248,11 +292,12 @@ function layPlace(layout, { name, size, s, houses, cityName, centre }) {
   for (const p of pieces) for (const g of [1, -1]) {
     const u = [p.n[0] * g, p.n[1] * g], e = [p.x - u[0] * (p.hd - 1), p.z - u[1] * (p.hd - 1)]; let n = 0;
     for (const h of houseBoxes) { const f = (h.x - e[0]) * u[0] + (h.z - e[1]) * u[1], side = Math.abs((h.x - e[0]) * u[1] - (h.z - e[1]) * u[0]); if (f > 5 && f < 70 && side < p.hw + 14) n++; }
-    if (n > most) { most = n; eye = { e, u, y: p.level * LIFT }; }
+    if (n > most) { most = n; eye = { e, u }; }
   }
+  const foot = box(eye.e[0], eye.e[1], eye.u, 0.02, 0.02), underfoot = Math.max(...pieces.filter((p) => meet(foot, p)).map((p) => p.level)) * LIFT;
   const [ex, ez] = out(...eye.e), [lx, lz] = out(eye.e[0] + eye.u[0] * 40, eye.e[1] + eye.u[1] * 40);
   const chord = meta.chord?.length > 1 ? meta.chord.map((v) => v.hz).join(' + ') : meta.frequency, metres = size.map((v) => String(cm(v))).join(' x ');
-  const called = String(cityName ?? 'A city').replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim().slice(0, 80) || 'A city';
+  const called = [...cityName.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '').replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim()].slice(0, 80).join('') || 'A city'; // by whole characters
   const place = {
     name,
     description: `${called}, laid out by ${chord} Hz: ${metres} m of its plan, its streets in stone and the Forge's houses on its plots. Written by the Cymatic City Engine (Forge adapter, engine ${meta.engine}).`,
@@ -260,7 +305,7 @@ function layPlace(layout, { name, size, s, houses, cityName, centre }) {
     pads: [{ at: out(0, 0), size: size.map(cm), height: PAD.height, blend: PAD.blend }],
     parts,
     light: { time_of_day: 15.5, overcast: 1, grade: 'ochre' }, // Port Cantabile's grey day
-    eye: [ex, cm(eye.y), ez], look: [lx, 1.2, lz],
+    eye: [ex, cm(underfoot), ez], look: [lx, 1.2, lz],
   };
   const wet = (pts) => pts.some((p) => { const [x, z] = at(p); return Math.abs(x) <= X && Math.abs(z) <= Z; });
   const waters = (layout.rivers ?? []).filter((r) => wet(r.points)).length + (layout.lakes ?? []).filter((l) => wet(l.outline)).length;
@@ -268,6 +313,6 @@ function layPlace(layout, { name, size, s, houses, cityName, centre }) {
     window: { centre: [...centre], size: size.map(cm), scale: s }, placed: parts.length,
     streets: { laid: pieces.length, laidM: Math.round(laidM), inWindowM: Math.round(inWindowM), levels: pieces.reduce((m, p) => Math.max(m, p.level + 1), 0) },
     plots, houses: houseBoxes.length, lamps: lamps.length, trees,
-    leftOut: { streetM: Math.max(0, Math.round(inWindowM - laidM)), heapedPieces: heaped, storeys, reliefM: highest > lowest ? cm(highest - lowest) : 0, waters },
+    leftOut: { streetM: Math.round(inWindowM) - Math.round(laidM), heapedPieces: heaped, overLimitPieces: over.pieces, overLimitM: Math.round(over.m), storeys, reliefM: highest > lowest ? cm(highest - lowest) : 0, waters },
   } };
 }
