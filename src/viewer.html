@@ -891,7 +891,7 @@ const MAGIC_LAYERS = ["ley", "catacombs", "deeps", "land"]; // chips shown only 
 // The levels and layers come from the engine (src/levels.js). Which layers are shown is one set of ids; a chip is a
 // group of them, and every mesh carries the id of its layer.
 const CHIP_LAYERS = {
-  buildings: ["skyscrapers", "highrise", "midrise", "lowrise", "trees"], roads: ["streets", "gates", "walls"], land: ["rivers", "lakes"], water: ["water", "waterworks"], sewer: ["sewers", "manholes", "lifts", "sewageworks"],
+  buildings: ["skyscrapers", "highrise", "midrise", "lowrise", "trees"], roads: ["streets", "gates", "walls"], land: ["rivers", "lakes"], water: ["water", "waterworks"], sewer: ["sewers", "manholes", "lifts", "inlets", "sewageworks"],
   power: ["power", "transmission", "powerworks"], transit: ["metro", "stations"], utilidor: ["utilidors"], laterals: ["service"], ley: ["nexuses", "leylines"], catacombs: ["galleries", "entrances"], deeps: ["deeproads", "shafts"],
 };
 const LAYER_OF_KIND = {
@@ -1232,6 +1232,12 @@ function showNetworks(L) {
   const lot = L.meta.presetSpec?.lot ?? PRESETS[L.meta.preset].lot;
   struct("sewer", "treatment", I.sewer.plants, unitBox, "#7a6a3e", (p) => [lot * 2.2, 6, lot * 1.6]);
   struct("sewer", "lift", I.sewer.liftStations, unitDisc, "#c9a45c", (l) => [3.5, Math.max(1.5, l.fromDepth - (l.well?.chamber ?? 0)), 3.5], (l) => Math.max(l.fromDepth, (l.well?.chamber ?? 0) + 1.5), (l) => l.well?.pos ?? l.pos); // the well stands where it is clear, not always at its node
+  const offNode = I.sewer.liftStations.filter((l) => l.well?.inlet); // and the inlet to one that stands off its node
+  if (offNode.length) {
+    const inlets = new THREE.InstancedMesh(unitPipe, mkMat({ color: NET.sewer.color, emissive: NET.sewer.emissive, roughness: 0.55, metalness: 0.15 }), offNode.length);
+    offNode.forEach((l, i) => inlets.setMatrixAt(i, segMatrix(m4, under(nodes[l.node].pos, l.well.inlet[0]), under(l.well.pos, l.well.inlet[1]), Math.max(0.35, 0.3 * px) / 2, 1.02)));
+    add("sewer", inlets, "lift", I.sewer.liftStations); inlets.userData.index = offNode.map((l) => I.sewer.liftStations.indexOf(l)); inlets.userData.layer = "inlets"; // (picked, it shows its station)
+  }
   struct("sewer", "manhole", I.sewer.manholes.length < 25000 ? I.sewer.manholes : [], unitDisc, "#6f6250", (m) => [1.2, m.depth, 1.2], (m) => m.depth);
   struct("water", "tower", I.water.towers, unitTank, "#4fb5ea", (t) => [Math.max(8, Math.cbrt(t.storageM3) * 0.9), t.height, Math.max(8, Math.cbrt(t.storageM3) * 0.9)]);
   struct("water", "waterplant", [I.water.plant], unitBox, "#2f86b5", () => [lot * 2, 7, lot * 1.4]);
@@ -1838,7 +1844,7 @@ function describe(kind, r, L) {
     case "utilidor": return { title: themeName("utilidor", "Utility tunnel"), color: NET.utilidor.color, pos: nodes[r.a].pos, depth: r.depth, size: 20, rows: [["Section", `${r.width} × ${r.height} m`], ["Depth", `${r.depth} m`], ["Carries", r.carries.join(", ")], ["Length", `${fmt(r.length)} m`]] };
     case "lateral": return { title: themeName("lateral", "Service connection"), color: NET.lateral.color, pos: L.buildings[r.building].pos, size: 15, rows: [["Length", `${fmt(r.length)} m`], ["Street node", r.node], ["Serves", `${Math.round(r.residents)} residents, ${Math.round(r.jobs)} jobs`]] };
     case "treatment": return { title: themeName("treatment", "Wastewater treatment plant"), color: "#c9a45c", pos: r.pos, size: 60, rows: [["Inflow", `${fmt(r.flowM3Day, 0)} m³/day`], ["Serves", `${r.served.toLocaleString("en-US")} people`], ["Inlet depth", `${fmt(r.depth)} m`]] };
-    case "lift": return { title: themeName("lift", "Sewage lift station"), color: "#c9a45c", pos: r.pos, depth: r.fromDepth / 2, size: 15, rows: [["Lifts from", `${fmt(r.fromDepth)} m to ${SEWER.minCover} m`], ["Peak flow", `${fmt(r.flow * 1000)} L/s`], ["Why", `gravity run would pass ${SEWER.maxDepth} m`]] };
+    case "lift": return { title: themeName("lift", "Sewage lift station"), color: "#c9a45c", pos: r.well?.pos ?? r.pos, depth: r.fromDepth / 2, size: 15, rows: [["Lifts from", `${fmt(r.fromDepth)} m to ${SEWER.minCover} m`], ["Peak flow", `${fmt(r.flow * 1000)} L/s`], ["Why", `gravity run would pass ${SEWER.maxDepth} m`]] };
     case "manhole": return { title: themeName("manhole", "Manhole"), color: "#9f8f70", pos: r.pos, depth: r.depth / 2, size: 10, rows: [["Invert depth", `${fmt(r.depth)} m`], ["Node", r.node]] };
     case "tower": return { title: themeName("tower", "Elevated water tank"), color: NET.water.color, pos: r.pos, size: r.height * 1.5, rows: [["Height", `${fmt(r.height, 0)} m${r.pumped ? " + pumps" : ""}`], ...(r.elev ? [["Ground", `${fmt(r.elev)} m`]] : []), ["Storage", `${fmt(r.storageM3, 0)} m³ (one day)`], ["Serves", `${r.served.toLocaleString("en-US")} people`], ["Demand", `${fmt(r.demandM3Day, 0)} m³/day`]] };
     case "waterplant": return { title: themeName("waterplant", "Water treatment plant"), color: NET.water.color, pos: r.pos, size: 60, rows: [["Capacity", `${fmt(r.capacityM3Day, 0)} m³/day (max day)`]] };

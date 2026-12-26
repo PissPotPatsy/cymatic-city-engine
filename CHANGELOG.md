@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.9.0 — a door to the Forge, folded streets, and the figures checked (2026-12-25)
+
+### New
+- **The Forge adapter** (8d): `toForgePlace` (`src/adapters/forge.js`) and `cymatic generate … --out x.forge-place.json` write a
+  window of a city as a place for the Forge, sleeves' Godot engine: its streets as laid stone, the Forge's own houses on the
+  plan's plots, lamps, trees and levelled land. Data only, since the Forge loads no file it did not make. What the format cannot
+  say (tall buildings, hills, what is underground) is left out and counted.
+- **The Godot import check, run at last** (4.6.2): the plain and the `--instanced` exports both import. Godot does not read
+  `EXT_mesh_gpu_instancing`, so an `--instanced` file shows one of each building there: use the plain file.
+  `scripts/godot/check_import.gd` reported a good file as failed; fixed.
+
+### Fixed
+- **Lift stations at crowded nodes.** A spoke that reaches a long crest of the plate steps back and forth across it, up to
+  hundreds of times, and leaves its lift station no clear place over its own sewers; a busy hub can do the same. Such a station
+  now stands off its node, mostly by 3 to 9 m and never more than 120, at the end of an inlet (a new layer, `inlet`, in the
+  sewers level). The two known bad cities pass: alien 383.3 + 172.7 Hz (160 conflicts, now none) and town 299 Hz at 0.38 g (15,
+  now none). No street moved.
+- **`layer-clearance` compares wells with wells.** It never had, so two stations could share ground unseen (7 pairs in the
+  299 Hz town at 0.05 g). They now stand apart.
+- **Where a lift station is.** Queries and the page's marker use the place of its well, not its node. GeoJSON does so for the
+  stations off their node, and writes their inlets (`liftInlet`); one that slid along its sewers is still written at its node.
+- **Citations.** Every figure behind the rivers, walls, signals, parking and trips was looked up; the table says which are
+  confirmed, which are this engine's own choices and which could not be read
+  (`docs/research-notes/rivers_walls_traffic_checked.md`). No value changed. The `signal-delay` check names the cycle limits in
+  use, and `signals`, `parking`, `street-grade` and `river-crossings` say what is a choice.
+
+### Moved
+- The lift stations of cities that failed `layer-clearance`, or whose wells shared ground. Cities that passed keep their bytes
+  (22 compared, all eight great cities of the Octave game among them; `test/baseline-179.test.mjs` not re-recorded).
+
+### Reviewed
+- Both changes by reviewers who had not seen them built. The Forge adapter could write more than the 200 parts a Forge place may
+  hold and crashed on a window without a street: fixed. The lift stations' findings are the three points above.
+
+### Known
+- City 673.1 Hz at 0.38 g on relief with rivers still fails: one well stands in a riverbed, as in 1.8.1.
+- glTF has neither lift stations nor inlets. The alien city's networks take about 30 % longer to build.
+
 ## 1.8.1 — real heights on slopes, and sewers round deep water (2026-12-25)
 
 sleeves' three calls on 1.8.0's open items: fix the clearance rule on slopes, send sewers round deep lakes, and keep the

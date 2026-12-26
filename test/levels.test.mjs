@@ -6,7 +6,7 @@ import { layerRegistry } from '../src/layers.js';
 import { LEVELS, cityLevels, layersAt, heightLayer } from '../src/levels.js';
 
 const MAGIC = { ley: true, underworld: { catacombs: true, deeps: true } };
-const PROFILES = [{ frequency: 432, preset: 'town', magic: MAGIC }, { frequency: 432 }, { frequency: 432, preset: 'megastructure' }, { frequency: 432, plate: 'sphere', preset: 'town' }, { frequency: 432, preset: 'town', terrain: 'relief' }];
+const PROFILES = [{ frequency: 432, preset: 'town', magic: MAGIC }, { frequency: 432 }, { frequency: 432, preset: 'megastructure' }, { frequency: 432, plate: 'sphere', preset: 'town' }, { frequency: 432, preset: 'town', terrain: 'relief' }, { frequency: 299, preset: 'town', gravity: 0.38 }];
 const built = new Map(), city = (p) => { const k = JSON.stringify(p); if (!built.has(k)) built.set(k, cityOf(p)); return built.get(k); };
 const all = (levels) => levels.flatMap((l) => l.layers.map((x) => ({ ...x, level: l.id })));
 
@@ -22,6 +22,7 @@ test('every record of a city is in exactly one layer, and every layer in one lev
     assert.equal(n('foundations'), L.buildings.length); assert.equal(n('service'), I.laterals.length);
     assert.equal(n('water'), I.water.mains.length); assert.equal(n('power'), I.power.feeders.length); assert.equal(n('transmission'), I.power.transmission.length);
     assert.equal(n('sewers'), I.sewer.pipes.length); assert.equal(n('manholes'), I.sewer.manholes.length); assert.equal(n('lifts'), I.sewer.liftStations.length);
+    assert.equal(n('inlets'), I.sewer.liftStations.filter((s) => s.well?.inlet).length);
     assert.equal(n('utilidors'), I.utilidors.length); assert.equal(n('metro'), I.transit.tunnels.length); assert.equal(n('stations'), I.transit.stations.length);
     assert.equal(n('waterworks'), 1 + I.water.towers.length); assert.equal(n('powerworks'), I.power.plants.length + I.power.substations.length); assert.equal(n('sewageworks'), I.sewer.plants.length);
     assert.equal(n('nexuses'), I.ley ? L.meta.magic.ley.nexuses.length : 0); assert.equal(n('leylines'), I.ley?.lines.length ?? 0);
@@ -31,7 +32,7 @@ test('every record of a city is in exactly one layer, and every layer in one lev
 });
 
 test('the bands are the extremes of the elements, by the layer registry that the clearance rule uses', () => {
-  const NAME = { sewer: 'sewers', water: 'water', power: 'power', transmission: 'transmission', utilidor: 'utilidors', lift: 'lifts', foundation: 'foundations', metro: 'metro', station: 'stations', catacomb: 'galleries', deep: 'deeproads', shaft: 'shafts' };
+  const NAME = { sewer: 'sewers', water: 'water', power: 'power', transmission: 'transmission', utilidor: 'utilidors', lift: 'lifts', inlet: 'inlets', foundation: 'foundations', metro: 'metro', station: 'stations', catacomb: 'galleries', deep: 'deeproads', shaft: 'shafts' };
   for (const p of PROFILES) {
     const c = city(p), got = Object.fromEntries(all(cityLevels(c.layout, c.infra)).map((x) => [x.id, x]));
     let compared = 0;

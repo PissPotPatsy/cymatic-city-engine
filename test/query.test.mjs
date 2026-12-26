@@ -56,6 +56,13 @@ test('structured queries equal direct computation: filters, groups, aggregates, 
   assert.equal(fresh.layout.infra ?? null, null, 'nor the networks');
 });
 
+test('a lift station is where its well stands, not at the street corner it serves', () => {
+  const C = city({ frequency: 299, preset: 'town', gravity: 0.38 }), S = C.infra.sewer.liftStations, rows = query(C, { from: 'liftStations', limit: 100 }).rows;
+  assert.equal(rows.length, S.length);
+  assert.ok(S.some((s) => s.well.inlet) && S.some((s) => s.well.shift > 1 && !s.well.inlet), 'the town has both kinds of moved station');
+  rows.forEach((r, i) => { close(r.x, S[i].well.pos[0], 0.01, `station ${i}`); close(r.z, S[i].well.pos[2], 0.01, `station ${i}`); });
+});
+
 test('queries compare at full precision, treat missing values as missing, and read access at the building\'s own street node', () => {
   const C = city(CITY), L = C.layout, I = C.infra, P = C.people;
   // thresholds that fall between a value and its rounding: the filter sees the raw value (amplitude, position, height)

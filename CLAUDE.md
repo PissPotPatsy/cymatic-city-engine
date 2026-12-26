@@ -63,7 +63,7 @@ in CHANGELOG.md; what is next in ROADMAP.md and `docs/PHASE7-SPEC.md` (Phase 6's
 - **Levels list everything.** A new kind of thing also joins a level in `src/levels.js`, and its mesh on the page carries
   that layer's id (`userData.layer`), so the Levels menu can show and hide it.
 - **Layers keep their clearance.** Everything under the plan is a layer in `src/layers.js` (street utilities in
-  their cross-section slots, lift-station wells, utility tunnels, metro tunnels and station boxes, foundations,
+  their cross-section slots, lift-station wells and their inlets, utility tunnels, metro tunnels and station boxes, foundations,
   catacombs, deep roads and their shafts,
   river beds), and `layer-clearance` is reported in every city. Depths are below each thing's own ground; whatever compares two of them
   goes through `groundsOf` (heights), or it is wrong on a slope. Two streets that meet are compared where their strips overlap, like any

@@ -1,0 +1,140 @@
+{
+ "source": "PissPotPatsy/idtech3-nextgen-forge at 76c7dcb: recipes/*.json, blocks/*.json, scripts/core/forge_place_file.gd, scripts/forge/forge_landscape.gd, scripts/forge/forge_paving.gd",
+ "recipes": [
+  "altar",
+  "anvil",
+  "barrel",
+  "bench",
+  "bookshelf",
+  "brazier",
+  "cart",
+  "cathedral_spire",
+  "catwalk",
+  "cave_troll",
+  "chair",
+  "chest",
+  "cicada_cow_behemoth",
+  "crate",
+  "creature_hand",
+  "creature_head",
+  "creature_jaw",
+  "crystal_cluster",
+  "dire_wolf",
+  "drill_rig",
+  "explosive_barrel",
+  "floating_crystal",
+  "fountain",
+  "fp_glass_hand",
+  "fp_sword_hand",
+  "generator",
+  "giant_spider",
+  "gothic_archway",
+  "hall",
+  "harbour_bollard",
+  "health_pack",
+  "health_shrine",
+  "jump_pad",
+  "key_pedestal",
+  "lamp_post",
+  "lava_pool",
+  "locked_door",
+  "longsword",
+  "mast_tower",
+  "mole_derrick",
+  "mushroom",
+  "obelisk",
+  "pine_tree",
+  "pipe_run",
+  "rock",
+  "rope_coil",
+  "rope_swag",
+  "rowboat",
+  "ruined_pillar",
+  "spike_trap",
+  "staircase",
+  "statue",
+  "stone_bridge",
+  "stone_column",
+  "stone_house_a",
+  "storage_tank",
+  "summoning_circle",
+  "table",
+  "tavern_sign",
+  "timber_house_a",
+  "timber_house_b",
+  "timber_house_c",
+  "timber_house_c_cream",
+  "timber_house_c_honey",
+  "timber_jetty",
+  "torch",
+  "tree",
+  "wall_segment",
+  "watchtower",
+  "well"
+ ],
+ "blocks": [
+  "corner",
+  "green",
+  "square",
+  "street",
+  "tee",
+  "yard"
+ ],
+ "boxesNote": "x0, z0, x1, z1 in metres of what each recipe draws, unturned, from the vertices of its mesh as the loader builds it (a part named as its recipe: the name seeds the tree's leaves), measured in Godot 4.6.2, eaves and porches counted; a house's front is +z",
+ "boxes": {
+  "stone_house_a": [
+   -4.95,
+   -3.91,
+   4.95,
+   5.01
+  ],
+  "timber_house_a": [
+   -4.31,
+   -3.69,
+   4.85,
+   3.64
+  ],
+  "timber_house_b": [
+   -3.61,
+   -3.65,
+   3.61,
+   3.95
+  ],
+  "timber_house_c": [
+   -4.72,
+   -3.49,
+   4.86,
+   3.61
+  ],
+  "timber_house_c_cream": [
+   -4.72,
+   -3.49,
+   4.86,
+   3.61
+  ],
+  "timber_house_c_honey": [
+   -4.72,
+   -3.49,
+   4.86,
+   3.61
+  ],
+  "lamp_post": [
+   -0.33,
+   -0.24,
+   0.33,
+   0.24
+  ],
+  "tree": [
+   -3.24,
+   -3.44,
+   3.14,
+   3.35
+  ]
+ },
+ "pavingTriangles": {
+  "note": "the most triangles a square metre, stones and bed, of ten shapes measured in Godot 4.6.2 (sett 2 to 22 m wide, flag 10 to 36 m); a recipe holds 400,000 (scripts/forge/recipe/forge_recipe_builder.gd)",
+  "sett": 942,
+  "flag": 96,
+  "most": 400000
+ }
+}

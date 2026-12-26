@@ -12,9 +12,9 @@ Each phase lists what ships, what proves it, and the seam it opens for other eng
 | 3 | People, traffic, land value | ✅ 1.3.0 |
 | 4 | Multi-frequency chords | ✅ 1.4.0 |
 | 5 | Query layer and the inverse problem | ✅ 1.5.0 |
-| 6 | Export and headless CLI | ✅ 1.6.0 (a Godot import still to run) |
+| 6 | Export and headless CLI | ✅ 1.6.0 (Godot 4.6.2 import checked in 1.9.0) |
 | 7 | Fantasy as mechanics | 🔨 7a wards 1.7.0 · 7b ley 1.7.1 · 7e queries for wards and ley 1.7.3 · 7c layers and catacombs 1.7.4 · 7d deeps 1.7.6 · 7e exports 1.7.7 and page 1.7.8 · independent review failed on one finding, fixed in 1.7.9 |
-| 8 | Master-engine integration | 🔨 the Octave games' adapters shipped with 1.7.9, reviewed and fixed in 1.8.0 · 8d the Forge waits for its repository |
+| 8 | Master-engine integration | ✅ the Octave games' adapters shipped with 1.7.9, reviewed and fixed in 1.8.0 · 8d the Forge's adapter 1.9.0, its look waiting for sleeves |
 | 9 | Optional extensions: terrain, traffic, chords, queries, levels | ✅ 1.8.0 (each off by default) |
 
 ---
@@ -119,7 +119,7 @@ The gaps each phase recorded, built as additions you turn on. **Rule for every i
 
 **Shipped in 1.8.0**, all of it, with 9l Levels. As built: `docs/PHASE9-SPEC.md`.
 
-**Left over.** Clearance on slopes and sewers under deep lakes were settled in 1.8.1. Local streets cross lakes that nothing stands on (about 138 km of bridges in the default relief city): they are the pattern, and stay (sleeves, 25 Dec 2026). Parking and signal delay fail in some cities with those stages on. Catacomb entrances are not in the layer registry: 33 of the default city's 42 stand where a sewer passes. Gallery depths under a lift station are rounded, not rounded up (5 mm). Streets folded into zigzags can leave a lift station no clear place (a low-gravity town at 299 Hz, an alien city of 383.3 + 172.7 Hz with 600 of them). The standards cited in the river, wall and traffic code need checking against the documents.
+**Left over.** Clearance on slopes and sewers under deep lakes were settled in 1.8.1. Local streets cross lakes that nothing stands on (about 138 km of bridges in the default relief city): they are the pattern, and stay (sleeves, 25 Dec 2026). Parking and signal delay fail in some cities with those stages on. Catacomb entrances are not in the layer registry: 33 of the default city's 42 stand where a sewer passes. Gallery depths under a lift station are rounded, not rounded up (5 mm). Spokes that zigzag along a crest of the plate are still in the plans; since 1.9.0 their lift stations stand off their nodes, clear of everything (straightening the spokes would redraw streets, and is sleeves' call). The figures cited in the river, wall and traffic code were checked in 1.9.0 (`docs/research-notes/rivers_walls_traffic_checked.md`): none was changed, and the rivers are wider than measured streams, also his call.
 
 | Stage | Turned on by | What it adds | Proof |
 |---|---|---|---|

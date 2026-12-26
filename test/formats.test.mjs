@@ -628,6 +628,20 @@ test('GeoJSON structure: a FeatureCollection of closed counter-clockwise rings i
   assert.equal(f0.id, `b${frame.buildings[0].source}`); assert.equal(f0.properties.built, frame.buildings[0].built);
 });
 
+test('GeoJSON puts a lift station that stands off its node at its well, and draws the inlet to it', () => {
+  const L = withInfra({ frequency: 299, preset: 'town', gravity: 0.38 }), I = L.infra, S = I.sewer.liftStations, origin = [45.07, 7.69], G = geoProjector(origin), r3 = (v) => Math.round(v * 1000) / 1000;
+  const doc = JSON.parse(toGeoJSON(L, { origin, infra: true })), by = new Map(doc.features.map((f) => [f.id, f]));
+  const near = (c, P) => { const [x, y] = G(P[0], P[2]); return Math.abs(c[0] - x) < 1e-6 && Math.abs(c[1] - y) < 1e-6; };
+  const off = S.map((s, i) => [s, i]).filter(([s]) => s.well.inlet); assert.ok(off.length);
+  assert.equal(doc.features.filter((f) => f.properties.kind === 'liftInlet').length, off.length);
+  for (const [s, i] of off) {
+    const f = by.get(`inlet${i}`), node = I.graph.nodes[s.node].pos;
+    assert.ok(near(by.get(`lift${i}`).geometry.coordinates, s.well.pos));
+    assert.ok(near(f.geometry.coordinates[0], node) && near(f.geometry.coordinates[1], s.well.pos), 'from the node to the well');
+    assert.deepEqual(f.properties, { kind: 'liftInlet', lift: i, depth: r3(s.well.inlet[0]), downDepth: r3(s.well.inlet[1]), diameter: I.sewer.pipes[I.sewer.byUp[s.node]].diameter });
+  }
+});
+
 test('GeoJSON leaves out a line that collapses to one position, and the others keep their numbers', () => {
   const L = city(), a = L.roads[0].a;
   // three streets: one of no length, one of five centimetres, one ordinary

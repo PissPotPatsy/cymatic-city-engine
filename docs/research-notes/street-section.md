@@ -84,6 +84,13 @@ clearances (spec decision 14). The rule rests on the street model:
 - **Lift stations (1.7.9)** have wet wells in the registry: 3 m square, from the street to the incoming invert plus a
   1.5 m sump (typical package stations: 2.4–3.6 m wells). A well sits at its node or slides along one of its own
   pipes, in 1.5 m steps up to 30 m, to the first place clear of the shallow layers. Every stock city finds one.
+- **A station off its node.** A spoke that climbs onto a long crest of the plate steps from side to side of it
+  (`traceSpokes`) and lies folded over itself, up to 540 times: 90 m along such a sewer is a few metres of ground, and
+  every place over it is over other pipes too. A hub where many streets meet can do the same (city, 575.1 Hz). There,
+  and where the only place left is another station's, the well stands at the nearest clear place within 120 m of its
+  node, eight ways round: 3 to 9 m off in most cases, in the carriageway beside its sewers. An **inlet** (a sewer in
+  the registry, clearance 0.45 m) leads to it: under everything it meets, falling at the self-cleansing slope, with the
+  whole 1.5 m sump below its end. Wells are compared with wells, and inlets with inlets.
 - **A utility that meets a utility tunnel enters it.** The tunnel carries it, so that is a connection, not a
   crossing. On a street with a utility tunnel, the utilities are carried in it and are not listed separately.
 - **Metro stations (1.7.5)** are boxes, 120 × 20 m along the line through their node, from a 6 m concourse above the
